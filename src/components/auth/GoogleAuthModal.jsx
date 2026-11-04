@@ -240,3 +240,4 @@ export const GoogleAuthModal = ({
 };
 
 export default GoogleAuthModal;
+

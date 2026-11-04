@@ -77,6 +77,24 @@ export const authService = {
       const token = 'mock-jwt-token-' + Date.now();
       delete pendingUser.verificationCode;
       storage.set('auth_token', token);
+
+      // Lưu người dùng vào cơ sở dữ liệu Supabase 'users' table
+      if (isSupabaseConfigured) {
+        try {
+          const dbRow = {
+            id: pendingUser.id,
+            email: pendingUser.email,
+            full_name: pendingUser.fullName,
+            phone: pendingUser.phone || null,
+            avatar_url: pendingUser.avatar || null,
+            role: pendingUser.role || ROLES.CUSTOMER,
+          };
+          await supabase.from('users').upsert(dbRow, { onConflict: 'id' });
+        } catch (err) {
+          console.warn('Lỗi lưu đăng ký vào Supabase users:', err);
+        }
+      }
+
       storage.set('current_user', pendingUser);
       storage.remove('pending_registration');
       return { token, user: pendingUser };
@@ -119,7 +137,8 @@ export const authService = {
     await delay(350);
     const token = 'google-jwt-token-' + Date.now();
     storage.set('auth_token', token);
-    const googleUser = {
+
+    let googleUser = {
       id: profile.id || 'usr-google-' + Date.now(),
       email: profile.email || 'customer@gmail.com',
       fullName: profile.fullName || 'Người Dùng Google',
@@ -130,6 +149,52 @@ export const authService = {
       phone: profile.phone || '0988 123 456',
       pets: [],
     };
+
+    // Lưu / Đồng bộ tài khoản Google vào bảng 'users' trên Supabase Cloud
+    if (isSupabaseConfigured) {
+      try {
+        // Kiểm tra xem email này đã tồn tại trong database chưa
+        const { data: existingUser } = await supabase
+          .from('users')
+          .select('*')
+          .eq('email', googleUser.email)
+          .maybeSingle();
+
+        if (existingUser) {
+          // Kế thừa id & quyền hạn (nếu đã là spa_owner hoặc admin)
+          googleUser = {
+            ...googleUser,
+            id: existingUser.id,
+            role: existingUser.role || ROLES.CUSTOMER,
+            phone: existingUser.phone || googleUser.phone,
+            fullName: existingUser.full_name || googleUser.fullName,
+            avatar: existingUser.avatar_url || googleUser.avatar,
+          };
+          // Cập nhật thông tin mới nhất
+          await supabase
+            .from('users')
+            .update({
+              full_name: googleUser.fullName,
+              avatar_url: googleUser.avatar,
+            })
+            .eq('id', existingUser.id);
+        } else {
+          // Thêm mới tài khoản Google vào database
+          const dbRow = {
+            id: googleUser.id,
+            email: googleUser.email,
+            full_name: googleUser.fullName,
+            phone: googleUser.phone,
+            avatar_url: googleUser.avatar,
+            role: googleUser.role,
+          };
+          await supabase.from('users').insert(dbRow);
+        }
+      } catch (err) {
+        console.warn('Lỗi lưu tài khoản Google vào Supabase users:', err);
+      }
+    }
+
     storage.set('current_user', googleUser);
     return { token, user: googleUser };
   },

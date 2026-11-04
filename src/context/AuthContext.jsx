@@ -22,22 +22,53 @@ export const AuthProvider = ({ children }) => {
         data: { subscription },
       } = supabase.auth.onAuthStateChange(async (event, session) => {
         if (session?.user) {
-          const googleUser = {
+          const email = session.user.email;
+          const fullName =
+            session.user.user_metadata?.full_name ||
+            session.user.user_metadata?.name ||
+            session.user.email?.split('@')[0] ||
+            'Người Dùng Google';
+          const avatar =
+            session.user.user_metadata?.avatar_url ||
+            session.user.user_metadata?.picture ||
+            'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=200&auto=format&fit=crop&q=80';
+
+          let googleUser = {
             id: session.user.id,
-            email: session.user.email,
-            fullName:
-              session.user.user_metadata?.full_name ||
-              session.user.user_metadata?.name ||
-              session.user.email?.split('@')[0] ||
-              'Người Dùng Google',
-            avatar:
-              session.user.user_metadata?.avatar_url ||
-              session.user.user_metadata?.picture ||
-              'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=200&auto=format&fit=crop&q=80',
+            email,
+            fullName,
+            avatar,
             role: ROLES.CUSTOMER,
             phone: session.user.phone || '0988 123 456',
             pets: [],
           };
+
+          // Lưu / Cập nhật vào bảng 'users' trên Supabase
+          try {
+            const { data: existingUser } = await supabase
+              .from('users')
+              .select('*')
+              .eq('email', email)
+              .maybeSingle();
+
+            if (existingUser) {
+              googleUser.id = existingUser.id;
+              googleUser.role = existingUser.role || ROLES.CUSTOMER;
+              if (existingUser.phone) googleUser.phone = existingUser.phone;
+            } else {
+              await supabase.from('users').insert({
+                id: session.user.id,
+                email,
+                full_name: fullName,
+                avatar_url: avatar,
+                role: 'customer',
+                phone: googleUser.phone,
+              });
+            }
+          } catch (err) {
+            console.warn('Lỗi lưu Supabase session user vào bảng users:', err);
+          }
+
           setUser(googleUser);
           authService.setCurrentUser(googleUser);
         }

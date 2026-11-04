@@ -1,5 +1,6 @@
 import { storage } from '../utils/storage';
 import { INITIAL_USER } from '../utils/constants';
+import { supabase, isSupabaseConfigured } from './supabaseClient';
 
 const delay = (ms = 200) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -23,6 +24,23 @@ export const userService = {
     const user = getCurrentUserFromStorage();
     const updated = { ...user, ...profileData };
     storage.set('current_user', updated);
+
+    // Đồng bộ thông tin mới sang bảng 'users' trên Supabase Cloud
+    if (isSupabaseConfigured && updated.id) {
+      try {
+        await supabase
+          .from('users')
+          .update({
+            full_name: updated.fullName,
+            phone: updated.phone || null,
+            avatar_url: updated.avatar || null,
+          })
+          .eq('id', updated.id);
+      } catch (err) {
+        console.warn('Lỗi cập nhật profile lên Supabase users:', err);
+      }
+    }
+
     return updated;
   },
 
