@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { authService } from '../services/authService';
 import { userService } from '../services/userService';
+import { supabase, isSupabaseConfigured } from '../services/supabaseClient';
 import { ROLES, INITIAL_USER } from '../utils/constants';
 
 const AuthContext = createContext(null);
@@ -14,12 +15,50 @@ export const AuthProvider = ({ children }) => {
     const current = authService.getCurrentUser() || INITIAL_USER;
     setUser(current);
     setLoading(false);
+
+    // Listen to Supabase Auth state changes (triggers on OAuth Google redirect return)
+    if (isSupabaseConfigured) {
+      const {
+        data: { subscription },
+      } = supabase.auth.onAuthStateChange(async (event, session) => {
+        if (session?.user) {
+          const googleUser = {
+            id: session.user.id,
+            email: session.user.email,
+            fullName:
+              session.user.user_metadata?.full_name ||
+              session.user.user_metadata?.name ||
+              session.user.email?.split('@')[0] ||
+              'Người Dùng Google',
+            avatar:
+              session.user.user_metadata?.avatar_url ||
+              session.user.user_metadata?.picture ||
+              'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=200&auto=format&fit=crop&q=80',
+            role: ROLES.CUSTOMER,
+            phone: session.user.phone || '0988 123 456',
+            pets: [],
+          };
+          setUser(googleUser);
+          authService.setCurrentUser(googleUser);
+        }
+      });
+
+      return () => {
+        subscription?.unsubscribe();
+      };
+    }
   }, []);
 
   const login = async (email, password) => {
     const { user: loggedInUser } = await authService.login(email, password);
     setUser(loggedInUser);
     return loggedInUser;
+  };
+
+  const loginWithGoogle = async (googleProfile) => {
+    const { user: googleUser } = await authService.loginWithGoogle(googleProfile);
+    setUser(googleUser);
+    return googleUser;
   };
 
   const loginAsDemo = async (role = ROLES.CUSTOMER) => {
@@ -62,6 +101,7 @@ export const AuthProvider = ({ children }) => {
         isAuthenticated,
         loading,
         login,
+        loginWithGoogle,
         loginAsDemo,
         logout,
         updateUserProfile,

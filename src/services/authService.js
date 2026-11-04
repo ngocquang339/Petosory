@@ -1,5 +1,6 @@
 import { storage } from '../utils/storage';
 import { INITIAL_USER, ROLES } from '../utils/constants';
+import { supabase, isSupabaseConfigured } from './supabaseClient';
 
 // Simulated delay helper for realistic UX
 const delay = (ms = 350) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -98,6 +99,47 @@ export const authService = {
       throw new Error('Mật khẩu mới phải có ít nhất 6 ký tự');
     }
     return { message: 'Đổi mật khẩu thành công!' };
+  },
+
+  async signInWithGoogleOAuth() {
+    if (!isSupabaseConfigured) {
+      throw new Error('Supabase chưa được cấu hình.');
+    }
+    const { data, error } = await supabase.auth.signInWithOAuth({
+      provider: 'google',
+      options: {
+        redirectTo: window.location.origin,
+      },
+    });
+    if (error) throw error;
+    return data;
+  },
+
+  async loginWithGoogle(profile = {}) {
+    await delay(350);
+    const token = 'google-jwt-token-' + Date.now();
+    storage.set('auth_token', token);
+    const googleUser = {
+      id: profile.id || 'usr-google-' + Date.now(),
+      email: profile.email || 'customer@gmail.com',
+      fullName: profile.fullName || 'Người Dùng Google',
+      avatar:
+        profile.avatar ||
+        'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=200&auto=format&fit=crop&q=80',
+      role: ROLES.CUSTOMER,
+      phone: profile.phone || '0988 123 456',
+      pets: [],
+    };
+    storage.set('current_user', googleUser);
+    return { token, user: googleUser };
+  },
+
+  setCurrentUser(user) {
+    if (user) {
+      const token = 'session-token-' + Date.now();
+      storage.set('auth_token', token);
+      storage.set('current_user', user);
+    }
   },
 
   getCurrentUser() {
