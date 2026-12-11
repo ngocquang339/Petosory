@@ -194,7 +194,17 @@ export const ProfilePage = () => {
               <span>Đổi mật khẩu (Change Password)</span>
             </button>
 
-            <div className="pt-2 border-t border-slate-100 dark:border-slate-700/80">
+            <div className="pt-2 border-t border-slate-100 dark:border-slate-700/80 space-y-1">
+              <Link
+                to="/pet-status"
+                className="w-full flex items-center justify-between px-4 py-2.5 rounded-xl text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-orange-50 dark:hover:bg-slate-700/60 hover:text-orange-600 transition-colors cursor-pointer"
+              >
+                <div className="flex items-center gap-3">
+                  <PawPrint className="w-4 h-4 text-rose-500" />
+                  <span>Cập nhật tình trạng Pet (2D)</span>
+                </div>
+                <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
+              </Link>
               <Link
                 to="/bookings"
                 className="w-full flex items-center justify-between px-4 py-2.5 rounded-xl text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-orange-50 dark:hover:bg-slate-700/60 hover:text-orange-600 transition-colors cursor-pointer"

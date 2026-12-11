@@ -1,0 +1,736 @@
+import React, { useState, useEffect, useMemo } from 'react';
+import { Link } from 'react-router-dom';
+import {
+  Smile,
+  Zap,
+  Moon,
+  Frown,
+  Thermometer,
+  CheckCircle2,
+  Clock,
+  Sparkles,
+  Stethoscope,
+  MapPin,
+  ShoppingBag,
+  Trash2,
+  Plus,
+  Heart,
+  Utensils,
+  Activity,
+  AlertTriangle,
+  FileText,
+  PawPrint,
+} from 'lucide-react';
+import { useAuth } from '../hooks/useAuth';
+import AnimatedPetCharacter from '../components/pet/AnimatedPetCharacter';
+import { petStatusService } from '../services/petStatusService';
+import Button from '../components/common/Button';
+
+const MOOD_OPTIONS = [
+  {
+    id: 'happy',
+    label: 'Vui vẻ',
+    desc: 'Khỏe mạnh, tươi tỉnh',
+    icon: Smile,
+    activeClass:
+      'bg-emerald-500 text-white border-emerald-500 shadow-lg shadow-emerald-500/25',
+    idleClass:
+      'bg-white dark:bg-slate-800/80 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-emerald-400',
+    badgeClass:
+      'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300',
+  },
+  {
+    id: 'playful',
+    label: 'Năng động',
+    desc: 'Rất sung, muốn chơi',
+    icon: Zap,
+    activeClass:
+      'bg-sky-500 text-white border-sky-500 shadow-lg shadow-sky-500/25',
+    idleClass:
+      'bg-white dark:bg-slate-800/80 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-sky-400',
+    badgeClass:
+      'bg-sky-100 text-sky-700 dark:bg-sky-500/20 dark:text-sky-300',
+  },
+  {
+    id: 'sleepy',
+    label: 'Buồn ngủ',
+    desc: 'Nằm nghỉ, thư giãn',
+    icon: Moon,
+    activeClass:
+      'bg-indigo-500 text-white border-indigo-500 shadow-lg shadow-indigo-500/25',
+    idleClass:
+      'bg-white dark:bg-slate-800/80 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-indigo-400',
+    badgeClass:
+      'bg-indigo-100 text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-300',
+  },
+  {
+    id: 'sad',
+    label: 'Chưa ổn',
+    desc: 'Hơi buồn, ủ rũ',
+    icon: Frown,
+    activeClass:
+      'bg-amber-600 text-white border-amber-600 shadow-lg shadow-amber-600/25',
+    idleClass:
+      'bg-white dark:bg-slate-800/80 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-amber-400',
+    badgeClass:
+      'bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-300',
+  },
+  {
+    id: 'sick',
+    label: 'Cần khám',
+    desc: 'Có dấu hiệu bất thường',
+    icon: Thermometer,
+    activeClass:
+      'bg-rose-600 text-white border-rose-600 shadow-lg shadow-rose-600/25',
+    idleClass:
+      'bg-white dark:bg-slate-800/80 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-rose-400',
+    badgeClass:
+      'bg-rose-100 text-rose-700 dark:bg-rose-500/20 dark:text-rose-300',
+  },
+];
+
+const QUICK_TAG_GROUPS = [
+  {
+    id: 'diet',
+    title: 'Ăn uống',
+    icon: Utensils,
+    tags: [
+      { label: 'Ăn hết khẩu phần', severity: 'good' },
+      { label: 'Uống đủ nước', severity: 'good' },
+      { label: 'Ăn ít hơn bình thường', severity: 'warn' },
+      { label: 'Bỏ ăn', severity: 'alert' },
+    ],
+  },
+  {
+    id: 'activity',
+    title: 'Vận động & Sinh hoạt',
+    icon: Activity,
+    tags: [
+      { label: 'Chạy nhảy khỏe', severity: 'good' },
+      { label: 'Đi dạo công viên', severity: 'good' },
+      { label: 'Tiêu hóa bình thường', severity: 'good' },
+      { label: 'Lười vận động', severity: 'warn' },
+      { label: 'Tiêu hóa bất thường', severity: 'alert' },
+    ],
+  },
+  {
+    id: 'symptoms',
+    title: 'Dấu hiệu cần lưu ý (nếu có)',
+    icon: AlertTriangle,
+    tags: [
+      { label: 'Ủ rũ / ít tương tác', severity: 'warn' },
+      { label: 'Gãi ngứa / rụng lông', severity: 'warn' },
+      { label: 'Hắt hơi / sổ mũi', severity: 'alert' },
+      { label: 'Nôn trớ', severity: 'alert' },
+      { label: 'Sốt nhẹ / nóng mũi', severity: 'alert' },
+    ],
+  },
+];
+
+const QUICK_NOTE_TEMPLATES = [
+  'Hôm nay bé ăn hết bữa, chạy nhảy rất vui vẻ!',
+  'Bé hơi ủ rũ từ sáng và ăn ít, cần theo dõi thêm.',
+  'Bé có dấu hiệu mệt và nóng mũi, dự kiến đưa đi khám thú y.',
+];
+
+const DEFAULT_FALLBACK_PET = {
+  id: 'pet-default-dog',
+  name: 'Lucky',
+  type: 'dog',
+  breed: 'Corgi Pembroke',
+  age: '8 tháng',
+  weight: '8.5 kg',
+};
+
+const formatDateTime = (iso) => {
+  try {
+    return new Date(iso).toLocaleString('vi-VN', {
+      hour: '2-digit',
+      minute: '2-digit',
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+    });
+  } catch {
+    return '';
+  }
+};
+
+export const PetStatusPage = () => {
+  const { user } = useAuth();
+
+  const petList = useMemo(() => {
+    if (user?.pets && user.pets.length > 0) {
+      // Put dog first if available so the animated 2D puppy matches immediately
+      return [...user.pets].sort((a, b) => (a.type === 'dog' ? -1 : b.type === 'dog' ? 1 : 0));
+    }
+    return [DEFAULT_FALLBACK_PET];
+  }, [user]);
+
+  const [selectedPetId, setSelectedPetId] = useState(petList[0].id);
+  const activePet = useMemo(
+    () => petList.find((p) => p.id === selectedPetId) || petList[0],
+    [petList, selectedPetId]
+  );
+
+  // Form states
+  const [selectedMood, setSelectedMood] = useState('happy');
+  const [selectedTags, setSelectedTags] = useState(['Ăn hết khẩu phần', 'Chạy nhảy khỏe']);
+  const [energyLevel, setEnergyLevel] = useState(5);
+  const [appetiteLevel, setAppetiteLevel] = useState(5);
+  const [note, setNote] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [savedToast, setSavedToast] = useState(false);
+
+  // History logs
+  const [logs, setLogs] = useState(() => petStatusService.getLogs());
+  const [filterByPet, setFilterByPet] = useState(false);
+
+  // Keep selectedPetId valid when petList updates
+  useEffect(() => {
+    if (!petList.some((p) => p.id === selectedPetId)) {
+      setSelectedPetId(petList[0].id);
+    }
+  }, [petList, selectedPetId]);
+
+  // Toggle pre-defined quick check-in tag & gently sync puppy mood when warning symptoms are toggled
+  const handleToggleTag = (tagObj) => {
+    setSelectedTags((prev) => {
+      const exists = prev.includes(tagObj.label);
+      const next = exists
+        ? prev.filter((item) => item !== tagObj.label)
+        : [...prev, tagObj.label];
+
+      if (!exists) {
+        if (tagObj.severity === 'alert' && selectedMood !== 'sick') {
+          setSelectedMood('sick');
+          setEnergyLevel(2);
+          setAppetiteLevel(2);
+        } else if (tagObj.severity === 'warn' && (selectedMood === 'happy' || selectedMood === 'playful')) {
+          setSelectedMood('sad');
+          setEnergyLevel(2);
+          setAppetiteLevel(3);
+        }
+      }
+      return next;
+    });
+  };
+
+  // Manual mood selection also updates suggested energy/appetite cleanly
+  const handleSelectMood = (moodId) => {
+    setSelectedMood(moodId);
+    if (moodId === 'happy') {
+      setEnergyLevel(5);
+      setAppetiteLevel(5);
+    } else if (moodId === 'playful') {
+      setEnergyLevel(5);
+      setAppetiteLevel(4);
+    } else if (moodId === 'sleepy') {
+      setEnergyLevel(3);
+      setAppetiteLevel(4);
+    } else if (moodId === 'sad') {
+      setEnergyLevel(2);
+      setAppetiteLevel(2);
+    } else if (moodId === 'sick') {
+      setEnergyLevel(1);
+      setAppetiteLevel(1);
+    }
+  };
+
+  const handleSaveStatus = (e) => {
+    e.preventDefault();
+    setSaving(true);
+
+    const newLog = petStatusService.addLog({
+      petId: activePet.id,
+      petName: activePet.name,
+      petType: activePet.type || 'dog',
+      mood: selectedMood,
+      tags: selectedTags,
+      energyLevel,
+      appetiteLevel,
+      note: note.trim() || `Cập nhật nhanh: Bé ${activePet.name} đang ở trạng thái ${MOOD_OPTIONS.find((m) => m.id === selectedMood)?.label || 'bình thường'}.`,
+    });
+
+    setLogs((prev) => [newLog, ...prev]);
+    setNote('');
+    setSaving(false);
+    setSavedToast(true);
+    setTimeout(() => setSavedToast(false), 3500);
+  };
+
+  const handleDeleteLog = (logId) => {
+    const updated = petStatusService.deleteLog(logId);
+    setLogs(updated);
+  };
+
+  const visibleLogs = useMemo(() => {
+    if (!filterByPet) return logs;
+    return logs.filter((item) => item.petId === activePet.id);
+  }, [logs, filterByPet, activePet.id]);
+
+  const isNeedsCare = selectedMood === 'sad' || selectedMood === 'sick';
+
+  return (
+    <div className="bg-slate-50 dark:bg-[#090d16] min-h-screen py-8 sm:py-10 transition-colors duration-200">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
+        {/* TOP HEADER & PET SWITCHER */}
+        <div className="flex flex-col md:flex-row md:items-end justify-between gap-5">
+          <div className="space-y-1.5">
+            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-orange-100 dark:bg-orange-500/15 text-orange-700 dark:text-orange-300 text-xs font-bold">
+              <Heart className="w-3.5 h-3.5 text-orange-500" />
+              <span>Nhật ký tâm trạng & sức khỏe thú cưng</span>
+            </div>
+            <h1 className="text-2xl sm:text-3xl font-black text-slate-900 dark:text-white tracking-tight">
+              Cập nhật tình trạng Boss yêu hôm nay
+            </h1>
+            <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 max-w-2xl">
+              Chọn nhanh biểu hiện ăn uống, vận động và ghi chú chi tiết — chú cún hoạt họa 2D sẽ phản ánh trực tiếp tâm trạng của bé ngay lập tức!
+            </p>
+          </div>
+
+          {/* Pet Selector Pills */}
+          <div className="flex flex-wrap items-center gap-2">
+            {petList.map((pet) => {
+              const active = pet.id === activePet.id;
+              return (
+                <button
+                  key={pet.id}
+                  type="button"
+                  onClick={() => setSelectedPetId(pet.id)}
+                  className={`flex items-center gap-2 px-3.5 py-2 rounded-2xl border text-xs font-bold transition-all cursor-pointer ${
+                    active
+                      ? 'bg-orange-500 text-white border-orange-500 shadow-md shadow-orange-500/25'
+                      : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-orange-400'
+                  }`}
+                >
+                  <PawPrint className="w-3.5 h-3.5 shrink-0" />
+                  <span>{pet.name}</span>
+                  <span
+                    className={`text-[10px] px-1.5 py-0.5 rounded-full ${
+                      active
+                        ? 'bg-white/20 text-white'
+                        : 'bg-slate-100 dark:bg-slate-700 text-slate-500 dark:text-slate-300'
+                    }`}
+                  >
+                    {pet.breed || (pet.type === 'cat' ? 'Mèo' : 'Chó')}
+                  </span>
+                </button>
+              );
+            })}
+
+            <Link
+              to="/profile"
+              className="inline-flex items-center gap-1 px-3 py-2 rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:border-orange-400 hover:text-orange-600 transition-colors"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Thêm bé</span>
+            </Link>
+          </div>
+        </div>
+
+        {/* Success Toast Banner */}
+        {savedToast && (
+          <div className="p-4 rounded-2xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-700/60 text-emerald-800 dark:text-emerald-200 flex items-center justify-between gap-3 animate-scale-up shadow-sm">
+            <div className="flex items-center gap-2.5 text-xs sm:text-sm font-bold">
+              <CheckCircle2 className="w-5 h-5 text-emerald-500 shrink-0" />
+              <span>
+                Đã lưu tình trạng của bé <strong>{activePet.name}</strong> vào nhật ký sức khỏe!
+              </span>
+            </div>
+          </div>
+        )}
+
+        {/* MAIN 2-COLUMN WORKSPACE */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-7 items-start">
+          {/* LEFT COLUMN: ANIMATED 2D PUPPY STAGE + SMART CARE ADVICE */}
+          <div className="lg:col-span-5 lg:sticky lg:top-28 space-y-5">
+            <AnimatedPetCharacter
+              mood={selectedMood}
+              petName={activePet.name}
+              notePreview={note}
+            />
+
+            {/* Contextual Smart Recommendation Card */}
+            {isNeedsCare ? (
+              <div className="p-5 rounded-3xl bg-gradient-to-br from-rose-50 via-amber-50/70 to-white dark:from-rose-950/40 dark:via-slate-900 dark:to-slate-900 border border-rose-200 dark:border-rose-800/60 shadow-sm space-y-3 animate-scale-up">
+                <div className="flex items-center gap-2 text-rose-700 dark:text-rose-300">
+                  <Stethoscope className="w-5 h-5 shrink-0" />
+                  <h3 className="text-sm font-extrabold">
+                    Gợi ý chăm sóc khi bé chưa ổn
+                  </h3>
+                </div>
+                <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                  Bé <strong>{activePet.name}</strong> đang có dấu hiệu mệt hoặc buồn. Bạn hãy giữ ấm cho bé, bổ sung đủ nước sạch và đặt lịch kiểm tra tại Phòng khám Thú y gần nhà nếu tình trạng kéo dài trên 24h.
+                </p>
+                <div className="flex flex-wrap gap-2 pt-1">
+                  <Link
+                    to="/map"
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-md shadow-emerald-600/20 transition-all"
+                  >
+                    <MapPin className="w-3.5 h-3.5" />
+                    <span>Tìm Phòng khám Thú y gần bạn</span>
+                  </Link>
+                </div>
+              </div>
+            ) : (
+              <div className="p-5 rounded-3xl bg-white dark:bg-[#101827] border border-slate-200/80 dark:border-slate-800 shadow-xs space-y-3">
+                <div className="flex items-center gap-2 text-orange-600 dark:text-orange-400">
+                  <Sparkles className="w-5 h-5 shrink-0" />
+                  <h3 className="text-sm font-extrabold">
+                    Tuyệt vời! Bé {activePet.name} đang rất ổn
+                  </h3>
+                </div>
+                <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                  Duy trì chế độ dinh dưỡng cân bằng và đặt lịch tắm spa định kỳ để lông bé luôn mềm mượt, thơm tho nhé!
+                </p>
+                <div className="flex flex-wrap gap-2 pt-1">
+                  <Link
+                    to="/map"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-orange-500 hover:bg-orange-600 text-white text-xs font-bold shadow-sm transition-all"
+                  >
+                    <MapPin className="w-3.5 h-3.5" />
+                    <span>Đặt lịch Spa ngay</span>
+                  </Link>
+                  <Link
+                    to="/shop?category=treats"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-orange-50 dark:bg-orange-500/10 hover:bg-orange-100 dark:hover:bg-orange-500/20 text-orange-700 dark:text-orange-300 text-xs font-bold transition-all"
+                  >
+                    <ShoppingBag className="w-3.5 h-3.5" />
+                    <span>Thưởng Pate cho bé</span>
+                  </Link>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* RIGHT COLUMN: CHECK-IN FORM */}
+          <form
+            onSubmit={handleSaveStatus}
+            className="lg:col-span-7 bg-white dark:bg-[#101827] p-6 sm:p-8 rounded-3xl border border-slate-200/80 dark:border-slate-800 shadow-sm space-y-7"
+          >
+            {/* 1. Mood Selector */}
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <h2 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
+                  1. Tâm trạng & trạng thái hiện tại của bé
+                </h2>
+                <span className="text-[11px] font-semibold text-slate-400">
+                  Chạm để đổi biểu cảm 2D
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+                {MOOD_OPTIONS.map((option) => {
+                  const Icon = option.icon;
+                  const active = selectedMood === option.id;
+                  return (
+                    <button
+                      key={option.id}
+                      type="button"
+                      onClick={() => handleSelectMood(option.id)}
+                      className={`p-3 rounded-2xl border text-center flex flex-col items-center gap-1.5 transition-all active:scale-95 cursor-pointer ${
+                        active ? option.activeClass : option.idleClass
+                      }`}
+                    >
+                      <Icon className="w-5 h-5" />
+                      <span className="text-xs font-extrabold leading-tight">
+                        {option.label}
+                      </span>
+                      <span
+                        className={`text-[10px] leading-tight ${
+                          active ? 'text-white/90' : 'text-slate-400'
+                        }`}
+                      >
+                        {option.desc}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* 2. Pre-defined Quick Selection Chips */}
+            <div className="space-y-4 pt-5 border-t border-slate-100 dark:border-slate-800">
+              <div className="flex items-center justify-between">
+                <h2 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
+                  2. Chọn nhanh tình trạng hôm nay
+                </h2>
+                <span className="text-[11px] font-semibold text-orange-600 dark:text-orange-400">
+                  Đã chọn {selectedTags.length} mục
+                </span>
+              </div>
+
+              <div className="space-y-4">
+                {QUICK_TAG_GROUPS.map((group) => {
+                  const GroupIcon = group.icon;
+                  return (
+                    <div key={group.id} className="space-y-2">
+                      <div className="flex items-center gap-1.5 text-xs font-bold text-slate-600 dark:text-slate-300">
+                        <GroupIcon className="w-3.5 h-3.5 text-orange-500" />
+                        <span>{group.title}</span>
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        {group.tags.map((tag) => {
+                          const isSelected = selectedTags.includes(tag.label);
+                          let selectedStyle =
+                            'bg-orange-500 text-white border-orange-500 shadow-xs';
+                          if (tag.severity === 'alert') {
+                            selectedStyle =
+                              'bg-rose-600 text-white border-rose-600 shadow-xs';
+                          } else if (tag.severity === 'warn') {
+                            selectedStyle =
+                              'bg-amber-500 text-white border-amber-500 shadow-xs';
+                          } else if (tag.severity === 'good') {
+                            selectedStyle =
+                              'bg-emerald-600 text-white border-emerald-600 shadow-xs';
+                          }
+
+                          return (
+                            <button
+                              key={tag.label}
+                              type="button"
+                              onClick={() => handleToggleTag(tag)}
+                              className={`px-3 py-1.5 rounded-xl border text-xs font-semibold transition-all cursor-pointer active:scale-95 ${
+                                isSelected
+                                  ? selectedStyle
+                                  : 'bg-slate-50 dark:bg-slate-800/70 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-orange-400'
+                              }`}
+                            >
+                              {isSelected ? '✓ ' : '+ '}
+                              {tag.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* 3. Energy & Appetite Quick Meters */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-5 border-t border-slate-100 dark:border-slate-800">
+              <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700/70 space-y-2.5">
+                <div className="flex items-center justify-between text-xs font-bold">
+                  <span className="text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+                    <Zap className="w-3.5 h-3.5 text-amber-500" />
+                    Mức năng lượng
+                  </span>
+                  <span className="text-orange-600 dark:text-orange-400">{energyLevel}/5</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  {[1, 2, 3, 4, 5].map((lvl) => (
+                    <button
+                      key={lvl}
+                      type="button"
+                      onClick={() => setEnergyLevel(lvl)}
+                      aria-label={`Mức năng lượng ${lvl} trên 5`}
+                      className={`flex-1 h-2.5 rounded-full transition-all cursor-pointer ${
+                        lvl <= energyLevel
+                          ? 'bg-gradient-to-r from-orange-500 to-amber-400'
+                          : 'bg-slate-200 dark:bg-slate-700 hover:bg-slate-300'
+                      }`}
+                    />
+                  ))}
+                </div>
+              </div>
+
+              <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700/70 space-y-2.5">
+                <div className="flex items-center justify-between text-xs font-bold">
+                  <span className="text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+                    <Utensils className="w-3.5 h-3.5 text-emerald-500" />
+                    Độ thèm ăn
+                  </span>
+                  <span className="text-emerald-600 dark:text-emerald-400">{appetiteLevel}/5</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  {[1, 2, 3, 4, 5].map((lvl) => (
+                    <button
+                      key={lvl}
+                      type="button"
+                      onClick={() => setAppetiteLevel(lvl)}
+                      aria-label={`Độ thèm ăn ${lvl} trên 5`}
+                      className={`flex-1 h-2.5 rounded-full transition-all cursor-pointer ${
+                        lvl <= appetiteLevel
+                          ? 'bg-gradient-to-r from-emerald-500 to-teal-400'
+                          : 'bg-slate-200 dark:bg-slate-700 hover:bg-slate-300'
+                      }`}
+                    />
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            {/* 4. Detailed Note */}
+            <div className="space-y-2.5 pt-5 border-t border-slate-100 dark:border-slate-800">
+              <label
+                htmlFor="pet-status-note"
+                className="flex items-center gap-1.5 text-sm sm:text-base font-extrabold text-slate-900 dark:text-white"
+              >
+                <FileText className="w-4 h-4 text-orange-500" />
+                <span>3. Ghi chú thêm chi tiết về tình trạng của bé</span>
+              </label>
+
+              <textarea
+                id="pet-status-note"
+                rows={3}
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+                placeholder={`VD: Hôm nay bé ${activePet.name} ăn hết bát hạt, đi dạo rất vui hoặc ghi lại các biểu hiện bất thường để theo dõi...`}
+                className="w-full rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/70 p-3.5 text-xs sm:text-sm text-slate-800 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-500/20 transition-all"
+              />
+
+              {/* Quick note template suggestions */}
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] font-semibold text-slate-400 mr-1">Mẫu nhanh:</span>
+                {QUICK_NOTE_TEMPLATES.map((tpl) => (
+                  <button
+                    key={tpl}
+                    type="button"
+                    onClick={() => setNote(tpl)}
+                    className="text-[11px] px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-orange-50 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 hover:text-orange-600 transition-colors cursor-pointer truncate max-w-[260px]"
+                  >
+                    “{tpl}”
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Submit Button */}
+            <div className="pt-2 flex flex-wrap items-center justify-between gap-3">
+              <p className="text-[11px] text-slate-400">
+                Bản ghi sẽ được lưu kèm mốc thời gian vào nhật ký sức khỏe của bé {activePet.name}.
+              </p>
+              <Button
+                type="submit"
+                variant="primary"
+                size="lg"
+                loading={saving}
+                icon={CheckCircle2}
+                className="font-extrabold shadow-lg shadow-orange-500/25"
+              >
+                Lưu cập nhật tình trạng
+              </Button>
+            </div>
+          </form>
+        </div>
+
+        {/* BOTTOM SECTION: STATUS CHECK-IN TIMELINE */}
+        <section className="bg-white dark:bg-[#101827] p-6 sm:p-8 rounded-3xl border border-slate-200/80 dark:border-slate-800 shadow-sm space-y-5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100 dark:border-slate-800">
+            <div>
+              <h2 className="text-lg sm:text-xl font-black text-slate-900 dark:text-white flex items-center gap-2">
+                <Clock className="w-5 h-5 text-orange-500" />
+                <span>Lịch sử cập nhật tình trạng ({visibleLogs.length})</span>
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                Theo dõi sự thay đổi sức khỏe và tâm trạng của thú cưng theo từng ngày.
+              </p>
+            </div>
+
+            <div className="inline-flex items-center p-1 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-bold">
+              <button
+                type="button"
+                onClick={() => setFilterByPet(false)}
+                className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer ${
+                  !filterByPet
+                    ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs'
+                    : 'text-slate-500 dark:text-slate-400'
+                }`}
+              >
+                Tất cả thú cưng
+              </button>
+              <button
+                type="button"
+                onClick={() => setFilterByPet(true)}
+                className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer ${
+                  filterByPet
+                    ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs'
+                    : 'text-slate-500 dark:text-slate-400'
+                }`}
+              >
+                Chỉ bé {activePet.name}
+              </button>
+            </div>
+          </div>
+
+          {visibleLogs.length === 0 ? (
+            <div className="text-center py-10 text-slate-400 text-xs space-y-2">
+              <PawPrint className="w-8 h-8 mx-auto opacity-40" />
+              <p>Chưa có nhật ký cập nhật nào cho bé {activePet.name}. Hãy lưu cập nhật đầu tiên ở phía trên!</p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {visibleLogs.map((log) => {
+                const moodMeta =
+                  MOOD_OPTIONS.find((m) => m.id === log.mood) || MOOD_OPTIONS[0];
+                const MoodIcon = moodMeta.icon;
+
+                return (
+                  <article
+                    key={log.id}
+                    className="p-4 rounded-2xl bg-slate-50/80 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-700/70 space-y-3 flex flex-col justify-between"
+                  >
+                    <div className="space-y-2.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-xs font-black text-slate-900 dark:text-white">
+                            Bé {log.petName}
+                          </span>
+                          <span
+                            className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold ${moodMeta.badgeClass}`}
+                          >
+                            <MoodIcon className="w-3 h-3" />
+                            <span>{moodMeta.label}</span>
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteLog(log.id)}
+                          title="Xóa bản ghi này"
+                          className="p-1 rounded-lg text-slate-400 hover:text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+
+                      {log.note && (
+                        <p className="text-xs sm:text-sm text-slate-700 dark:text-slate-200 leading-relaxed">
+                          “{log.note}”
+                        </p>
+                      )}
+
+                      {log.tags && log.tags.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {log.tags.map((t) => (
+                            <span
+                              key={t}
+                              className="text-[10.5px] font-semibold px-2 py-0.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300"
+                            >
+                              {t}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="pt-2.5 border-t border-slate-200/70 dark:border-slate-700/70 flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
+                      <div className="flex items-center gap-3">
+                        <span>Năng lượng: <strong className="text-slate-800 dark:text-slate-200">{log.energyLevel || 4}/5</strong></span>
+                        <span>Thèm ăn: <strong className="text-slate-800 dark:text-slate-200">{log.appetiteLevel || 4}/5</strong></span>
+                      </div>
+                      <span>{formatDateTime(log.createdAt)}</span>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      </div>
+    </div>
+  );
+};
+
+export default PetStatusPage;
