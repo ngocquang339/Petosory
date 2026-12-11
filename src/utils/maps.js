@@ -13,57 +13,202 @@ export const defaultMarkerIcon = new L.Icon({
   shadowSize: [41, 41],
 });
 
-export const createPetPinIcon = (isSelected = false) => {
-  const bgColor = isSelected ? '#ea580c' : '#f97316';
-  const scale = isSelected ? 1.2 : 1.0;
+/**
+ * Determine if a location is a Veterinary Clinic (Phòng khám / Bệnh viện Thú y)
+ */
+export const isVetLocation = (spa) => {
+  if (!spa) return false;
+  if (spa.category === 'vet') return true;
+  const nameLower = (spa.name || '').toLowerCase();
+  if (
+    nameLower.includes('thú y') ||
+    nameLower.includes('clinic') ||
+    nameLower.includes('vet') ||
+    nameLower.includes('bệnh viện')
+  ) {
+    return true;
+  }
+  return false;
+};
+
+const escapeHtml = (str = '') =>
+  String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+
+/**
+ * High-contrast Pet Spa (Orange Paw) & Veterinary Clinic (Emerald Medical Cross) pin
+ * Designed to visually stand out above muted background map tiles so users aren't distracted by irrelevant POIs.
+ */
+export const createPetPinIcon = (options = false) => {
+  const opts =
+    typeof options === 'boolean'
+      ? { isSelected: options, isVet: false, label: '', rating: '', showLabel: false }
+      : options || {};
+
+  const {
+    isSelected = false,
+    isVet = false,
+    label = '',
+    rating = '',
+    showLabel = true,
+  } = opts;
+
+  const primaryColor = isVet
+    ? isSelected
+      ? '#047857'
+      : '#10b981'
+    : isSelected
+    ? '#c2410c'
+    : '#f97316';
+
+  const glowColor = isVet
+    ? isSelected
+      ? 'rgba(16, 185, 129, 0.72)'
+      : 'rgba(16, 185, 129, 0.45)'
+    : isSelected
+    ? 'rgba(249, 115, 22, 0.75)'
+    : 'rgba(249, 115, 22, 0.48)';
+
+  const badgeBg = isVet ? '#065f46' : '#9a3412';
+  const badgeTag = isVet ? 'Thú y' : 'Spa';
+  const scale = isSelected ? 1.18 : 1.0;
+
+  // White crisp Paw SVG for Pet Spa, White crisp Medical Cross SVG for Veterinary Clinic
+  const innerSvg = isVet
+    ? `<svg style="transform:rotate(45deg);width:18px;height:18px;fill:#ffffff;" viewBox="0 0 24 24">
+         <path d="M9 3a1 1 0 0 0-1 1v4H4a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h4v4a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-4h4a1 1 0 0 0 1-1V9a1 1 0 0 0-1-1h-4V4a1 1 0 0 0-1-1H9z"/>
+       </svg>`
+    : `<svg style="transform:rotate(45deg);width:18px;height:18px;fill:#ffffff;" viewBox="0 0 512 512">
+         <path d="M226.5 92.9c14.3 42.9-.3 86.2-32.6 96.8s-70.1-15.6-84.4-58.5s.3-86.2 32.6-96.8s70.1 15.6 84.4 58.5zM100.4 198.6c18.9 32.4 14.3 70.1-10.2 84.1s-59.7-.9-78.5-33.3S-2.7 179.3 21.8 165.3s59.7.9 78.6 33.3zM69.2 401.2C121.6 259.9 214.7 224 256 224s134.4 35.9 186.8 177.2c3.6 9.7 5.2 20.1 5.2 30.8c0 44.2-35.8 80-80 80c-28.8 0-54.6-15.3-69-38.4l-21.7-34.7c-7.9-12.6-26.2-12.6-34.1 0l-21.7 34.7c-14.4 23.1-40.2 38.4-69 38.4c-44.2 0-80-35.8-80-80c0-10.7 1.6-21.1 5.2-30.8zM411.6 198.6c-18.9 32.4-54.1 47.3-78.5 33.3s-29.1-51.7-10.2-84.1s54.1-47.3 78.5-33.3s29.1 51.7 10.2 84.1zM285.5 92.9c14.3-42.9 52.1-69.1 84.4-58.5s46.9 53.9 32.6 96.8s-52.1 69.1-84.4 58.5s-46.9-53.9-32.6-96.8z"/>
+       </svg>`;
+
+  const shortName = label ? label.split(' - ')[0] : '';
+  const trimmedName = shortName.length > 22 ? shortName.slice(0, 21) + '…' : shortName;
+
+  const labelHtml =
+    showLabel && trimmedName
+      ? `<div style="
+          margin-top: 6px;
+          background: ${isSelected ? primaryColor : 'rgba(15, 23, 42, 0.94)'};
+          color: #ffffff;
+          border: 1.5px solid ${isSelected ? '#ffffff' : primaryColor};
+          border-radius: 999px;
+          padding: 2px 8px;
+          font-size: 10.5px;
+          font-weight: 700;
+          line-height: 1.3;
+          white-space: nowrap;
+          box-shadow: 0 4px 12px rgba(15, 23, 42, 0.35);
+          display: inline-flex;
+          align-items: center;
+          gap: 4px;
+          pointer-events: auto;
+        ">
+          <span style="
+            background: ${isSelected ? 'rgba(255,255,255,0.22)' : badgeBg};
+            color: #ffffff;
+            padding: 0 5px;
+            border-radius: 999px;
+            font-size: 9px;
+            font-weight: 800;
+            text-transform: uppercase;
+            letter-spacing: 0.03em;
+          ">${badgeTag}</span>
+          <span>${escapeHtml(trimmedName)}</span>
+          ${rating ? `<span style="color:#fbbf24;font-weight:800;">★${escapeHtml(rating)}</span>` : ''}
+        </div>`
+      : '';
+
+  const pulseRingHtml = isSelected
+    ? `<div class="petosory-pin-halo" style="
+        position: absolute;
+        top: 2px;
+        width: 44px;
+        height: 44px;
+        border-radius: 50%;
+        background: ${glowColor};
+        pointer-events: none;
+      "></div>`
+    : '';
 
   return L.divIcon({
     className: 'custom-spa-pin',
     html: `
-      <div style="width:34px;height:34px;background:${bgColor};border-radius:50% 50% 50% 0;transform:rotate(-45deg) scale(${scale});display:flex;align-items:center;justify-content:center;box-shadow:0 4px 12px rgba(0,0,0,0.6);transition:transform 0.2s ease;">
-        <svg style="transform:rotate(45deg);width:18px;height:18px;fill:#0f172a;" viewBox="0 0 512 512">
-          <path d="M226.5 92.9c14.3 42.9-.3 86.2-32.6 96.8s-70.1-15.6-84.4-58.5s.3-86.2 32.6-96.8s70.1 15.6 84.4 58.5zM100.4 198.6c18.9 32.4 14.3 70.1-10.2 84.1s-59.7-.9-78.5-33.3S-2.7 179.3 21.8 165.3s59.7.9 78.6 33.3zM69.2 401.2C121.6 259.9 214.7 224 256 224s134.4 35.9 186.8 177.2c3.6 9.7 5.2 20.1 5.2 30.8c0 44.2-35.8 80-80 80c-28.8 0-54.6-15.3-69-38.4l-21.7-34.7c-7.9-12.6-26.2-12.6-34.1 0l-21.7 34.7c-14.4 23.1-40.2 38.4-69 38.4c-44.2 0-80-35.8-80-80c0-10.7 1.6-21.1 5.2-30.8zM411.6 198.6c-18.9 32.4-54.1 47.3-78.5 33.3s-29.1-51.7-10.2-84.1s54.1-47.3 78.5-33.3s29.1 51.7 10.2 84.1zM285.5 92.9c14.3-42.9 52.1-69.1 84.4-58.5s46.9 53.9 32.6 96.8s-52.1 69.1-84.4 58.5s-46.9-53.9-32.6-96.8z"/>
-        </svg>
+      <div style="
+        position: relative;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        transform: translate(-50%, -40px);
+        width: max-content;
+      ">
+        ${pulseRingHtml}
+        <div style="
+          position: relative;
+          width: 38px;
+          height: 38px;
+          background: ${primaryColor};
+          border: 2.5px solid #ffffff;
+          border-radius: 50% 50% 50% 0;
+          transform: rotate(-45deg) scale(${scale});
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          box-shadow: 0 6px 16px ${glowColor}, 0 2px 6px rgba(0,0,0,0.35);
+          transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+          z-index: 2;
+        ">
+          ${innerSvg}
+        </div>
+        ${labelHtml}
       </div>
     `,
-    iconSize: [34, 34],
-    iconAnchor: [17, 34],
-    popupAnchor: [0, -34],
+    iconSize: [0, 0],
+    iconAnchor: [0, 0],
+    popupAnchor: [0, -44],
   });
 };
 
-export const userLocationIcon = L.divIcon({
-  className: 'user-location-marker',
-  html: `
-    <div style="
-      position: relative;
-      width: 32px;
-      height: 32px;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-    ">
+export const createUserLocationIcon = (isLiveTracking = false) =>
+  L.divIcon({
+    className: 'user-location-marker',
+    html: `
       <div style="
-        position: absolute;
-        width: 30px;
-        height: 30px;
-        background: rgba(14, 165, 233, 0.4);
-        border-radius: 50%;
-        animation: pulse 1.8s infinite;
-      "></div>
-      <div style="
-        width: 14px;
-        height: 14px;
-        background: #0ea5e9;
-        border: 2.5px solid #ffffff;
-        border-radius: 50%;
-        box-shadow: 0 0 10px rgba(14, 165, 233, 0.9);
-      "></div>
-    </div>
-  `,
-  iconSize: [32, 32],
-  iconAnchor: [16, 16],
-});
+        position: relative;
+        width: 40px;
+        height: 40px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      ">
+        <div class="${isLiveTracking ? 'petosory-radar-live' : 'petosory-radar-idle'}" style="
+          position: absolute;
+          width: 36px;
+          height: 36px;
+          background: ${isLiveTracking ? 'rgba(16, 185, 129, 0.35)' : 'rgba(14, 165, 233, 0.35)'};
+          border: 1.5px solid ${isLiveTracking ? 'rgba(16, 185, 129, 0.7)' : 'rgba(14, 165, 233, 0.6)'};
+          border-radius: 50%;
+        "></div>
+        <div style="
+          position: relative;
+          width: 16px;
+          height: 16px;
+          background: ${isLiveTracking ? '#10b981' : '#0ea5e9'};
+          border: 3px solid #ffffff;
+          border-radius: 50%;
+          box-shadow: 0 0 12px ${isLiveTracking ? 'rgba(16, 185, 129, 0.95)' : 'rgba(14, 165, 233, 0.95)'};
+          z-index: 2;
+        "></div>
+      </div>
+    `,
+    iconSize: [40, 40],
+    iconAnchor: [20, 20],
+  });
+
+export const userLocationIcon = createUserLocationIcon(false);
 
 export const getCurrentPosition = () => {
   return new Promise((resolve, reject) => {
@@ -72,9 +217,50 @@ export const getCurrentPosition = () => {
       return;
     }
     navigator.geolocation.getCurrentPosition(
-      (pos) => resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
+      (pos) =>
+        resolve({
+          lat: pos.coords.latitude,
+          lng: pos.coords.longitude,
+          accuracy: pos.coords.accuracy,
+          timestamp: pos.timestamp,
+        }),
       (err) => reject(err),
-      { timeout: 10000, enableHighAccuracy: true }
+      { timeout: 10000, enableHighAccuracy: true, maximumAge: 0 }
     );
   });
+};
+
+/**
+ * Subscribe to real-time user geolocation updates using navigator.geolocation.watchPosition
+ * Returns a stop() cleanup function.
+ */
+export const watchUserPosition = (onUpdate, onError) => {
+  if (!navigator.geolocation) {
+    if (onError) onError(new Error('Trình duyệt không hỗ trợ định vị GPS thời gian thực'));
+    return () => {};
+  }
+
+  const watchId = navigator.geolocation.watchPosition(
+    (pos) => {
+      onUpdate({
+        lat: pos.coords.latitude,
+        lng: pos.coords.longitude,
+        accuracy: pos.coords.accuracy,
+        speed: pos.coords.speed,
+        timestamp: pos.timestamp || Date.now(),
+      });
+    },
+    (err) => {
+      if (onError) onError(err);
+    },
+    {
+      enableHighAccuracy: true,
+      timeout: 15000,
+      maximumAge: 2000,
+    }
+  );
+
+  return () => {
+    navigator.geolocation.clearWatch(watchId);
+  };
 };

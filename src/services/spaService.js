@@ -56,7 +56,14 @@ const initSpasStorage = () => {
   let spas = storage.get('spas');
   if (!spas || !spas.length) {
     storage.set('spas', INITIAL_SPAS);
-    spas = INITIAL_SPAS;
+    return INITIAL_SPAS;
+  }
+  // Ensure new seed entries (e.g. veterinary clinics) are merged into existing cached spas
+  const existingIds = new Set(spas.map((s) => s.id));
+  const missingSeeds = INITIAL_SPAS.filter((seed) => !existingIds.has(seed.id));
+  if (missingSeeds.length > 0) {
+    spas = [...spas, ...missingSeeds];
+    storage.set('spas', spas);
   }
   return spas;
 };
