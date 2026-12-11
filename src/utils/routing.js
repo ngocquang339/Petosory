@@ -1,11 +1,14 @@
 /**
- * Free Google-Maps-style Turn-by-Turn Routing Helper using OpenStreetMap OSRM
- * Supports motorbike, car, and walking routes with natural Vietnamese instructions.
+ * Free Google-Maps-style Turn-by-Turn Routing & Live Navigation Helper using OpenStreetMap OSRM
+ * Supports alternative routes, motorbike/car/walking modes, bearing math, live route progress,
+ * and Vietnamese voice guidance via Web Speech API.
  */
 
+import { calculateDistanceNum } from './helpers';
+
 export const formatRouteDistance = (meters = 0) => {
-  if (meters < 1000) return `${Math.round(meters)} m`;
-  return `${(meters / 1000).toFixed(1)} km`;
+  if (meters < 1000) return `${Math.max(0, Math.round(meters))} m`;
+  return `${(meters / 1000).toFixed(1).replace('.', ',')} km`;
 };
 
 export const formatRouteDuration = (seconds = 0) => {
@@ -14,6 +17,49 @@ export const formatRouteDuration = (seconds = 0) => {
   const hours = Math.floor(mins / 60);
   const rem = mins % 60;
   return rem > 0 ? `${hours} giờ ${rem} phút` : `${hours} giờ`;
+};
+
+export const formatEtaClock = (durationSeconds = 0) => {
+  const arrival = new Date(Date.now() + Math.max(60, durationSeconds) * 1000);
+  return arrival.toLocaleTimeString('vi-VN', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  });
+};
+
+/**
+ * Compute compass bearing (0° = North, 90° = East, 180° = South, 270° = West)
+ */
+export const calculateBearing = (from, to) => {
+  if (!from || !to) return 0;
+  const toRad = (deg) => (deg * Math.PI) / 180;
+  const toDeg = (rad) => (rad * 180) / Math.PI;
+  const lat1 = toRad(from[0]);
+  const lat2 = toRad(to[0]);
+  const dLng = toRad(to[1] - from[1]);
+
+  const y = Math.sin(dLng) * Math.cos(lat2);
+  const x =
+    Math.cos(lat1) * Math.sin(lat2) -
+    Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLng);
+  return (toDeg(Math.atan2(y, x)) + 360) % 360;
+};
+
+const COMPASS_VI = [
+  'hướng Bắc',
+  'hướng Đông Bắc',
+  'hướng Đông',
+  'hướng Đông Nam',
+  'hướng Nam',
+  'hướng Tây Nam',
+  'hướng Tây',
+  'hướng Tây Bắc',
+];
+
+export const getCompassDirectionVi = (bearing = 0) => {
+  const idx = Math.round((((bearing % 360) + 360) % 360) / 45) % 8;
+  return COMPASS_VI[idx];
 };
 
 const MODIFIER_VI = {
@@ -35,8 +81,10 @@ const buildVietnameseInstruction = (step, destinationName = 'điểm đến') =>
   const intoStreet = street ? ` vào ${street}` : '';
 
   switch (type) {
-    case 'depart':
-      return street ? `Xuất phát đi theo ${street}` : 'Xuất phát theo tuyến đường chỉ dẫn';
+    case 'depart': {
+      const dir = getCompassDirectionVi(step?.maneuver?.bearing_after || 0);
+      return street ? `Đi về ${dir} theo ${street}` : `Đi về ${dir}`;
+    }
     case 'arrive':
       if (modifier === 'left') return `Đến nơi: ${destinationName} (ở bên trái)`;
       if (modifier === 'right') return `Đến nơi: ${destinationName} (ở bên phải)`;
@@ -61,62 +109,9 @@ const buildVietnameseInstruction = (step, destinationName = 'điểm đến') =>
   }
 };
 
-/**
- * Fetch real street route and turn-by-turn instructions between two points
- * @param {{ lat: number, lng: number }} origin
- * @param {{ lat: number, lng: number, name?: string }} destination
- * @param {'motorbike' | 'car' | 'foot'} mode
- */
-export const fetchDirectionsRoute = async (origin, destination, mode = 'motorbike') => {
-  const from = `${origin.lng},${origin.lat}`;
-  const to = `${destination.lng},${destination.lat}`;
-
-  // Select best OSRM profile endpoints (with reliable fallback)
-  const endpoints =
-    mode === 'foot'
-      ? [
-          `https://routing.openstreetmap.de/routed-foot/route/v1/driving/${from};${to}?overview=full&geometries=geojson&steps=true`,
-          `https://router.project-osrm.org/route/v1/foot/${from};${to}?overview=full&geometries=geojson&steps=true`,
-        ]
-      : mode === 'motorbike'
-      ? [
-          `https://routing.openstreetmap.de/routed-bike/route/v1/driving/${from};${to}?overview=full&geometries=geojson&steps=true`,
-          `https://routing.openstreetmap.de/routed-car/route/v1/driving/${from};${to}?overview=full&geometries=geojson&steps=true`,
-          `https://router.project-osrm.org/route/v1/driving/${from};${to}?overview=full&geometries=geojson&steps=true`,
-        ]
-      : [
-          `https://routing.openstreetmap.de/routed-car/route/v1/driving/${from};${to}?overview=full&geometries=geojson&steps=true`,
-          `https://router.project-osrm.org/route/v1/driving/${from};${to}?overview=full&geometries=geojson&steps=true`,
-        ];
-
-  let route = null;
-
-  for (const url of endpoints) {
-    try {
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 8000);
-      const res = await fetch(url, { signal: controller.signal });
-      clearTimeout(timeoutId);
-
-      if (!res.ok) continue;
-      const data = await res.json();
-      if (data?.code === 'Ok' && data.routes && data.routes.length > 0) {
-        route = data.routes[0];
-        break;
-      }
-    } catch {
-      // Try next fallback endpoint
-    }
-  }
-
-  if (!route) {
-    throw new Error('Không thể tải tuyến đường lúc này. Vui lòng thử lại sau giây lát.');
-  }
-
-  // Convert GeoJSON [lng, lat] -> Leaflet [lat, lng]
+const parseOsrmRoute = (route, origin, destination, mode, routeIndex = 0) => {
   const coordinates = (route.geometry?.coordinates || []).map(([lng, lat]) => [lat, lng]);
 
-  // Calculate bounding box for smooth map.fitBounds
   let minLat = origin.lat;
   let maxLat = origin.lat;
   let minLng = origin.lng;
@@ -130,7 +125,6 @@ export const fetchDirectionsRoute = async (origin, destination, mode = 'motorbik
   }
 
   const distanceMeters = route.distance || 0;
-  // Adjust realistic Hanoi urban travel duration for motorbike (~26 km/h avg)
   const rawDuration = route.duration || 0;
   const durationSeconds =
     mode === 'motorbike'
@@ -142,21 +136,47 @@ export const fetchDirectionsRoute = async (origin, destination, mode = 'motorbik
   const rawSteps = route.legs?.[0]?.steps || [];
   const steps = rawSteps.map((st, idx) => {
     const loc = st.maneuver?.location;
+    const stepPoint = loc ? [loc[1], loc[0]] : null;
+    // Find nearest coordinate index along polyline for live step tracking
+    let coordIndex = 0;
+    if (stepPoint && coordinates.length > 0) {
+      let bestDist = Infinity;
+      for (let i = 0; i < coordinates.length; i++) {
+        const d =
+          Math.abs(coordinates[i][0] - stepPoint[0]) +
+          Math.abs(coordinates[i][1] - stepPoint[1]);
+        if (d < bestDist) {
+          bestDist = d;
+          coordIndex = i;
+        }
+      }
+    }
+
     return {
-      id: `step-${idx}`,
+      id: `r${routeIndex}-step-${idx}`,
       instruction: buildVietnameseInstruction(st, destination.name || 'điểm đến'),
       streetName: st.name || '',
       distanceMeters: st.distance || 0,
       distanceText: formatRouteDistance(st.distance || 0),
       maneuverType: st.maneuver?.type || 'continue',
       modifier: st.maneuver?.modifier || 'straight',
-      location: loc ? [loc[1], loc[0]] : null,
+      location: stepPoint,
+      coordIndex,
     };
   });
 
+  // Midpoint of route for floating ETA label pill on the map
+  const midPoint =
+    coordinates.length > 0
+      ? coordinates[Math.floor(coordinates.length / 2)]
+      : [origin.lat, origin.lng];
+
   return {
+    id: `route-${routeIndex}`,
+    index: routeIndex,
     mode,
     coordinates,
+    midPoint,
     bounds: [
       [minLat, minLng],
       [maxLat, maxLng],
@@ -165,13 +185,192 @@ export const fetchDirectionsRoute = async (origin, destination, mode = 'motorbik
     distanceText: formatRouteDistance(distanceMeters),
     durationSeconds,
     durationText: formatRouteDuration(durationSeconds),
+    etaClock: formatEtaClock(durationSeconds),
     steps,
   };
 };
 
 /**
- * Build external Google Maps deep-link URL for native mobile turn-by-turn voice navigation
+ * Fetch primary + alternative street routes between two points
  */
+export const fetchDirectionsRoute = async (origin, destination, mode = 'motorbike') => {
+  const from = `${origin.lng},${origin.lat}`;
+  const to = `${destination.lng},${destination.lat}`;
+  const query = `overview=full&geometries=geojson&steps=true&alternatives=true`;
+
+  const endpoints =
+    mode === 'foot'
+      ? [
+          `https://routing.openstreetmap.de/routed-foot/route/v1/driving/${from};${to}?${query}`,
+          `https://router.project-osrm.org/route/v1/foot/${from};${to}?${query}`,
+        ]
+      : mode === 'motorbike'
+      ? [
+          `https://routing.openstreetmap.de/routed-bike/route/v1/driving/${from};${to}?${query}`,
+          `https://routing.openstreetmap.de/routed-car/route/v1/driving/${from};${to}?${query}`,
+          `https://router.project-osrm.org/route/v1/driving/${from};${to}?${query}`,
+        ]
+      : [
+          `https://routing.openstreetmap.de/routed-car/route/v1/driving/${from};${to}?${query}`,
+          `https://router.project-osrm.org/route/v1/driving/${from};${to}?${query}`,
+        ];
+
+  let rawRoutes = null;
+
+  for (const url of endpoints) {
+    try {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 8000);
+      const res = await fetch(url, { signal: controller.signal });
+      clearTimeout(timeoutId);
+
+      if (!res.ok) continue;
+      const data = await res.json();
+      if (data?.code === 'Ok' && data.routes && data.routes.length > 0) {
+        rawRoutes = data.routes.slice(0, 2); // Primary + up to 1 alternative like Google Maps
+        break;
+      }
+    } catch {
+      // Try next fallback endpoint
+    }
+  }
+
+  if (!rawRoutes) {
+    throw new Error('Không thể tải tuyến đường lúc này. Vui lòng thử lại sau giây lát.');
+  }
+
+  const parsedRoutes = rawRoutes.map((rt, idx) =>
+    parseOsrmRoute(rt, origin, destination, mode, idx)
+  );
+
+  return {
+    primary: parsedRoutes[0],
+    routes: parsedRoutes,
+  };
+};
+
+/**
+ * Sample dense points along a polyline so live simulated movement glides smoothly meter-by-meter
+ */
+export const densifyRouteCoordinates = (coordinates = [], stepMeters = 18) => {
+  if (!coordinates || coordinates.length < 2) return coordinates || [];
+  const dense = [coordinates[0]];
+
+  for (let i = 0; i < coordinates.length - 1; i++) {
+    const a = coordinates[i];
+    const b = coordinates[i + 1];
+    const segMeters = calculateDistanceNum(a[0], a[1], b[0], b[1]) * 1000;
+    const subdivisions = Math.max(1, Math.ceil(segMeters / stepMeters));
+    for (let s = 1; s <= subdivisions; s++) {
+      const ratio = s / subdivisions;
+      dense.push([
+        a[0] + (b[0] - a[0]) * ratio,
+        a[1] + (b[1] - a[1]) * ratio,
+      ]);
+    }
+  }
+  return dense;
+};
+
+/**
+ * Project current user position onto the active route to compute remaining path,
+ * active turn step, distance to next turn, remaining ETA, and compass heading.
+ */
+export const computeNavigationProgress = (currentPos, route) => {
+  if (!currentPos || !route || !route.coordinates || route.coordinates.length < 2) {
+    return null;
+  }
+
+  const coords = route.coordinates;
+  let closestIdx = 0;
+  let bestDistKm = Infinity;
+
+  for (let i = 0; i < coords.length; i++) {
+    const d = calculateDistanceNum(currentPos.lat, currentPos.lng, coords[i][0], coords[i][1]);
+    if (d < bestDistKm) {
+      bestDistKm = d;
+      closestIdx = i;
+    }
+  }
+
+  // Remaining distance along the polyline from closestIdx to end
+  let remainingMeters = 0;
+  for (let i = closestIdx; i < coords.length - 1; i++) {
+    remainingMeters +=
+      calculateDistanceNum(coords[i][0], coords[i][1], coords[i + 1][0], coords[i + 1][1]) * 1000;
+  }
+
+  const ratioRemaining =
+    route.distanceMeters > 0 ? Math.min(1, remainingMeters / route.distanceMeters) : 0;
+  const remainingDuration = Math.max(0, Math.round(route.durationSeconds * ratioRemaining));
+
+  // Bearing along the upcoming road segment
+  const lookAheadIdx = Math.min(coords.length - 1, closestIdx + 1);
+  const prevIdx = Math.max(0, closestIdx - 1);
+  const heading =
+    lookAheadIdx > closestIdx
+      ? calculateBearing(coords[closestIdx], coords[lookAheadIdx])
+      : calculateBearing(coords[prevIdx], coords[closestIdx]);
+
+  // Determine upcoming maneuver step
+  const steps = route.steps || [];
+  let upcomingStepIdx = steps.findIndex((st, idx) => idx > 0 && st.coordIndex > closestIdx);
+  if (upcomingStepIdx === -1) {
+    upcomingStepIdx = Math.max(0, steps.length - 1);
+  }
+
+  const currentStep = steps[upcomingStepIdx] || steps[0];
+  const nextStep = steps[upcomingStepIdx + 1] || null;
+
+  let distanceToTurnMeters = 0;
+  if (currentStep && currentStep.coordIndex > closestIdx) {
+    const endIdx = Math.min(coords.length - 1, currentStep.coordIndex);
+    for (let i = closestIdx; i < endIdx; i++) {
+      distanceToTurnMeters +=
+        calculateDistanceNum(coords[i][0], coords[i][1], coords[i + 1][0], coords[i + 1][1]) * 1000;
+    }
+  } else {
+    distanceToTurnMeters = remainingMeters;
+  }
+
+  const arrived = remainingMeters <= 25 || closestIdx >= coords.length - 1;
+
+  return {
+    closestIdx,
+    heading,
+    traveledCoords: coords.slice(0, closestIdx + 1),
+    remainingCoords: [[currentPos.lat, currentPos.lng], ...coords.slice(closestIdx + 1)],
+    remainingMeters,
+    remainingDistanceText: formatRouteDistance(remainingMeters),
+    remainingDuration,
+    remainingDurationText: arrived ? 'Đã đến nơi' : formatRouteDuration(remainingDuration),
+    etaClock: formatEtaClock(remainingDuration),
+    currentStep,
+    nextStep,
+    distanceToTurnMeters,
+    distanceToTurnText: formatRouteDistance(distanceToTurnMeters),
+    arrived,
+  };
+};
+
+/**
+ * Vietnamese Voice Navigation announcement via Web Speech API
+ */
+export const speakVietnameseNav = (text, enabled = true) => {
+  if (!enabled || !text || typeof window === 'undefined' || !('speechSynthesis' in window)) {
+    return;
+  }
+  try {
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.lang = 'vi-VN';
+    utterance.rate = 1.05;
+    window.speechSynthesis.speak(utterance);
+  } catch {
+    // ignore speech errors
+  }
+};
+
 export const getGoogleMapsDirectionsUrl = (origin, destination, mode = 'motorbike') => {
   const travelmode = mode === 'foot' ? 'walking' : 'driving';
   return `https://www.google.com/maps/dir/?api=1&origin=${origin.lat},${origin.lng}&destination=${destination.lat},${destination.lng}&travelmode=${travelmode}`;

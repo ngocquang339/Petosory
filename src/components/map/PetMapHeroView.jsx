@@ -34,7 +34,12 @@ import {
   detectLocationByIP,
   reverseGeocodeProvince,
 } from '../../utils/maps';
-import { fetchDirectionsRoute } from '../../utils/routing';
+import {
+  fetchDirectionsRoute,
+  densifyRouteCoordinates,
+  computeNavigationProgress,
+  speakVietnameseNav,
+} from '../../utils/routing';
 import { spaService, fetchLiveOsmHanoiPlaces } from '../../services/spaService';
 
 const DISTRICT_COORDINATES = {
@@ -104,13 +109,23 @@ export const PetMapHeroView = ({ embedded = false }) => {
   // Out-of-Hanoi warning state when GPS or search falls outside Hà Nội
   const [outOfHanoiAlert, setOutOfHanoiAlert] = useState(null);
 
-  // Google-Maps-style Turn-by-Turn Directions states
+  // Google-Maps-style Turn-by-Turn Directions & Live Navigation states
   const [directionsTarget, setDirectionsTarget] = useState(null);
   const [travelMode, setTravelMode] = useState('motorbike'); // 'motorbike' | 'car' | 'foot'
-  const [routeData, setRouteData] = useState(null);
+  const [routesList, setRoutesList] = useState([]);
+  const [selectedRouteIndex, setSelectedRouteIndex] = useState(0);
   const [isLoadingRoute, setIsLoadingRoute] = useState(false);
   const [routeError, setRouteError] = useState(null);
   const [activeStep, setActiveStep] = useState(null);
+
+  const [isNavigating, setIsNavigating] = useState(false);
+  const [navPosition, setNavPosition] = useState(null);
+  const [navProgress, setNavProgress] = useState(null);
+  const [followCamera, setFollowCamera] = useState(true);
+  const [voiceEnabled, setVoiceEnabled] = useState(true);
+  const [navUseDemoDrive, setNavUseDemoDrive] = useState(true);
+
+  const routeData = routesList[selectedRouteIndex] || null;
 
   // Real-time Geolocation tracking states
   const [userCoords, setUserCoords] = useState(HANOI_DEFAULT_COORDS);
@@ -129,9 +144,43 @@ export const PetMapHeroView = ({ embedded = false }) => {
   const noticeTimerRef = useRef(null);
   const selectedRadiusRef = useRef(selectedRadius);
 
+  const navWatchStopRef = useRef(null);
+  const navDemoTimerRef = useRef(null);
+  const navDemoPointsRef = useRef([]);
+  const navDemoIdxRef = useRef(0);
+  const lastSpokenStepIdRef = useRef(null);
+  const voiceEnabledRef = useRef(voiceEnabled);
+  const directionsTargetRef = useRef(directionsTarget);
+
   useEffect(() => {
     selectedRadiusRef.current = selectedRadius;
   }, [selectedRadius]);
+
+  useEffect(() => {
+    voiceEnabledRef.current = voiceEnabled;
+  }, [voiceEnabled]);
+
+  useEffect(() => {
+    directionsTargetRef.current = directionsTarget;
+  }, [directionsTarget]);
+
+  const stopNavigationStreams = () => {
+    if (navWatchStopRef.current) {
+      navWatchStopRef.current();
+      navWatchStopRef.current = null;
+    }
+    if (navDemoTimerRef.current) {
+      clearInterval(navDemoTimerRef.current);
+      navDemoTimerRef.current = null;
+    }
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // ignore
+      }
+    }
+  };
 
   const showNotice = (notice, durationMs = 4500) => {
     setLocationNotice(notice);
@@ -141,12 +190,13 @@ export const PetMapHeroView = ({ embedded = false }) => {
     }
   };
 
-  // Stop live GPS & simulation cleanly on unmount
+  // Stop live GPS, simulation & active navigation cleanly on unmount
   useEffect(() => {
     return () => {
       if (watchStopRef.current) watchStopRef.current();
       if (simIntervalRef.current) clearInterval(simIntervalRef.current);
       if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
+      stopNavigationStreams();
     };
   }, []);
 
@@ -652,9 +702,174 @@ export const PetMapHeroView = ({ embedded = false }) => {
     setMobileView('map');
   };
 
+  const handleStopNavigation = () => {
+    stopNavigationStreams();
+    setIsNavigating(false);
+    setNavPosition(null);
+    setNavProgress(null);
+    setFollowCamera(true);
+    lastSpokenStepIdRef.current = null;
+  };
+
+  const applyNavigationPosition = (pos, route) => {
+    if (!pos || !route) return null;
+    const progress = computeNavigationProgress(pos, route);
+    if (!progress) return null;
+
+    setNavPosition(pos);
+    setNavProgress(progress);
+    setUserCoords(pos);
+    setLastUpdatedText(formatTimeNow());
+
+    if (progress.arrived) {
+      if (lastSpokenStepIdRef.current !== '__ARRIVED__') {
+        lastSpokenStepIdRef.current = '__ARRIVED__';
+        const destName = directionsTargetRef.current?.name || 'điểm đến';
+        speakVietnameseNav(`Bạn đã đến ${destName}.`, voiceEnabledRef.current);
+        showNotice(
+          {
+            type: 'success',
+            message: `Bạn đã đến ${destName}!`,
+          },
+          5000
+        );
+      }
+      if (navDemoTimerRef.current) {
+        clearInterval(navDemoTimerRef.current);
+        navDemoTimerRef.current = null;
+      }
+    } else if (
+      progress.currentStep?.id &&
+      lastSpokenStepIdRef.current !== progress.currentStep.id
+    ) {
+      lastSpokenStepIdRef.current = progress.currentStep.id;
+      speakVietnameseNav(progress.currentStep.instruction, voiceEnabledRef.current);
+    }
+
+    return progress;
+  };
+
+  const startNavigationEngine = (route, useDemo) => {
+    if (!route || !route.coordinates || route.coordinates.length < 2) return;
+    stopNavigationStreams();
+    setNavUseDemoDrive(useDemo);
+
+    if (useDemo) {
+      const densePoints = densifyRouteCoordinates(
+        route.coordinates,
+        route.mode === 'foot' ? 10 : 18
+      );
+      navDemoPointsRef.current = densePoints;
+
+      // Resume near current navPosition if switching mode mid-journey, else start from 0
+      let startIdx = 0;
+      if (navPosition?.lat && navPosition?.lng) {
+        let bestDist = Infinity;
+        densePoints.forEach((pt, idx) => {
+          const d = calculateDistanceNum(navPosition.lat, navPosition.lng, pt[0], pt[1]);
+          if (d < bestDist) {
+            bestDist = d;
+            startIdx = idx;
+          }
+        });
+      }
+      navDemoIdxRef.current = startIdx;
+
+      const tickDemo = () => {
+        const pts = navDemoPointsRef.current;
+        if (!pts || pts.length === 0) return;
+        const idx = Math.min(navDemoIdxRef.current, pts.length - 1);
+        const pt = pts[idx];
+        applyNavigationPosition({ lat: pt[0], lng: pt[1] }, route);
+        if (idx >= pts.length - 1) {
+          if (navDemoTimerRef.current) {
+            clearInterval(navDemoTimerRef.current);
+            navDemoTimerRef.current = null;
+          }
+          return;
+        }
+        navDemoIdxRef.current = idx + 1;
+      };
+
+      tickDemo();
+      navDemoTimerRef.current = setInterval(tickDemo, 420);
+      return;
+    }
+
+    // Real-time GPS watchPosition navigation (for users physically inside Hà Nội)
+    const initialPos = navPosition || userCoords;
+    applyNavigationPosition(initialPos, route);
+
+    navWatchStopRef.current = watchUserPosition(
+      (pos) => {
+        if (!isInsideHanoi(pos.lat, pos.lng)) {
+          showNotice(
+            {
+              type: 'info',
+              message:
+                'GPS thực tế hiện ngoài Hà Nội — tự động chuyển sang chế độ chạy thử theo lộ trình Hà Nội!',
+            },
+            4500
+          );
+          startNavigationEngine(route, true);
+          return;
+        }
+        applyNavigationPosition({ lat: pos.lat, lng: pos.lng }, route);
+      },
+      () => {
+        showNotice(
+          {
+            type: 'info',
+            message:
+              'Không nhận được tín hiệu GPS — đã chuyển sang chế độ chạy thử lộ trình để bạn trải nghiệm.',
+          },
+          4500
+        );
+        startNavigationEngine(route, true);
+      }
+    );
+  };
+
+  const handleStartNavigation = () => {
+    if (!routeData) return;
+    stopRealtimeTracking();
+    stopSimulation();
+    setOutOfHanoiAlert(null);
+    setShowUserPin(true);
+    setActiveStep(null);
+    setMobileView('map');
+    setIsNavigating(true);
+    setFollowCamera(true);
+    lastSpokenStepIdRef.current = null;
+
+    // Nếu người dùng đã bật LIVE GPS thực tế tại Hà Nội thì dùng GPS thật; ngược lại chạy tự động theo lộ trình Hà Nội
+    const shouldUseDemo = !isLiveTracking;
+    startNavigationEngine(routeData, shouldUseDemo);
+  };
+
+  const handleToggleNavDemoDrive = () => {
+    if (!isNavigating || !routeData) return;
+    startNavigationEngine(routeData, !navUseDemoDrive);
+  };
+
+  const handleToggleVoice = () => {
+    setVoiceEnabled((prev) => {
+      const next = !prev;
+      if (!next && typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        try {
+          window.speechSynthesis.cancel();
+        } catch {
+          // ignore
+        }
+      }
+      return next;
+    });
+  };
+
   // Load Google-Maps-style turn-by-turn directions from userCoords -> targetSpa
   const loadDirections = async (targetSpa, mode = travelMode) => {
     if (!targetSpa) return;
+    handleStopNavigation();
     setDirectionsTarget(targetSpa);
     setSelectedSpa(targetSpa);
     setTravelMode(mode);
@@ -664,9 +879,16 @@ export const PetMapHeroView = ({ embedded = false }) => {
 
     try {
       const result = await fetchDirectionsRoute(userCoords, targetSpa, mode);
-      setRouteData(result);
+      const parsedRoutes = result?.routes?.length
+        ? result.routes
+        : result?.primary
+        ? [result.primary]
+        : [];
+      setRoutesList(parsedRoutes);
+      setSelectedRouteIndex(0);
     } catch (err) {
-      setRouteData(null);
+      setRoutesList([]);
+      setSelectedRouteIndex(0);
       setRouteError(err.message || 'Không thể tải tuyến đường.');
     } finally {
       setIsLoadingRoute(false);
@@ -675,7 +897,6 @@ export const PetMapHeroView = ({ embedded = false }) => {
 
   const handleGetDirections = (spa) => {
     loadDirections(spa, travelMode);
-    // On desktop, DirectionsPanel appears in left sidebar automatically; on mobile, show map with route & summary pill
     setMobileView('map');
   };
 
@@ -687,9 +908,18 @@ export const PetMapHeroView = ({ embedded = false }) => {
     }
   };
 
+  const handleSelectRouteIndex = (idx) => {
+    if (idx >= 0 && idx < routesList.length) {
+      setSelectedRouteIndex(idx);
+      setActiveStep(null);
+    }
+  };
+
   const handleClearDirections = () => {
+    handleStopNavigation();
     setDirectionsTarget(null);
-    setRouteData(null);
+    setRoutesList([]);
+    setSelectedRouteIndex(0);
     setRouteError(null);
     setActiveStep(null);
   };
@@ -697,6 +927,7 @@ export const PetMapHeroView = ({ embedded = false }) => {
   const handleSelectDirectionStep = (step) => {
     setActiveStep(step);
     if (step?.location) {
+      if (isNavigating) setFollowCamera(false);
       setMapTargetCoords(step.location);
       setMapZoom(17.5);
       setMobileView('map');
@@ -864,12 +1095,21 @@ export const PetMapHeroView = ({ embedded = false }) => {
             travelMode={travelMode}
             onChangeTravelMode={handleChangeTravelMode}
             routeData={routeData}
+            routes={routesList}
+            selectedRouteIndex={selectedRouteIndex}
+            onSelectRoute={handleSelectRouteIndex}
             loading={isLoadingRoute}
             error={routeError}
             activeStepId={activeStep?.id || null}
             onSelectStep={handleSelectDirectionStep}
             onClose={handleClearDirections}
             onBookSpa={setBookingSpa}
+            isNavigating={isNavigating}
+            navProgress={navProgress}
+            onStartNavigation={handleStartNavigation}
+            onStopNavigation={handleStopNavigation}
+            voiceEnabled={voiceEnabled}
+            onToggleVoice={handleToggleVoice}
           />
         ) : (
           <>
@@ -1298,7 +1538,22 @@ export const PetMapHeroView = ({ embedded = false }) => {
           onGetDirections={handleGetDirections}
           onClearDirections={handleClearDirections}
           routeData={routeData}
+          routes={routesList}
+          selectedRouteIndex={selectedRouteIndex}
+          onSelectRoute={handleSelectRouteIndex}
           activeStepLocation={activeStep?.location || null}
+          isNavigating={isNavigating}
+          navProgress={navProgress}
+          navPosition={navPosition}
+          followCamera={followCamera}
+          onUserDragMap={() => setFollowCamera(false)}
+          onRecenterNav={() => setFollowCamera(true)}
+          onStartNavigation={handleStartNavigation}
+          onStopNavigation={handleStopNavigation}
+          voiceEnabled={voiceEnabled}
+          onToggleVoice={handleToggleVoice}
+          navUseDemoDrive={navUseDemoDrive}
+          onToggleNavDemoDrive={handleToggleNavDemoDrive}
           userLocation={userCoords}
           showUserPin={showUserPin}
           radiusMeters={Math.round(selectedRadius * 1000)}
@@ -1316,7 +1571,7 @@ export const PetMapHeroView = ({ embedded = false }) => {
         />
 
         {/* Prominent Out-of-Hanoi Notice Card */}
-        {outOfHanoiAlert && !bookingSpa && (
+        {outOfHanoiAlert && !bookingSpa && !isNavigating && (
           <div className="absolute inset-x-4 top-16 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 z-[1002] w-auto sm:w-full sm:max-w-md animate-scale-up pointer-events-auto">
             <div className="p-4 sm:p-5 rounded-2xl bg-white/98 dark:bg-slate-900/96 backdrop-blur-md border-2 border-amber-400 dark:border-amber-500/70 shadow-2xl space-y-3">
               <div className="flex items-start justify-between gap-3">
@@ -1378,7 +1633,11 @@ export const PetMapHeroView = ({ embedded = false }) => {
 
         {/* Floating Notification for Location Request / Status */}
         {locationNotice && !bookingSpa && !outOfHanoiAlert && (
-          <div className="absolute top-16 left-4 z-[1001] max-w-sm animate-scale-up pointer-events-auto">
+          <div
+            className={`absolute ${
+              isNavigating ? 'top-28' : 'top-16'
+            } left-4 z-[1006] max-w-sm animate-scale-up pointer-events-auto`}
+          >
             <div
               className={`px-3.5 py-2.5 rounded-2xl text-xs font-semibold backdrop-blur-md shadow-2xl border flex items-center justify-between gap-2.5 ${
                 locationNotice.type === 'success'

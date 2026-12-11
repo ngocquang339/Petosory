@@ -241,6 +241,86 @@ export const createUserLocationIcon = (isLiveTracking = false) =>
 
 export const userLocationIcon = createUserLocationIcon(false);
 
+/**
+ * Google-Maps-style rotating blue directional navigation arrow inside a glowing white disc
+ */
+export const createNavigationArrowIcon = (bearing = 0) =>
+  L.divIcon({
+    className: 'petosory-nav-arrow-marker',
+    html: `
+      <div style="
+        position: relative;
+        width: 48px;
+        height: 48px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      ">
+        <div class="petosory-radar-live" style="
+          position: absolute;
+          width: 46px;
+          height: 46px;
+          background: rgba(37, 99, 235, 0.25);
+          border: 1.5px solid rgba(59, 130, 246, 0.55);
+          border-radius: 50%;
+        "></div>
+        <div style="
+          position: relative;
+          width: 36px;
+          height: 36px;
+          background: rgba(255, 255, 255, 0.96);
+          border-radius: 50%;
+          box-shadow: 0 4px 14px rgba(15, 23, 42, 0.32), 0 0 0 2px rgba(37, 99, 235, 0.25);
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          z-index: 2;
+        ">
+          <svg
+            style="width: 22px; height: 22px; transform: rotate(${Math.round(bearing)}deg); transition: transform 0.25s linear;"
+            viewBox="0 0 24 24"
+          >
+            <path
+              d="M12 2L4.5 20.5L12 16.5L19.5 20.5L12 2Z"
+              fill="#2563eb"
+              stroke="#1d4ed8"
+              stroke-width="1.2"
+              stroke-linejoin="round"
+            />
+          </svg>
+        </div>
+      </div>
+    `,
+    iconSize: [48, 48],
+    iconAnchor: [24, 24],
+  });
+
+/**
+ * Google-Maps-style floating route ETA pill ("8 phút" / "9 phút") directly on the route polyline
+ */
+export const createRouteEtaLabelIcon = (text = '', isSelected = true) =>
+  L.divIcon({
+    className: 'petosory-route-eta-pill',
+    html: `
+      <div style="
+        transform: translate(-50%, -50%);
+        background: ${isSelected ? '#1d4ed8' : 'rgba(255,255,255,0.96)'};
+        color: ${isSelected ? '#ffffff' : '#1e293b'};
+        border: 1.5px solid ${isSelected ? '#60a5fa' : '#94a3b8'};
+        border-radius: 10px;
+        padding: 3px 9px;
+        font-size: 11px;
+        font-weight: 800;
+        white-space: nowrap;
+        box-shadow: 0 4px 12px rgba(15, 23, 42, 0.28);
+        cursor: pointer;
+        width: max-content;
+      ">${escapeHtml(text)}</div>
+    `,
+    iconSize: [0, 0],
+    iconAnchor: [0, 0],
+  });
+
 export const getCurrentPosition = () => {
   return new Promise((resolve, reject) => {
     if (!navigator.geolocation) {
