@@ -35,7 +35,7 @@ import {
   reverseGeocodeProvince,
 } from '../../utils/maps';
 import { fetchDirectionsRoute } from '../../utils/routing';
-import { spaService } from '../../services/spaService';
+import { spaService, fetchLiveOsmHanoiPlaces } from '../../services/spaService';
 
 const DISTRICT_COORDINATES = {
   'Đống Đa, Hà Nội': { lat: 21.0182, lng: 105.8245 },
@@ -76,7 +76,7 @@ const formatTimeNow = () =>
 export const PetMapHeroView = ({ embedded = false }) => {
   // Filters matching SRS: District, Allowed Radius, Service & Type (Spa vs Vet)
   const [selectedDistrict, setSelectedDistrict] = useState('Đống Đa, Hà Nội');
-  const [selectedRadius, setSelectedRadius] = useState(2); // in km (default 2km covers Spas & Vet Clinics)
+  const [selectedRadius, setSelectedRadius] = useState(3); // in km (default 3km covers real Đống Đa & Ba Đình places)
   const [selectedService, setSelectedService] = useState('Tất cả dịch vụ');
   const [typeFilter, setTypeFilter] = useState('all'); // 'all' | 'spa' | 'vet'
   const [mobileView, setMobileView] = useState('map'); // 'map' | 'list' on mobile (< md)
@@ -180,23 +180,46 @@ export const PetMapHeroView = ({ embedded = false }) => {
     };
   }, []);
 
-  // Load latest spas from Database Cloud & Local Storage (Hà Nội area only)
+  // Load latest real Hanoi spas from Database Cloud, Local Storage & live OpenStreetMap Overpass
   useEffect(() => {
+    let cancelled = false;
     const loadSpas = async () => {
       try {
         const data = await spaService.getSpas();
         const hanoiOnly = (data || []).filter((s) => isInsideHanoi(s.lat, s.lng));
-        if (hanoiOnly.length > 0) {
+        if (!cancelled && hanoiOnly.length > 0) {
           setSpas(hanoiOnly);
           if (!selectedSpa) {
             setSelectedSpa(hanoiOnly[0]);
           }
+        }
+
+        // Bổ sung thêm các địa điểm Pet Shop / Thú y có thật từ OpenStreetMap (không chặn tải ban đầu)
+        const osmPlaces = await fetchLiveOsmHanoiPlaces();
+        if (!cancelled && osmPlaces && osmPlaces.length > 0) {
+          setSpas((prev) => {
+            const merged = [...prev];
+            for (const osm of osmPlaces) {
+              if (!isInsideHanoi(osm.lat, osm.lng)) continue;
+              const isDup = merged.some(
+                (existing) =>
+                  existing.id === osm.id ||
+                  existing.name.toLowerCase() === osm.name.toLowerCase() ||
+                  calculateDistanceNum(existing.lat, existing.lng, osm.lat, osm.lng) < 0.08
+              );
+              if (!isDup) merged.push(osm);
+            }
+            return merged;
+          });
         }
       } catch (err) {
         console.warn('Load spas error:', err);
       }
     };
     loadSpas();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   // Tự động kiểm tra vị trí thực tế của người dùng khi vừa vào trang (không cắm chấm xanh giả ở Hà Nội nếu người dùng ở tỉnh khác)

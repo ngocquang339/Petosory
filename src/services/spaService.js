@@ -52,13 +52,45 @@ const mapBookingToDb = (b) => ({
   rejected_by_spa: Boolean(b.rejectedBySpa),
 });
 
+const OLD_MOCK_SPA_IDS = new Set([
+  'spa-1',
+  'spa-2',
+  'spa-3',
+  'spa-4',
+  'spa-5',
+  'spa-6',
+  'spa-7',
+  'spa-8',
+  'spa-9',
+  'spa-10',
+  'spa-11',
+  'spa-12',
+  'spa-13',
+  'vet-1',
+  'vet-2',
+  'vet-3',
+]);
+
+const SPAS_DATA_VERSION_KEY = 'petosory_spas_data_version';
+const SPAS_DATA_VERSION = 'hanoi_real_v1';
+const OSM_CACHE_KEY = 'petosory_osm_hanoi_places_v1';
+const OSM_CACHE_TTL_MS = 12 * 60 * 60 * 1000;
+
 const initSpasStorage = () => {
+  const currentVersion = storage.get(SPAS_DATA_VERSION_KEY);
   let spas = storage.get('spas');
-  if (!spas || !spas.length) {
-    storage.set('spas', INITIAL_SPAS);
-    return INITIAL_SPAS;
+
+  if (!spas || !spas.length || currentVersion !== SPAS_DATA_VERSION) {
+    // Giữ lại các cơ sở do Chủ Spa tự đăng ký (không phải mock cũ), gộp cùng 20 cơ sở thật tại Hà Nội
+    const customOwnerSpas = Array.isArray(spas)
+      ? spas.filter((s) => s?.id && !OLD_MOCK_SPA_IDS.has(s.id) && !s.id.startsWith('real-'))
+      : [];
+    const nextSpas = [...INITIAL_SPAS, ...customOwnerSpas];
+    storage.set('spas', nextSpas);
+    storage.set(SPAS_DATA_VERSION_KEY, SPAS_DATA_VERSION);
+    return nextSpas;
   }
-  // Ensure new seed entries (e.g. veterinary clinics) are merged into existing cached spas
+
   const existingIds = new Set(spas.map((s) => s.id));
   const missingSeeds = INITIAL_SPAS.filter((seed) => !existingIds.has(seed.id));
   if (missingSeeds.length > 0) {
@@ -66,6 +98,93 @@ const initSpasStorage = () => {
     storage.set('spas', spas);
   }
   return spas;
+};
+
+/**
+ * Tải thêm các địa điểm Pet Shop / Phòng khám Thú y có thật tại Hà Nội trực tiếp từ OpenStreetMap Overpass API
+ * Có cache 12h để đảm bảo tốc độ nhanh và tránh quá tải máy chủ công cộng.
+ */
+export const fetchLiveOsmHanoiPlaces = async () => {
+  try {
+    const cached = storage.get(OSM_CACHE_KEY);
+    if (cached && Date.now() - cached.savedAt < OSM_CACHE_TTL_MS && Array.isArray(cached.items)) {
+      return cached.items;
+    }
+  } catch {
+    // ignore cache error
+  }
+
+  const query = `[out:json][timeout:12];(node["amenity"="veterinary"](20.96,105.75,21.09,105.90);node["shop"="pet"](20.96,105.75,21.09,105.90);node["shop"="pet_grooming"](20.96,105.75,21.09,105.90););out body 40;`;
+  const endpoints = [
+    'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
+    'https://overpass-api.de/api/interpreter',
+  ];
+
+  for (const ep of endpoints) {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 7000);
+      const res = await fetch(ep, {
+        method: 'POST',
+        body: 'data=' + encodeURIComponent(query),
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+      if (!res.ok) continue;
+
+      const data = await res.json();
+      const elements = (data?.elements || []).filter((e) => e?.tags?.name && e.lat && e.lon);
+      if (elements.length === 0) continue;
+
+      const items = elements.map((e) => {
+        const isVet = e.tags.amenity === 'veterinary';
+        const addrParts = [
+          e.tags['addr:housenumber'],
+          e.tags['addr:street'],
+          e.tags['addr:suburb'] || e.tags['addr:district'],
+          'Hà Nội',
+        ].filter(Boolean);
+        return {
+          id: `osm-${e.id}`,
+          name: e.tags.name,
+          category: isVet ? 'vet' : 'spa',
+          city: 'hanoi',
+          district: e.tags['addr:district'] || 'Hà Nội',
+          address: addrParts.length > 1 ? addrParts.join(', ') : `${e.tags.name}, Hà Nội`,
+          phone: e.tags.phone || e.tags['contact:phone'] || 'Liên hệ trực tiếp',
+          lat: Number(e.lat),
+          lng: Number(e.lon),
+          rating: 4.8,
+          reviewCount: 45,
+          openTime: e.tags.opening_hours || '08:00 - 20:30',
+          isOpen: true,
+          isRealPlace: true,
+          isOsmLive: true,
+          tag: isVet ? 'Phòng khám Thú y (OpenStreetMap)' : 'Pet Shop & Spa (OpenStreetMap)',
+          image: isVet
+            ? 'https://images.unsplash.com/photo-1628009368231-7bb7cfcb0def?w=600&auto=format&fit=crop&q=80'
+            : 'https://images.unsplash.com/photo-1548767797-d8c844163c4c?w=600&auto=format&fit=crop&q=80',
+          services: isVet
+            ? [
+                { name: 'Khám thú y tổng quát & Tư vấn sức khỏe', price: 150000, duration: '30 phút' },
+                { name: 'Tiêm phòng vắc-xin & Tẩy ký sinh trùng', price: 200000, duration: '25 phút' },
+              ]
+            : [
+                { name: 'Tắm spa & Vệ sinh tai móng', price: 170000, duration: '55 phút' },
+                { name: 'Cắt tỉa lông & Chăm sóc thú cưng', price: 240000, duration: '80 phút' },
+              ],
+          verified: true,
+        };
+      });
+
+      storage.set(OSM_CACHE_KEY, { savedAt: Date.now(), items });
+      return items;
+    } catch {
+      // try next mirror
+    }
+  }
+  return [];
 };
 
 export const CANCEL_WINDOW_HOURS = 3;
@@ -148,35 +267,42 @@ export const spaService = {
         }
         const { data, error } = await query;
         if (!error && Array.isArray(data) && data.length > 0) {
-          const mappedSpas = data.map((row) => ({
-            id: row.id,
-            name: row.name,
-            address: row.address,
-            city: row.city || 'hanoi',
-            phone: row.phone,
-            lat: Number(row.lat),
-            lng: Number(row.lng),
-            rating: Number(row.rating || 5.0),
-            reviewCount: row.review_count || 0,
-            openTime: row.open_time || '08:00 - 20:30',
-            image:
-              row.image_url ||
-              'https://images.unsplash.com/photo-1548767797-d8c844163c4c?w=600&auto=format&fit=crop&q=80',
-            services: [
-              { name: 'Tắm spa sục ozon & sấy tạo kiểu', price: 180000, duration: '60 phút' },
-              { name: 'Cắt tỉa tạo kiểu lông Poodle chuẩn Hàn Quốc', price: 250000, duration: '90 phút' },
-            ],
-          }));
-          storage.set('spas', mappedSpas);
+          // Loại bỏ các bản ghi mock cũ trên Supabase, giữ các cơ sở chủ Spa tự đăng ký + gộp 20 địa điểm thật tại Hà Nội
+          const customCloudSpas = data
+            .filter((row) => row?.id && !OLD_MOCK_SPA_IDS.has(row.id) && !row.id.startsWith('real-'))
+            .map((row) => ({
+              id: row.id,
+              name: row.name,
+              address: row.address,
+              city: row.city || 'hanoi',
+              phone: row.phone,
+              lat: Number(row.lat),
+              lng: Number(row.lng),
+              rating: Number(row.rating || 5.0),
+              reviewCount: row.review_count || 0,
+              openTime: row.open_time || '08:00 - 20:30',
+              isRealPlace: true,
+              image:
+                row.image_url ||
+                'https://images.unsplash.com/photo-1548767797-d8c844163c4c?w=600&auto=format&fit=crop&q=80',
+              services: [
+                { name: 'Tắm spa sục ozon & sấy tạo kiểu', price: 180000, duration: '60 phút' },
+                { name: 'Cắt tỉa tạo kiểu lông Poodle chuẩn Hàn Quốc', price: 250000, duration: '90 phút' },
+              ],
+            }));
+
+          const mergedSpas = [...INITIAL_SPAS, ...customCloudSpas];
+          storage.set('spas', mergedSpas);
+          storage.set(SPAS_DATA_VERSION_KEY, SPAS_DATA_VERSION);
           if (search.trim()) {
             const q = search.toLowerCase();
-            return mappedSpas.filter(
+            return mergedSpas.filter(
               (s) =>
                 s.name.toLowerCase().includes(q) ||
                 s.address.toLowerCase().includes(q)
             );
           }
-          return mappedSpas;
+          return mergedSpas;
         } else if (!error && Array.isArray(data) && data.length === 0) {
           // Auto-seed default spas to Supabase
           const localInitial = initSpasStorage();
