@@ -29,7 +29,7 @@ export const Header = () => {
   const location = useLocation();
   const { user, role, logout, loginAsDemo } = useAuth();
   const { cartCount } = useCart();
-  const { selectedCity, selectCity, cities } = useAppLocation();
+  const { selectedCity, selectCity, cities, areaNotice, clearAreaNotice } = useAppLocation();
   const { theme, toggleTheme } = useThemeContext();
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -71,7 +71,7 @@ export const Header = () => {
             >
               {cities.map((c) => (
                 <option key={c.id} value={c.id}>
-                  {c.name}
+                  {c.id === 'hanoi' ? `${c.name} (Đang hoạt động)` : `${c.name} (Sắp mở)`}
                 </option>
               ))}
             </select>
@@ -85,6 +85,24 @@ export const Header = () => {
           <span>Giao nhanh 2H • Miễn phí vận chuyển từ 500k</span>
         </div>
       </div>
+
+      {/* Out-of-Hanoi area notice bar */}
+      {areaNotice && (
+        <div className="bg-amber-500/15 dark:bg-amber-950/80 border-b border-amber-400/50 dark:border-amber-700/70 px-4 py-2 text-xs text-amber-900 dark:text-amber-200 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2 font-semibold">
+            <MapPin className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+            <span>{areaNotice}</span>
+          </div>
+          <button
+            type="button"
+            onClick={clearAreaNotice}
+            aria-label="Đóng thông báo khu vực"
+            className="p-1 rounded-lg hover:bg-amber-500/20 text-amber-700 dark:text-amber-300 shrink-0 cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
 
       {/* Main navigation bar */}
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">

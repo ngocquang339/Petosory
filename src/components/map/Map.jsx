@@ -9,7 +9,12 @@ import {
   useMap as useLeafletMap,
 } from 'react-leaflet';
 import PetMarker from './Marker';
-import { createUserLocationIcon, isVetLocation } from '../../utils/maps';
+import {
+  createUserLocationIcon,
+  isVetLocation,
+  HANOI_MAX_BOUNDS,
+  HANOI_DEFAULT_COORDS,
+} from '../../utils/maps';
 import {
   RefreshCw,
   Radio,
@@ -68,7 +73,9 @@ export const Map = ({
 
   const mapCenter =
     center ||
-    (userLocation ? [userLocation.lat, userLocation.lng] : [21.0182, 105.8245]);
+    (userLocation
+      ? [userLocation.lat, userLocation.lng]
+      : [HANOI_DEFAULT_COORDS.lat, HANOI_DEFAULT_COORDS.lng]);
 
   const userIcon = useMemo(
     () => createUserLocationIcon(isLiveTracking || isSimulatingMove),
@@ -103,6 +110,9 @@ export const Map = ({
         key="pet-map-standard"
         center={mapCenter}
         zoom={zoom}
+        minZoom={11}
+        maxBounds={HANOI_MAX_BOUNDS}
+        maxBoundsViscosity={0.92}
         scrollWheelZoom={true}
         zoomControl={false}
         style={{ height: '100%', minHeight: '500px', width: '100%' }}
@@ -359,7 +369,7 @@ export const Map = ({
               <span className="text-slate-600 hidden sm:inline">|</span>
               <span className="hidden sm:inline-flex items-center gap-1 text-slate-300">
                 <Crosshair className="w-3 h-3 text-sky-400" />
-                <span>Phạm vi: <strong className="text-white">{radiusLabel}</strong></span>
+                <span>Hà Nội • Phạm vi: <strong className="text-white">{radiusLabel}</strong></span>
               </span>
               {(isLiveTracking || isSimulatingMove) && lastUpdatedText && (
                 <>

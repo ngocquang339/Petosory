@@ -22,7 +22,11 @@ import {
   useMapEvents,
 } from 'react-leaflet';
 import 'leaflet/dist/leaflet.css';
-import { createPetPinIcon } from '../../utils/maps';
+import {
+  createPetPinIcon,
+  isInsideHanoi,
+  HANOI_MAX_BOUNDS,
+} from '../../utils/maps';
 import { spaService } from '../../services/spaService';
 import { formatCurrency } from '../../utils/helpers';
 import Button from '../common/Button';
@@ -155,11 +159,18 @@ export const Management = ({ spa, onSpaUpdated }) => {
       if (data && data.length > 0) {
         const foundLat = parseFloat(Number(data[0].lat).toFixed(6));
         const foundLng = parseFloat(Number(data[0].lon).toFixed(6));
+        if (!isInsideHanoi(foundLat, foundLng)) {
+          setGeocodeMsg({
+            type: 'warning',
+            text: 'Địa chỉ này nằm ngoài phạm vi thành phố Hà Nội. Hiện tại Petosory chỉ hỗ trợ đăng ký cơ sở tại khu vực Hà Nội!',
+          });
+          return;
+        }
         setLat(foundLat);
         setLng(foundLng);
         setGeocodeMsg({
           type: 'success',
-          text: `Đã định vị thành công: [${foundLat}, ${foundLng}]`,
+          text: `Đã định vị thành công tại Hà Nội: [${foundLat}, ${foundLng}]`,
         });
       } else {
         setGeocodeMsg({
@@ -187,11 +198,18 @@ export const Management = ({ spa, onSpaUpdated }) => {
       (pos) => {
         const currentLat = parseFloat(pos.coords.latitude.toFixed(6));
         const currentLng = parseFloat(pos.coords.longitude.toFixed(6));
+        if (!isInsideHanoi(currentLat, currentLng)) {
+          setGeocodeMsg({
+            type: 'warning',
+            text: `Vị trí hiện tại của bạn [${currentLat}, ${currentLng}] nằm ngoài khu vực Hà Nội. Petosory hiện chỉ hỗ trợ đăng ký cơ sở trong phạm vi Hà Nội.`,
+          });
+          return;
+        }
         setLat(currentLat);
         setLng(currentLng);
         setGeocodeMsg({
           type: 'success',
-          text: `Đã lấy tọa độ GPS hiện tại: [${currentLat}, ${currentLng}]`,
+          text: `Đã lấy tọa độ GPS hiện tại tại Hà Nội: [${currentLat}, ${currentLng}]`,
         });
       },
       () => {
@@ -224,6 +242,13 @@ export const Management = ({ spa, onSpaUpdated }) => {
     }
     if (!address.trim()) {
       alert('Vui lòng nhập địa chỉ cơ sở!');
+      return;
+    }
+    if (!isInsideHanoi(lat, lng)) {
+      setGeocodeMsg({
+        type: 'warning',
+        text: 'Tọa độ cơ sở đang nằm ngoài phạm vi thành phố Hà Nội. Vui lòng chọn vị trí thuộc khu vực Hà Nội trước khi lưu!',
+      });
       return;
     }
 
@@ -465,6 +490,9 @@ export const Management = ({ spa, onSpaUpdated }) => {
             <MapContainer
               center={[lat, lng]}
               zoom={16}
+              minZoom={11}
+              maxBounds={HANOI_MAX_BOUNDS}
+              maxBoundsViscosity={0.92}
               scrollWheelZoom={true}
               className="w-full h-full"
             >

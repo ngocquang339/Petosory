@@ -3,6 +3,37 @@ import L from 'leaflet';
 // Fix for default Leaflet marker icon missing in bundled apps
 delete L.Icon.Default.prototype._getIconUrl;
 
+// Phạm vi hoạt động chính thức của Petosory: Thành phố Hà Nội
+export const HANOI_DEFAULT_COORDS = { lat: 21.0182, lng: 105.8245 };
+
+export const HANOI_BOUNDS = {
+  minLat: 20.56,
+  maxLat: 21.39,
+  minLng: 105.28,
+  maxLng: 106.03,
+};
+
+// Leaflet maxBounds [SouthWest, NorthEast] khóa khung nhìn bản đồ trong khu vực Hà Nội
+export const HANOI_MAX_BOUNDS = [
+  [20.52, 105.24],
+  [21.44, 106.08],
+];
+
+/**
+ * Kiểm tra tọa độ (lat, lng) có nằm trong phạm vi thành phố Hà Nội hay không
+ */
+export const isInsideHanoi = (lat, lng) => {
+  const numLat = Number(lat);
+  const numLng = Number(lng);
+  if (!Number.isFinite(numLat) || !Number.isFinite(numLng)) return false;
+  return (
+    numLat >= HANOI_BOUNDS.minLat &&
+    numLat <= HANOI_BOUNDS.maxLat &&
+    numLng >= HANOI_BOUNDS.minLng &&
+    numLng <= HANOI_BOUNDS.maxLng
+  );
+};
+
 export const defaultMarkerIcon = new L.Icon({
   iconUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon.png',
   iconRetinaUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon-2x.png',

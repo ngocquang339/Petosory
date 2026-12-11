@@ -22,7 +22,12 @@ import Map from './Map';
 import BookingModal from '../spa/BookingModal';
 import { INITIAL_SPAS } from '../../utils/constants';
 import { calculateDistanceNum } from '../../utils/helpers';
-import { isVetLocation, watchUserPosition } from '../../utils/maps';
+import {
+  isVetLocation,
+  watchUserPosition,
+  isInsideHanoi,
+  HANOI_DEFAULT_COORDS,
+} from '../../utils/maps';
 import { spaService } from '../../services/spaService';
 
 const DISTRICT_COORDINATES = {
@@ -79,10 +84,17 @@ export const PetMapHeroView = ({ embedded = false }) => {
   const [mapTargetCoords, setMapTargetCoords] = useState([21.0182, 105.8245]);
   const [mapZoom, setMapZoom] = useState(14.5);
 
-  // Spas & Vet Clinics data & active selection
-  const [spas, setSpas] = useState(INITIAL_SPAS);
-  const [selectedSpa, setSelectedSpa] = useState(INITIAL_SPAS[0]);
+  // Spas & Vet Clinics data & active selection (strictly filtered to Hà Nội operational area)
+  const initialHanoiSpas = useMemo(
+    () => INITIAL_SPAS.filter((s) => isInsideHanoi(s.lat, s.lng)),
+    []
+  );
+  const [spas, setSpas] = useState(initialHanoiSpas);
+  const [selectedSpa, setSelectedSpa] = useState(initialHanoiSpas[0]);
   const [bookingSpa, setBookingSpa] = useState(null);
+
+  // Out-of-Hanoi warning state when GPS or search falls outside Hà Nội
+  const [outOfHanoiAlert, setOutOfHanoiAlert] = useState(null);
 
   // Real-time Geolocation tracking states
   const [userCoords, setUserCoords] = useState({ lat: 21.0182, lng: 105.8245 });
@@ -150,15 +162,16 @@ export const PetMapHeroView = ({ embedded = false }) => {
     };
   }, []);
 
-  // Load latest spas from Database Cloud & Local Storage
+  // Load latest spas from Database Cloud & Local Storage (Hà Nội area only)
   useEffect(() => {
     const loadSpas = async () => {
       try {
         const data = await spaService.getSpas();
-        if (data && data.length > 0) {
-          setSpas(data);
+        const hanoiOnly = (data || []).filter((s) => isInsideHanoi(s.lat, s.lng));
+        if (hanoiOnly.length > 0) {
+          setSpas(hanoiOnly);
           if (!selectedSpa) {
-            setSelectedSpa(data[0]);
+            setSelectedSpa(hanoiOnly[0]);
           }
         }
       } catch (err) {
@@ -206,6 +219,23 @@ export const PetMapHeroView = ({ embedded = false }) => {
     let firstFix = true;
     watchStopRef.current = watchUserPosition(
       (pos) => {
+        // Kiểm tra xem vị trí GPS thực tế có nằm trong khu vực Hà Nội hay không
+        if (!isInsideHanoi(pos.lat, pos.lng)) {
+          stopRealtimeTracking();
+          setLocationNotice(null);
+          setOutOfHanoiAlert({
+            title: 'Vị trí của bạn hiện nằm ngoài khu vực Hà Nội',
+            detail: `Tọa độ GPS ghi nhận [${pos.lat.toFixed(4)}, ${pos.lng.toFixed(
+              4
+            )}] thuộc tỉnh/thành khác. Hiện tại Petosory chỉ đang hoạt động và hỗ trợ định vị Pet Spa & Thú y trong phạm vi thành phố Hà Nội.`,
+          });
+          setUserCoords(HANOI_DEFAULT_COORDS);
+          setMapTargetCoords([HANOI_DEFAULT_COORDS.lat, HANOI_DEFAULT_COORDS.lng]);
+          setMapZoom(getZoomForRadius(selectedRadiusRef.current));
+          return;
+        }
+
+        setOutOfHanoiAlert(null);
         const nextCoords = { lat: pos.lat, lng: pos.lng };
         setUserCoords(nextCoords);
         setGpsAccuracy(pos.accuracy ? Math.round(pos.accuracy) : null);
@@ -216,12 +246,12 @@ export const PetMapHeroView = ({ embedded = false }) => {
 
         if (firstFix) {
           firstFix = false;
-          setMapZoom(getZoomForRadius(selectedRadius));
+          setMapZoom(getZoomForRadius(selectedRadiusRef.current));
           setSelectedSpa(null);
           showNotice(
             {
               type: 'success',
-              message: `LIVE GPS đang hoạt động [${pos.lat.toFixed(4)}, ${pos.lng.toFixed(4)}] — tự động quét Spa & Thú y trong phạm vi ${selectedRadius}km!`,
+              message: `LIVE GPS tại Hà Nội [${pos.lat.toFixed(4)}, ${pos.lng.toFixed(4)}] — tự động quét Spa & Thú y trong phạm vi ${selectedRadiusRef.current}km!`,
             },
             4500
           );
@@ -367,30 +397,64 @@ export const PetMapHeroView = ({ embedded = false }) => {
         return;
       }
 
-      // Nominatim search with Hà Nội context
-      const searchParam =
-        query.toLowerCase().includes('hà nội') ||
-        query.toLowerCase().includes('hanoi')
-          ? query
-          : `${query}, Hà Nội, Việt Nam`;
+      // Ưu tiên tìm địa chỉ trực tiếp để nhận diện chính xác nếu người dùng gõ tỉnh/thành khác
+      const normalized = query.toLowerCase();
+      const mentionsOtherProvince = [
+        'hồ chí minh',
+        'sài gòn',
+        'tp hcm',
+        'tphcm',
+        'đà nẵng',
+        'hải phòng',
+        'cần thơ',
+        'bắc ninh',
+        'hải dương',
+        'nam định',
+        'nghệ an',
+        'thanh hóa',
+        'quảng ninh',
+        'nha trang',
+        'đà lạt',
+        'huế',
+        'bình dương',
+        'đồng nai',
+        'vũng tàu',
+      ].some((prov) => normalized.includes(prov));
 
-      let response = await fetch(
-        `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(
-          searchParam
-        )}&limit=1`,
-        { headers: { 'Accept-Language': 'vi' } }
-      );
-      let data = await response.json();
-
-      // If empty, try without Hanoi/Vietnam suffix
-      if (!data || data.length === 0) {
-        response = await fetch(
+      let data = [];
+      if (mentionsOtherProvince) {
+        const resOther = await fetch(
           `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(
-            query
+            `${query}, Việt Nam`
           )}&limit=1`,
           { headers: { 'Accept-Language': 'vi' } }
         );
+        data = await resOther.json();
+      } else {
+        // Tìm trong khung bản đồ Hà Nội trước
+        const searchParam =
+          normalized.includes('hà nội') || normalized.includes('hanoi')
+            ? query
+            : `${query}, Hà Nội, Việt Nam`;
+
+        let response = await fetch(
+          `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(
+            searchParam
+          )}&viewbox=105.28,21.39,106.03,20.56&limit=1`,
+          { headers: { 'Accept-Language': 'vi' } }
+        );
         data = await response.json();
+
+        // Nếu không khớp tại Hà Nội, tra cứu toàn quốc để báo rõ nếu thuộc tỉnh khác
+        if (!data || data.length === 0) {
+          response = await fetch(
+            `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(
+              `${query}, Việt Nam`
+            )}&limit=1`,
+            { headers: { 'Accept-Language': 'vi' } }
+          );
+          data = await response.json();
+        }
       }
 
       if (data && data.length > 0) {
@@ -398,6 +462,18 @@ export const PetMapHeroView = ({ embedded = false }) => {
         const foundLng = parseFloat(data[0].lon);
         const shortName = data[0].display_name.split(',')[0];
 
+        // Kiểm tra tọa độ tìm được có nằm trong Hà Nội hay không
+        if (!isInsideHanoi(foundLat, foundLng)) {
+          setLocationNotice(null);
+          setOutOfHanoiAlert({
+            title: `Khu vực "${shortName}" chưa được hỗ trợ`,
+            detail: `Địa chỉ bạn tìm kiếm nằm ngoài phạm vi thành phố Hà Nội. Hiện tại Petosory chỉ hoạt động và hỗ trợ định vị Pet Spa & Thú y tại khu vực Hà Nội.`,
+          });
+          setIsSearchingAddress(false);
+          return;
+        }
+
+        setOutOfHanoiAlert(null);
         const newCoords = { lat: foundLat, lng: foundLng };
         setUserCoords(newCoords);
         setMapTargetCoords([foundLat, foundLng]);
@@ -414,17 +490,21 @@ export const PetMapHeroView = ({ embedded = false }) => {
           setSelectedSpa(nearestSpa);
         }
 
-        setLocationNotice({
-          type: 'success',
-          message: `Đã định vị: ${shortName}! Đang quét các Spa quanh khu vực này.`,
-        });
-        setTimeout(() => setLocationNotice(null), 4500);
+        showNotice(
+          {
+            type: 'success',
+            message: `Đã định vị tại Hà Nội: ${shortName}! Đang quét Spa & Thú y quanh đây.`,
+          },
+          4500
+        );
       } else {
-        setLocationNotice({
-          type: 'error',
-          message: `Không tìm thấy địa chỉ "${query}". Hãy thử nhập kèm tên đường/quận (VD: 88 Hào Nam, Đống Đa).`,
-        });
-        setTimeout(() => setLocationNotice(null), 5000);
+        showNotice(
+          {
+            type: 'error',
+            message: `Không tìm thấy địa chỉ "${query}" tại Hà Nội. Hãy thử nhập kèm tên đường/quận (VD: 88 Hào Nam, Đống Đa).`,
+          },
+          5000
+        );
       }
     } catch (err) {
       console.error('Geocoding search error:', err);
@@ -984,8 +1064,69 @@ export const PetMapHeroView = ({ embedded = false }) => {
           className="w-full h-full min-h-[550px]"
         />
 
+        {/* Prominent Out-of-Hanoi Notice Card */}
+        {outOfHanoiAlert && !bookingSpa && (
+          <div className="absolute inset-x-4 top-16 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 z-[1002] w-auto sm:w-full sm:max-w-md animate-scale-up pointer-events-auto">
+            <div className="p-4 sm:p-5 rounded-2xl bg-white/98 dark:bg-slate-900/96 backdrop-blur-md border-2 border-amber-400 dark:border-amber-500/70 shadow-2xl space-y-3">
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-start gap-2.5">
+                  <div className="w-9 h-9 rounded-xl bg-amber-100 dark:bg-amber-500/20 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+                    <AlertCircle className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <span className="inline-block text-[10px] font-extrabold uppercase tracking-wider text-amber-700 dark:text-amber-400">
+                      Thông báo phạm vi hoạt động
+                    </span>
+                    <h4 className="text-sm font-black text-slate-900 dark:text-white leading-snug mt-0.5">
+                      {outOfHanoiAlert.title}
+                    </h4>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setOutOfHanoiAlert(null)}
+                  aria-label="Đóng thông báo"
+                  className="p-1 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                {outOfHanoiAlert.detail}
+              </p>
+
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOutOfHanoiAlert(null);
+                    setUserCoords(HANOI_DEFAULT_COORDS);
+                    setMapTargetCoords([HANOI_DEFAULT_COORDS.lat, HANOI_DEFAULT_COORDS.lng]);
+                    setMapZoom(getZoomForRadius(selectedRadius));
+                    setSelectedDistrict('Đống Đa, Hà Nội');
+                  }}
+                  className="px-3.5 py-2 rounded-xl bg-orange-500 hover:bg-orange-600 text-white text-xs font-bold shadow-sm transition-all cursor-pointer"
+                >
+                  Về trung tâm Hà Nội
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOutOfHanoiAlert(null);
+                    handleToggleSimulateMove();
+                  }}
+                  className="px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold transition-all cursor-pointer"
+                >
+                  Mô phỏng di chuyển tại Hà Nội
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Floating Notification for Location Request / Status */}
-        {locationNotice && !bookingSpa && (
+        {locationNotice && !bookingSpa && !outOfHanoiAlert && (
           <div className="absolute top-16 left-4 z-[1001] max-w-sm animate-scale-up pointer-events-auto">
             <div
               className={`px-3.5 py-2.5 rounded-2xl text-xs font-semibold backdrop-blur-md shadow-2xl border flex items-center justify-between gap-2.5 ${
