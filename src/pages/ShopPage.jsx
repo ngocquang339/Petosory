@@ -18,6 +18,12 @@ export const ShopPage = () => {
   const [searchQuery, setSearchQuery] = useState(initialSearch);
   const [maxPrice, setMaxPrice] = useState(1000000);
 
+  // Sync category & search when navigating to /shop?category=... or /shop?search=... from any link
+  useEffect(() => {
+    setSelectedCategory(searchParams.get('category') || 'all');
+    setSearchQuery(searchParams.get('search') || '');
+  }, [searchParams]);
+
   const fetchProducts = async () => {
     setLoading(true);
     try {
