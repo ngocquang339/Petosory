@@ -119,13 +119,12 @@ export const Map = ({
       >
         <MapController center={mapCenter} zoom={zoom} />
 
-        {/* Basemap: Clean CartoDB Voyager in Focus Mode (no distracting POIs) or Full Google Maps */}
+        {/* Basemap: Clean Google Maps (ẩn toàn bộ POI nhiễu như karaoke/cafe/quán ăn) hoặc Google Maps đầy đủ */}
         {focusMode ? (
           <TileLayer
-            key="carto-voyager-clean"
-            attribution="&copy; OpenStreetMap &copy; CARTO"
-            url="https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png"
-            subdomains="abcd"
+            key="google-maps-clean-focus"
+            attribution="&copy; Google Maps"
+            url="https://mt1.google.com/vt/lyrs=m&x={x}&y={y}&z={z}&apistyle=s.t%3A2%7Cp.v%3Aoff"
             maxZoom={20}
           />
         ) : (

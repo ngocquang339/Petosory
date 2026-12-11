@@ -181,8 +181,8 @@ html.dark ::-webkit-scrollbar-thumb {
 /* Chế độ tập trung thú cưng (Focus Mode): làm dịu màu nền đường phố & ẩn điểm nhiễu để Spa và Thú y nổi bật tối đa */
 html .petosory-focus-map .leaflet-container .leaflet-tile-pane,
 html.dark .petosory-focus-map .leaflet-container .leaflet-tile-pane {
-  filter: saturate(0.28) contrast(0.94) brightness(1.03) !important;
-  -webkit-filter: saturate(0.28) contrast(0.94) brightness(1.03) !important;
+  filter: saturate(0.55) contrast(0.97) brightness(1.02) !important;
+  -webkit-filter: saturate(0.55) contrast(0.97) brightness(1.02) !important;
   transition: filter 0.25s ease;
 }
 
