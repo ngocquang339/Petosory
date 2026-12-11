@@ -30,7 +30,7 @@ const DISTRICT_COORDINATES = {
   'Hai Bà Trưng, Hà Nội': { lat: 21.0065, lng: 105.8524 },
 };
 
-export const PetMapHeroView = () => {
+export const PetMapHeroView = ({ embedded = false }) => {
   // Filters matching screenshot dropdowns
   const [selectedDistrict, setSelectedDistrict] = useState('Đống Đa, Hà Nội');
   const [selectedRadius, setSelectedRadius] = useState(3); // in km
@@ -371,25 +371,41 @@ export const PetMapHeroView = () => {
   };
 
   return (
-    <div className="relative z-10 isolate w-full h-[calc(100vh-108px)] min-h-[620px] max-h-[920px] flex flex-col md:flex-row bg-slate-50 dark:bg-[#0b1320] text-slate-800 dark:text-slate-100 overflow-hidden font-sans transition-colors duration-200">
+    <div
+      className={`relative z-10 isolate w-full flex flex-col md:flex-row bg-slate-50 dark:bg-[#0b1320] text-slate-800 dark:text-slate-100 overflow-hidden font-sans transition-colors duration-200 ${
+        embedded
+          ? 'h-[780px] md:h-[660px] lg:h-[700px] rounded-3xl'
+          : 'h-[calc(100vh-108px)] min-h-[620px] max-h-[920px]'
+      }`}
+    >
       {/* LEFT PANEL (Responsive to Light & Dark Mode) */}
-      <div className="w-full md:w-[440px] lg:w-[480px] h-full flex flex-col bg-white dark:bg-[#0d1526] border-r border-slate-200 dark:border-slate-800 z-10 shrink-0 transition-colors duration-200">
+      <div className="w-full md:w-[420px] lg:w-[460px] h-[380px] md:h-full flex flex-col bg-white dark:bg-[#0d1526] border-b md:border-b-0 md:border-r border-slate-200 dark:border-slate-800 z-10 shrink-0 transition-colors duration-200">
         {/* Top Header */}
         <div className="p-4 sm:p-5 border-b border-slate-200 dark:border-slate-800 space-y-3 shrink-0 bg-white/95 dark:bg-[#0d1526]/95 backdrop-blur-md">
           {/* Brand Tagline Badge */}
-          <div>
-            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-orange-100 dark:bg-orange-950/60 text-orange-600 dark:text-orange-400 text-xs font-bold tracking-wide shadow-xs">
-              <Sparkles className="w-3.5 h-3.5 text-orange-500 shrink-0" />
-              <span>PETOSORY-Nền tảng chăm sóc thú cưng One For All</span>
+          {!embedded && (
+            <div>
+              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-orange-100 dark:bg-orange-950/60 text-orange-600 dark:text-orange-400 text-xs font-bold tracking-wide shadow-xs">
+                <Sparkles className="w-3.5 h-3.5 text-orange-500 shrink-0" aria-hidden="true" />
+                <span>PETOSORY — Nền tảng chăm sóc thú cưng One For All</span>
+              </div>
             </div>
-          </div>
+          )}
 
           {/* Title */}
           <div className="flex items-center gap-2">
-            <span className="text-orange-500 text-xl font-bold">📍</span>
-            <h1 className="text-base sm:text-lg font-black text-slate-900 dark:text-white tracking-wide uppercase">
-              TÌM PET SPA & GROOMING GẦN BẠN NHẤT
-            </h1>
+            <div className="w-8 h-8 rounded-xl bg-orange-500/15 text-orange-600 dark:text-orange-400 flex items-center justify-center shrink-0">
+              <MapPin className="w-4 h-4" aria-hidden="true" />
+            </div>
+            {embedded ? (
+              <h3 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white tracking-tight">
+                Tìm kiếm Spa & Grooming quanh bạn
+              </h3>
+            ) : (
+              <h1 className="text-base sm:text-lg font-black text-slate-900 dark:text-white tracking-wide uppercase">
+                TÌM PET SPA & GROOMING GẦN BẠN NHẤT
+              </h1>
+            )}
           </div>
 
           {/* Dedicated Exact Spa & Address Search Bar */}
