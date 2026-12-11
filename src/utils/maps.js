@@ -295,3 +295,146 @@ export const watchUserPosition = (onUpdate, onError) => {
     navigator.geolocation.clearWatch(watchId);
   };
 };
+
+const IP_LOC_CACHE_KEY = 'petosory_ip_location_cache_v1';
+const IP_LOC_TTL_MS = 10 * 60 * 1000;
+
+/**
+ * Detect approximate real location via free CORS-friendly IP geolocation providers
+ * (ipinfo.io -> freeipapi.com -> ipwho.is) with sessionStorage caching to avoid rate limits.
+ */
+export const detectLocationByIP = async () => {
+  try {
+    const cachedRaw = sessionStorage.getItem(IP_LOC_CACHE_KEY);
+    if (cachedRaw) {
+      const cached = JSON.parse(cachedRaw);
+      if (cached && Date.now() - cached.savedAt < IP_LOC_TTL_MS && cached.data) {
+        return cached.data;
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+
+  const saveCache = (data) => {
+    try {
+      sessionStorage.setItem(
+        IP_LOC_CACHE_KEY,
+        JSON.stringify({ savedAt: Date.now(), data })
+      );
+    } catch {
+      // ignore
+    }
+  };
+
+  // Provider 1: ipinfo.io (clean Vietnamese city/region names, CORS *)
+  try {
+    const res = await fetch('https://ipinfo.io/json');
+    if (res.ok) {
+      const d = await res.json();
+      if (d?.loc && d.loc.includes(',')) {
+        const [latStr, lngStr] = d.loc.split(',');
+        const lat = parseFloat(latStr);
+        const lng = parseFloat(lngStr);
+        if (Number.isFinite(lat) && Number.isFinite(lng)) {
+          const regionClean = (d.region || '').replace(/\s*Province$/i, '').trim();
+          const label = [d.city, regionClean]
+            .filter((v, i, arr) => v && arr.indexOf(v) === i)
+            .join(', ');
+          const result = {
+            lat,
+            lng,
+            city: d.city || regionClean || '',
+            region: regionClean || d.city || '',
+            label: label || 'Việt Nam',
+            source: 'ipinfo',
+          };
+          saveCache(result);
+          return result;
+        }
+      }
+    }
+  } catch {
+    // try next provider
+  }
+
+  // Provider 2: freeipapi.com (CORS *)
+  try {
+    const res = await fetch('https://freeipapi.com/api/json');
+    if (res.ok) {
+      const d = await res.json();
+      const lat = Number(d?.latitude);
+      const lng = Number(d?.longitude);
+      if (Number.isFinite(lat) && Number.isFinite(lng) && (lat !== 0 || lng !== 0)) {
+        const label = [d.cityName, d.regionName]
+          .filter((v, i, arr) => v && v !== '-' && arr.indexOf(v) === i)
+          .join(', ');
+        const result = {
+          lat,
+          lng,
+          city: d.cityName || '',
+          region: d.regionName || '',
+          label: label || 'Việt Nam',
+          source: 'freeipapi',
+        };
+        saveCache(result);
+        return result;
+      }
+    }
+  } catch {
+    // try next provider
+  }
+
+  // Provider 3: ipwho.is (CORS *)
+  try {
+    const res = await fetch('https://ipwho.is/');
+    if (res.ok) {
+      const d = await res.json();
+      const lat = Number(d?.latitude);
+      const lng = Number(d?.longitude);
+      if (d?.success !== false && Number.isFinite(lat) && Number.isFinite(lng)) {
+        const label = [d.city, d.region]
+          .filter((v, i, arr) => v && arr.indexOf(v) === i)
+          .join(', ');
+        const result = {
+          lat,
+          lng,
+          city: d.city || '',
+          region: d.region || '',
+          label: label || 'Việt Nam',
+          source: 'ipwho',
+        };
+        saveCache(result);
+        return result;
+      }
+    }
+  } catch {
+    // ignore
+  }
+
+  return null;
+};
+
+/**
+ * Reverse geocode coordinates to a human-readable Vietnamese city/province name
+ */
+export const reverseGeocodeProvince = async (lat, lng) => {
+  try {
+    const res = await fetch(
+      `https://nominatim.openstreetmap.org/reverse?format=json&lat=${encodeURIComponent(
+        lat
+      )}&lon=${encodeURIComponent(lng)}&zoom=10`,
+      { headers: { 'Accept-Language': 'vi' } }
+    );
+    if (!res.ok) return null;
+    const d = await res.json();
+    const addr = d?.address || {};
+    const parts = [
+      addr.city_district || addr.county || addr.town || addr.suburb,
+      addr.city || addr.state || addr.province,
+    ].filter(Boolean);
+    return parts.length > 0 ? parts.join(', ') : d?.display_name?.split(',').slice(0, 2).join(', ') || null;
+  } catch {
+    return null;
+  }
+};

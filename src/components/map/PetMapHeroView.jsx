@@ -27,6 +27,8 @@ import {
   watchUserPosition,
   isInsideHanoi,
   HANOI_DEFAULT_COORDS,
+  detectLocationByIP,
+  reverseGeocodeProvince,
 } from '../../utils/maps';
 import { spaService } from '../../services/spaService';
 
@@ -97,7 +99,9 @@ export const PetMapHeroView = ({ embedded = false }) => {
   const [outOfHanoiAlert, setOutOfHanoiAlert] = useState(null);
 
   // Real-time Geolocation tracking states
-  const [userCoords, setUserCoords] = useState({ lat: 21.0182, lng: 105.8245 });
+  const [userCoords, setUserCoords] = useState(HANOI_DEFAULT_COORDS);
+  // Chỉ hiện chấm xanh "Vị trí của bạn" khi đã xác thực đang ở Hà Nội hoặc đang chạy mô phỏng/chọn địa chỉ Hà Nội
+  const [showUserPin, setShowUserPin] = useState(false);
   const [isLocating, setIsLocating] = useState(false);
   const [isLiveTracking, setIsLiveTracking] = useState(false);
   const [isSimulatingMove, setIsSimulatingMove] = useState(false);
@@ -181,7 +185,38 @@ export const PetMapHeroView = ({ embedded = false }) => {
     loadSpas();
   }, []);
 
-  // Toggle Real-Time GPS Tracking (navigator.geolocation.watchPosition)
+  // Tự động kiểm tra vị trí thực tế của người dùng khi vừa vào trang (không cắm chấm xanh giả ở Hà Nội nếu người dùng ở tỉnh khác)
+  useEffect(() => {
+    let cancelled = false;
+
+    const verifyInitialArea = async () => {
+      const detected = await detectLocationByIP();
+      if (cancelled || !detected) return;
+
+      if (!isInsideHanoi(detected.lat, detected.lng)) {
+        setShowUserPin(false);
+        setOutOfHanoiAlert({
+          title: `Bạn đang ở ${detected.label} (ngoài phạm vi Hà Nội)`,
+          detail: `Hệ thống phát hiện vị trí thực tế của bạn tại ${detected.label} [${detected.lat.toFixed(
+            4
+          )}, ${detected.lng.toFixed(
+            4
+          )}]. Hiện tại Petosory chỉ đang hoạt động và hỗ trợ định vị Pet Spa & Thú y trong khu vực Hà Nội.`,
+        });
+      } else {
+        setShowUserPin(true);
+        setUserCoords({ lat: detected.lat, lng: detected.lng });
+        setMapTargetCoords([detected.lat, detected.lng]);
+      }
+    };
+
+    verifyInitialArea();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Toggle Real-Time GPS Tracking (navigator.geolocation.watchPosition + cross-check tỉnh/thành thực tế)
   const handleToggleLiveTracking = () => {
     if (isLiveTracking) {
       stopRealtimeTracking();
@@ -195,14 +230,39 @@ export const PetMapHeroView = ({ embedded = false }) => {
       return;
     }
 
+    const triggerOutOfHanoi = (lat, lng, provinceLabel) => {
+      stopRealtimeTracking();
+      setLocationNotice(null);
+      setShowUserPin(false);
+      setOutOfHanoiAlert({
+        title: provinceLabel
+          ? `Bạn đang ở ${provinceLabel} (ngoài phạm vi Hà Nội)`
+          : 'Vị trí của bạn hiện nằm ngoài khu vực Hà Nội',
+        detail: `Hệ thống ghi nhận vị trí của bạn tại ${
+          provinceLabel ? `${provinceLabel} ` : ''
+        }[${lat.toFixed(4)}, ${lng.toFixed(
+          4
+        )}]. Hiện tại Petosory chỉ đang hoạt động và hỗ trợ định vị Pet Spa & Thú y trong phạm vi thành phố Hà Nội.`,
+      });
+      setUserCoords(HANOI_DEFAULT_COORDS);
+      setMapTargetCoords([HANOI_DEFAULT_COORDS.lat, HANOI_DEFAULT_COORDS.lng]);
+      setMapZoom(getZoomForRadius(selectedRadiusRef.current));
+    };
+
     if (!navigator.geolocation) {
-      showNotice(
-        {
-          type: 'error',
-          message: 'Trình duyệt không hỗ trợ GPS. Hãy dùng nút "Mô phỏng di chuyển" để trải nghiệm!',
-        },
-        5500
-      );
+      detectLocationByIP().then((ipLoc) => {
+        if (ipLoc && !isInsideHanoi(ipLoc.lat, ipLoc.lng)) {
+          triggerOutOfHanoi(ipLoc.lat, ipLoc.lng, ipLoc.label);
+        } else {
+          showNotice(
+            {
+              type: 'error',
+              message: 'Trình duyệt không hỗ trợ GPS. Hãy dùng nút "Mô phỏng di chuyển" để trải nghiệm!',
+            },
+            5500
+          );
+        }
+      });
       return;
     }
 
@@ -211,31 +271,32 @@ export const PetMapHeroView = ({ embedded = false }) => {
     showNotice(
       {
         type: 'info',
-        message: 'Đang kích hoạt định vị thời gian thực (GPS)... Hãy bấm "Cho phép" nếu trình duyệt hỏi quyền nhé.',
+        message: 'Đang xác định vị trí thực tế của bạn (GPS)... Hãy bấm "Cho phép" nếu trình duyệt hỏi quyền nhé.',
       },
       0
     );
 
     let firstFix = true;
     watchStopRef.current = watchUserPosition(
-      (pos) => {
-        // Kiểm tra xem vị trí GPS thực tế có nằm trong khu vực Hà Nội hay không
+      async (pos) => {
+        // Trường hợp 1: GPS trả tọa độ nằm ngoài Hà Nội -> dịch tên tỉnh & hiện thông báo ngay
         if (!isInsideHanoi(pos.lat, pos.lng)) {
-          stopRealtimeTracking();
-          setLocationNotice(null);
-          setOutOfHanoiAlert({
-            title: 'Vị trí của bạn hiện nằm ngoài khu vực Hà Nội',
-            detail: `Tọa độ GPS ghi nhận [${pos.lat.toFixed(4)}, ${pos.lng.toFixed(
-              4
-            )}] thuộc tỉnh/thành khác. Hiện tại Petosory chỉ đang hoạt động và hỗ trợ định vị Pet Spa & Thú y trong phạm vi thành phố Hà Nội.`,
-          });
-          setUserCoords(HANOI_DEFAULT_COORDS);
-          setMapTargetCoords([HANOI_DEFAULT_COORDS.lat, HANOI_DEFAULT_COORDS.lng]);
-          setMapZoom(getZoomForRadius(selectedRadiusRef.current));
+          const provinceName = await reverseGeocodeProvince(pos.lat, pos.lng);
+          triggerOutOfHanoi(pos.lat, pos.lng, provinceName);
           return;
         }
 
+        // Trường hợp 2: Máy tính bàn không có chip GPS nên trình duyệt trả IP gateway sai số lớn (> 5km) tại Hà Nội -> đối chiếu IP thực tế
+        if (pos.accuracy && pos.accuracy > 5000) {
+          const ipLoc = await detectLocationByIP();
+          if (ipLoc && !isInsideHanoi(ipLoc.lat, ipLoc.lng)) {
+            triggerOutOfHanoi(ipLoc.lat, ipLoc.lng, ipLoc.label);
+            return;
+          }
+        }
+
         setOutOfHanoiAlert(null);
+        setShowUserPin(true);
         const nextCoords = { lat: pos.lat, lng: pos.lng };
         setUserCoords(nextCoords);
         setGpsAccuracy(pos.accuracy ? Math.round(pos.accuracy) : null);
@@ -257,8 +318,15 @@ export const PetMapHeroView = ({ embedded = false }) => {
           );
         }
       },
-      (error) => {
+      async (error) => {
         stopRealtimeTracking();
+        // Nếu trình duyệt không cấp quyền GPS hoặc timeout, kiểm tra qua IP để vẫn báo chính xác nếu đang ở tỉnh khác
+        const ipLoc = await detectLocationByIP();
+        if (ipLoc && !isInsideHanoi(ipLoc.lat, ipLoc.lng)) {
+          triggerOutOfHanoi(ipLoc.lat, ipLoc.lng, ipLoc.label);
+          return;
+        }
+
         let errorMsg = 'Không thể lấy được vị trí GPS hiện tại.';
         if (error.code === 1) {
           errorMsg =
@@ -273,7 +341,7 @@ export const PetMapHeroView = ({ embedded = false }) => {
     );
   };
 
-  // Toggle Demo Movement Simulation (walks along Hanoi streets every 2.2s to verify live radius filtering)
+  // Toggle Demo Movement Simulation (walks along Hanoi streets every 2.4s to verify live radius filtering)
   const handleToggleSimulateMove = () => {
     if (isSimulatingMove) {
       stopSimulation();
@@ -288,6 +356,8 @@ export const PetMapHeroView = ({ embedded = false }) => {
     }
 
     stopRealtimeTracking();
+    setOutOfHanoiAlert(null);
+    setShowUserPin(true);
     setIsSimulatingMove(true);
     setGpsAccuracy(25);
     setSelectedSpa(null);
@@ -474,6 +544,7 @@ export const PetMapHeroView = ({ embedded = false }) => {
         }
 
         setOutOfHanoiAlert(null);
+        setShowUserPin(true);
         const newCoords = { lat: foundLat, lng: foundLng };
         setUserCoords(newCoords);
         setMapTargetCoords([foundLat, foundLng]);
@@ -1050,6 +1121,7 @@ export const PetMapHeroView = ({ embedded = false }) => {
           onSelectSpa={handleSelectSpaCard}
           onBookSpa={setBookingSpa}
           userLocation={userCoords}
+          showUserPin={showUserPin}
           radiusMeters={Math.round(selectedRadius * 1000)}
           onRefreshArea={handleRefreshArea}
           onLocateUser={handleToggleLiveTracking}

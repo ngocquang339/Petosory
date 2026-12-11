@@ -54,6 +54,7 @@ export const Map = ({
   onSelectSpa,
   onBookSpa,
   userLocation = { lat: 21.0182, lng: 105.8245 },
+  showUserPin = true,
   radiusMeters = 3000,
   onRefreshArea,
   onLocateUser,
@@ -167,8 +168,8 @@ export const Map = ({
           />
         )}
 
-        {/* Real-time User Location Pin */}
-        {userLocation && (
+        {/* Real-time User Location Pin (chỉ hiển thị khi xác thực đang ở Hà Nội hoặc đang mô phỏng) */}
+        {userLocation && showUserPin && (
           <LeafletMarker
             position={[userLocation.lat, userLocation.lng]}
             icon={userIcon}
