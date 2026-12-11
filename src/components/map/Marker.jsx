@@ -2,7 +2,14 @@ import React, { useMemo } from 'react';
 import { Marker as LeafletMarker, Popup } from 'react-leaflet';
 import { createPetPinIcon, isVetLocation } from '../../utils/maps';
 
-export const PetMarker = ({ spa, isSelected, showLabel = true, onClick, onBook }) => {
+export const PetMarker = ({
+  spa,
+  isSelected,
+  showLabel = true,
+  onClick,
+  onBook,
+  onGetDirections,
+}) => {
   const isVet = isVetLocation(spa);
 
   const icon = useMemo(
@@ -55,7 +62,17 @@ export const PetMarker = ({ spa, isSelected, showLabel = true, onClick, onBook }
 
           <p className="text-[10.5px] text-slate-400 truncate">{spa.address}</p>
 
-          <div className="pt-1.5 border-t border-slate-700/60 flex items-center justify-between">
+          <div className="pt-1.5 border-t border-slate-700/60 flex items-center justify-between gap-1.5">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onGetDirections && onGetDirections(spa);
+              }}
+              className="px-2.5 py-1 rounded-lg text-[11px] font-bold text-white bg-sky-600 hover:bg-sky-500 cursor-pointer transition-colors"
+            >
+              Chỉ đường
+            </button>
             <button
               type="button"
               onClick={(e) => {
@@ -70,7 +87,6 @@ export const PetMarker = ({ spa, isSelected, showLabel = true, onClick, onBook }
             >
               Đặt lịch ngay
             </button>
-            <span className="text-[10px] text-slate-400">{spa.phone}</span>
           </div>
         </div>
       </Popup>

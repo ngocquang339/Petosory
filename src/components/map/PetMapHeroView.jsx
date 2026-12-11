@@ -19,8 +19,10 @@ import {
   PawPrint,
   List,
   Map as MapIcon,
+  Route,
 } from 'lucide-react';
 import Map from './Map';
+import DirectionsPanel from './DirectionsPanel';
 import BookingModal from '../spa/BookingModal';
 import { INITIAL_SPAS } from '../../utils/constants';
 import { calculateDistanceNum } from '../../utils/helpers';
@@ -32,6 +34,7 @@ import {
   detectLocationByIP,
   reverseGeocodeProvince,
 } from '../../utils/maps';
+import { fetchDirectionsRoute } from '../../utils/routing';
 import { spaService } from '../../services/spaService';
 
 const DISTRICT_COORDINATES = {
@@ -100,6 +103,14 @@ export const PetMapHeroView = ({ embedded = false }) => {
 
   // Out-of-Hanoi warning state when GPS or search falls outside Hà Nội
   const [outOfHanoiAlert, setOutOfHanoiAlert] = useState(null);
+
+  // Google-Maps-style Turn-by-Turn Directions states
+  const [directionsTarget, setDirectionsTarget] = useState(null);
+  const [travelMode, setTravelMode] = useState('motorbike'); // 'motorbike' | 'car' | 'foot'
+  const [routeData, setRouteData] = useState(null);
+  const [isLoadingRoute, setIsLoadingRoute] = useState(false);
+  const [routeError, setRouteError] = useState(null);
+  const [activeStep, setActiveStep] = useState(null);
 
   // Real-time Geolocation tracking states
   const [userCoords, setUserCoords] = useState(HANOI_DEFAULT_COORDS);
@@ -618,6 +629,57 @@ export const PetMapHeroView = ({ embedded = false }) => {
     setMobileView('map');
   };
 
+  // Load Google-Maps-style turn-by-turn directions from userCoords -> targetSpa
+  const loadDirections = async (targetSpa, mode = travelMode) => {
+    if (!targetSpa) return;
+    setDirectionsTarget(targetSpa);
+    setSelectedSpa(targetSpa);
+    setTravelMode(mode);
+    setIsLoadingRoute(true);
+    setRouteError(null);
+    setActiveStep(null);
+
+    try {
+      const result = await fetchDirectionsRoute(userCoords, targetSpa, mode);
+      setRouteData(result);
+    } catch (err) {
+      setRouteData(null);
+      setRouteError(err.message || 'Không thể tải tuyến đường.');
+    } finally {
+      setIsLoadingRoute(false);
+    }
+  };
+
+  const handleGetDirections = (spa) => {
+    loadDirections(spa, travelMode);
+    // On desktop, DirectionsPanel appears in left sidebar automatically; on mobile, show map with route & summary pill
+    setMobileView('map');
+  };
+
+  const handleChangeTravelMode = (nextMode) => {
+    if (directionsTarget) {
+      loadDirections(directionsTarget, nextMode);
+    } else {
+      setTravelMode(nextMode);
+    }
+  };
+
+  const handleClearDirections = () => {
+    setDirectionsTarget(null);
+    setRouteData(null);
+    setRouteError(null);
+    setActiveStep(null);
+  };
+
+  const handleSelectDirectionStep = (step) => {
+    setActiveStep(step);
+    if (step?.location) {
+      setMapTargetCoords(step.location);
+      setMapZoom(17.5);
+      setMobileView('map');
+    }
+  };
+
   // Dynamically compute distances from current userCoords
   const spasWithDistance = useMemo(() => {
     return spas.map((spa) => {
@@ -744,18 +806,50 @@ export const PetMapHeroView = ({ embedded = false }) => {
                 : 'text-slate-600 dark:text-slate-300'
             }`}
           >
-            <List className="w-3.5 h-3.5" />
-            <span>Danh sách ({filteredSpas.length})</span>
+            {directionsTarget ? (
+              <>
+                <Route className="w-3.5 h-3.5" />
+                <span>Chỉ đường ({routeData?.steps?.length || 0} bước)</span>
+              </>
+            ) : (
+              <>
+                <List className="w-3.5 h-3.5" />
+                <span>Danh sách ({filteredSpas.length})</span>
+              </>
+            )}
           </button>
         </div>
       </div>
 
-      {/* LEFT PANEL (Responsive to Light & Dark Mode) */}
+      {/* LEFT PANEL (Shows DirectionsPanel when navigating, otherwise Search & Spa List) */}
       <div
         className={`w-full md:w-[420px] lg:w-[460px] flex-1 md:flex-none md:h-full flex-col bg-white dark:bg-[#0d1526] md:border-r border-slate-200 dark:border-slate-800 z-10 shrink-0 transition-colors duration-200 min-h-0 ${
           mobileView === 'list' ? 'flex' : 'hidden md:flex'
         }`}
       >
+        {directionsTarget ? (
+          <DirectionsPanel
+            origin={userCoords}
+            originLabel={
+              isLiveTracking
+                ? 'Vị trí GPS thực tế của bạn (Hà Nội)'
+                : isSimulatingMove
+                ? 'Vị trí đang mô phỏng (Hà Nội)'
+                : `${selectedDistrict} (Điểm xuất phát)`
+            }
+            destination={directionsTarget}
+            travelMode={travelMode}
+            onChangeTravelMode={handleChangeTravelMode}
+            routeData={routeData}
+            loading={isLoadingRoute}
+            error={routeError}
+            activeStepId={activeStep?.id || null}
+            onSelectStep={handleSelectDirectionStep}
+            onClose={handleClearDirections}
+            onBookSpa={setBookingSpa}
+          />
+        ) : (
+          <>
         {/* Top Header */}
         <div className="p-4 sm:p-5 border-b border-slate-200 dark:border-slate-800 space-y-3 shrink-0 bg-white/95 dark:bg-[#0d1526]/95 backdrop-blur-md">
           {/* Brand Tagline Badge */}
@@ -1098,20 +1192,34 @@ export const PetMapHeroView = ({ embedded = false }) => {
                         </span>
                       )}
 
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setBookingSpa(spa);
-                        }}
-                        className={`px-3 py-1.5 rounded-xl text-white text-[11px] font-bold shadow-md transition-all hover:scale-105 active:scale-95 shrink-0 cursor-pointer ${
-                          isVet
-                            ? 'bg-emerald-600 hover:bg-emerald-700 shadow-emerald-600/25'
-                            : 'bg-orange-500 hover:bg-orange-600 shadow-orange-500/25'
-                        }`}
-                      >
-                        Đặt lịch ngay
-                      </button>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleGetDirections(spa);
+                          }}
+                          title="Xem hướng dẫn chỉ đường tới cơ sở này"
+                          className="px-2.5 py-1.5 rounded-xl bg-sky-50 dark:bg-sky-500/15 hover:bg-sky-600 text-sky-700 dark:text-sky-300 hover:text-white border border-sky-200 dark:border-sky-500/30 text-[11px] font-bold transition-all active:scale-95 shrink-0 cursor-pointer inline-flex items-center gap-1"
+                        >
+                          <Route className="w-3 h-3" />
+                          <span>Chỉ đường</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setBookingSpa(spa);
+                          }}
+                          className={`px-3 py-1.5 rounded-xl text-white text-[11px] font-bold shadow-md transition-all hover:scale-105 active:scale-95 shrink-0 cursor-pointer ${
+                            isVet
+                              ? 'bg-emerald-600 hover:bg-emerald-700 shadow-emerald-600/25'
+                              : 'bg-orange-500 hover:bg-orange-600 shadow-orange-500/25'
+                          }`}
+                        >
+                          Đặt lịch
+                        </button>
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -1147,6 +1255,8 @@ export const PetMapHeroView = ({ embedded = false }) => {
             </div>
           </div>
         )}
+          </>
+        )}
       </div>
 
       {/* RIGHT MAP (Matches dark interactive map of screenshot) */}
@@ -1162,6 +1272,10 @@ export const PetMapHeroView = ({ embedded = false }) => {
           selectedSpa={selectedSpa}
           onSelectSpa={handleSelectSpaCard}
           onBookSpa={setBookingSpa}
+          onGetDirections={handleGetDirections}
+          onClearDirections={handleClearDirections}
+          routeData={routeData}
+          activeStepLocation={activeStep?.location || null}
           userLocation={userCoords}
           showUserPin={showUserPin}
           radiusMeters={Math.round(selectedRadius * 1000)}

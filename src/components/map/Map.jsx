@@ -5,6 +5,8 @@ import {
   TileLayer,
   Marker as LeafletMarker,
   Circle,
+  CircleMarker,
+  Polyline,
   ZoomControl,
   useMap as useLeafletMap,
 } from 'react-leaflet';
@@ -24,10 +26,12 @@ import {
   Navigation,
   Square,
   Sparkles,
+  Route,
+  X,
 } from 'lucide-react';
 
-// Subcomponent to trigger flyTo on center changes and invalidateSize on mount
-const MapController = ({ center, zoom }) => {
+// Subcomponent to trigger flyTo on center changes, fitBounds on route load, and invalidateSize on mount
+const MapController = ({ center, zoom, routeBounds }) => {
   const map = useLeafletMap();
 
   useEffect(() => {
@@ -36,6 +40,12 @@ const MapController = ({ center, zoom }) => {
     }, 150);
     return () => clearTimeout(timer);
   }, [map]);
+
+  useEffect(() => {
+    if (routeBounds && routeBounds.length === 2) {
+      map.fitBounds(routeBounds, { padding: [55, 55], maxZoom: 17, animate: true });
+    }
+  }, [routeBounds, map]);
 
   useEffect(() => {
     if (center && center[0] && center[1]) {
@@ -53,6 +63,10 @@ export const Map = ({
   selectedSpa,
   onSelectSpa,
   onBookSpa,
+  onGetDirections,
+  onClearDirections,
+  routeData = null,
+  activeStepLocation = null,
   userLocation = { lat: 21.0182, lng: 105.8245 },
   showUserPin = true,
   radiusMeters = 3000,
@@ -118,7 +132,11 @@ export const Map = ({
         zoomControl={false}
         style={{ height: '100%', minHeight: '500px', width: '100%' }}
       >
-        <MapController center={mapCenter} zoom={zoom} />
+        <MapController
+          center={mapCenter}
+          zoom={zoom}
+          routeBounds={routeData?.bounds || null}
+        />
 
         {/* Basemap: Clean Google Maps (ẩn toàn bộ POI nhiễu như karaoke/cafe/quán ăn) hoặc Google Maps đầy đủ */}
         {focusMode ? (
@@ -168,8 +186,50 @@ export const Map = ({
           />
         )}
 
-        {/* Real-time User Location Pin (chỉ hiển thị khi xác thực đang ở Hà Nội hoặc đang mô phỏng) */}
-        {userLocation && showUserPin && (
+        {/* Google Maps Style Dual-Layer Navigation Route Polyline */}
+        {routeData?.coordinates && routeData.coordinates.length > 1 && (
+          <>
+            <Polyline
+              positions={routeData.coordinates}
+              pathOptions={{
+                color: '#1d4ed8',
+                weight: routeData.mode === 'foot' ? 6 : 8,
+                opacity: 0.85,
+                lineCap: 'round',
+                lineJoin: 'round',
+                dashArray: routeData.mode === 'foot' ? '2 10' : undefined,
+              }}
+            />
+            <Polyline
+              positions={routeData.coordinates}
+              pathOptions={{
+                color: '#3b82f6',
+                weight: routeData.mode === 'foot' ? 3.5 : 4.5,
+                opacity: 1,
+                lineCap: 'round',
+                lineJoin: 'round',
+                dashArray: routeData.mode === 'foot' ? '2 10' : undefined,
+              }}
+            />
+          </>
+        )}
+
+        {/* Highlighted Turn Step Intersection Marker */}
+        {activeStepLocation && (
+          <CircleMarker
+            center={activeStepLocation}
+            radius={8}
+            pathOptions={{
+              color: '#ffffff',
+              weight: 3,
+              fillColor: '#2563eb',
+              fillOpacity: 1,
+            }}
+          />
+        )}
+
+        {/* Real-time User Location Pin (hiển thị khi ở Hà Nội, đang mô phỏng hoặc đang xem chỉ đường) */}
+        {userLocation && (showUserPin || Boolean(routeData)) && (
           <LeafletMarker
             position={[userLocation.lat, userLocation.lng]}
             icon={userIcon}
@@ -186,6 +246,7 @@ export const Map = ({
             showLabel={focusMode || selectedSpa?.id === spa.id}
             onClick={onSelectSpa}
             onBook={onBookSpa}
+            onGetDirections={onGetDirections}
           />
         ))}
       </MapContainer>
@@ -334,11 +395,19 @@ export const Map = ({
                   </span>
                 </div>
 
-                <div className="pt-1.5 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2">
+                <div className="pt-1.5 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => onGetDirections && onGetDirections(selectedSpa)}
+                    className="flex-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold text-white bg-sky-600 hover:bg-sky-700 cursor-pointer transition-colors inline-flex items-center justify-center gap-1"
+                  >
+                    <Route className="w-3.5 h-3.5" />
+                    <span>Chỉ đường</span>
+                  </button>
                   <button
                     type="button"
                     onClick={() => onBookSpa && onBookSpa(selectedSpa)}
-                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold text-white cursor-pointer transition-colors ${
+                    className={`flex-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold text-white cursor-pointer transition-colors ${
                       selectedIsVet
                         ? 'bg-emerald-600 hover:bg-emerald-700'
                         : 'bg-orange-500 hover:bg-orange-600'
@@ -346,10 +415,29 @@ export const Map = ({
                   >
                     Đặt lịch ngay
                   </button>
-                  <span className="text-[10px] text-slate-500 dark:text-slate-400 truncate max-w-[115px]">
-                    {selectedSpa.address?.split(',')[0]}
-                  </span>
                 </div>
+              </div>
+            </div>
+          )}
+
+          {/* Active Route Quick Pill on Map (when route polyline is shown) */}
+          {routeData && (
+            <div className="absolute bottom-16 sm:bottom-16 left-3.5 z-[1001] pointer-events-auto animate-scale-up">
+              <div className="flex items-center gap-2.5 px-3.5 py-2 rounded-2xl bg-sky-600 text-white text-xs font-bold shadow-xl border border-sky-400/60">
+                <Route className="w-4 h-4 shrink-0" />
+                <span>{routeData.durationText}</span>
+                <span className="opacity-70">•</span>
+                <span>{routeData.distanceText}</span>
+                {onClearDirections && (
+                  <button
+                    type="button"
+                    onClick={onClearDirections}
+                    title="Đóng chỉ đường"
+                    className="ml-1 p-0.5 rounded-full hover:bg-white/20 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
               </div>
             </div>
           )}
