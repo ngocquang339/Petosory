@@ -294,9 +294,9 @@ export const Map = ({
             </button>
           </div>
 
-          {/* TOP RIGHT: Floating Preview Card for Selected Spa / Vet Clinic */}
+          {/* Floating Preview Card for Selected Spa / Vet Clinic (Desktop top-right, Mobile compact bottom bar) */}
           {selectedSpa && (
-            <div className="absolute top-16 right-4 z-[1000] pointer-events-auto max-w-[260px] animate-scale-up hidden sm:block">
+            <div className="absolute bottom-16 left-3.5 right-3.5 sm:bottom-auto sm:left-auto sm:top-16 sm:right-4 z-[1000] pointer-events-auto sm:max-w-[260px] animate-scale-up">
               <div
                 className={`p-3.5 rounded-2xl bg-white/96 dark:bg-slate-900/94 backdrop-blur-md border text-slate-800 dark:text-white shadow-xl space-y-1.5 ${
                   selectedIsVet

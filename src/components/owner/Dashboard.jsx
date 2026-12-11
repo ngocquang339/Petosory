@@ -201,8 +201,95 @@ export const Dashboard = ({ bookings = [], onConfirmBooking, onRejectBooking }) 
             Chưa có lịch hẹn mới nào được đặt trực tuyến. Hãy thử đặt 1 lịch từ bản đồ Pet Map nhé!
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
+          <>
+            {/* Mobile Booking Cards (< md) */}
+            <div className="md:hidden space-y-3">
+              {localBookings.map((b) => (
+                <div
+                  key={b.id}
+                  className="p-4 rounded-2xl border border-slate-200/80 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/70 space-y-3"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <span className="font-mono text-xs font-extrabold text-orange-600">{b.id}</span>
+                      <h4 className="text-sm font-bold text-slate-900 dark:text-white mt-0.5">
+                        {b.contactName}
+                      </h4>
+                      <p className="text-xs text-slate-500 dark:text-slate-400">{b.contactPhone}</p>
+                    </div>
+
+                    {b.status === 'PENDING' ? (
+                      <span className="inline-flex items-center gap-1 bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 px-2.5 py-0.5 rounded-full text-[10px] font-bold border border-amber-300 dark:border-amber-800 shrink-0">
+                        <Clock className="w-3 h-3 text-amber-600 animate-pulse" />
+                        CHỜ DUYỆT
+                      </span>
+                    ) : b.status === 'CONFIRMED' ? (
+                      <span className="inline-flex items-center gap-1 bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 px-2.5 py-0.5 rounded-full text-[10px] font-bold border border-emerald-300 dark:border-emerald-800 shrink-0">
+                        <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                        ĐÃ DUYỆT
+                      </span>
+                    ) : b.rejectedBySpa || b.cancelledBy === 'SPA_OWNER' ? (
+                      <span className="inline-flex items-center gap-1 bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 px-2.5 py-0.5 rounded-full text-[10px] font-bold border border-rose-300 dark:border-rose-800 shrink-0">
+                        <XCircle className="w-3 h-3 text-rose-600" />
+                        TỪ CHỐI
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 px-2.5 py-0.5 rounded-full text-[10px] font-bold border border-slate-300 dark:border-slate-700 shrink-0">
+                        <XCircle className="w-3 h-3 text-slate-500" />
+                        KHÁCH HỦY
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2 text-xs bg-white dark:bg-slate-900/60 p-2.5 rounded-xl border border-slate-100 dark:border-slate-700/60">
+                    <div>
+                      <span className="text-[10px] text-slate-400 block">Bé cưng</span>
+                      <span className="font-bold text-slate-800 dark:text-slate-200">
+                        {b.petName} ({b.petType === 'cat' ? 'Mèo' : 'Chó'})
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-[10px] text-slate-400 block">Thời gian hẹn</span>
+                      <span className="font-bold text-slate-800 dark:text-slate-200">
+                        {b.bookingTime} • {b.bookingDate}
+                      </span>
+                    </div>
+                    <div className="col-span-2 pt-1 border-t border-slate-100 dark:border-slate-800">
+                      <span className="text-[10px] text-slate-400 block">Dịch vụ</span>
+                      <span className="font-semibold text-slate-700 dark:text-slate-300">
+                        {b.serviceName}
+                      </span>
+                    </div>
+                  </div>
+
+                  {b.status === 'PENDING' && (
+                    <div className="grid grid-cols-2 gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => handleConfirm(b.id)}
+                        disabled={processingId === b.id}
+                        className="py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm flex items-center justify-center gap-1.5 disabled:opacity-50 cursor-pointer active:scale-95"
+                      >
+                        <Check className="w-4 h-4" />
+                        <span>{processingId === b.id ? 'Đang duyệt...' : 'Xác nhận lịch'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleOpenRejectModal(b)}
+                        disabled={processingId === b.id}
+                        className="py-2.5 px-3 rounded-xl text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-xs font-bold disabled:opacity-50 cursor-pointer active:scale-95"
+                      >
+                        Từ chối
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+
+            {/* Desktop Table (md+) */}
+            <div className="hidden md:block overflow-x-auto">
+              <table className="w-full text-left text-xs">
               <thead>
                 <tr className="border-b border-slate-100 dark:border-slate-700 text-slate-400 uppercase tracking-wider">
                   <th className="pb-3 font-semibold">Mã lịch</th>
@@ -295,7 +382,8 @@ export const Dashboard = ({ bookings = [], onConfirmBooking, onRejectBooking }) 
                 ))}
               </tbody>
             </table>
-          </div>
+            </div>
+          </>
         )}
       </div>
 

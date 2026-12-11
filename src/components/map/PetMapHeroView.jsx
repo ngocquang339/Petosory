@@ -17,6 +17,8 @@ import {
   Search,
   Stethoscope,
   PawPrint,
+  List,
+  Map as MapIcon,
 } from 'lucide-react';
 import Map from './Map';
 import BookingModal from '../spa/BookingModal';
@@ -74,6 +76,7 @@ export const PetMapHeroView = ({ embedded = false }) => {
   const [selectedRadius, setSelectedRadius] = useState(2); // in km (default 2km covers Spas & Vet Clinics)
   const [selectedService, setSelectedService] = useState('Tất cả dịch vụ');
   const [typeFilter, setTypeFilter] = useState('all'); // 'all' | 'spa' | 'vet'
+  const [mobileView, setMobileView] = useState('map'); // 'map' | 'list' on mobile (< md)
   const [showShopBanner, setShowShopBanner] = useState(true);
 
   // Exact Search & Geocoding states
@@ -612,6 +615,7 @@ export const PetMapHeroView = ({ embedded = false }) => {
     setSelectedSpa(spa);
     setMapTargetCoords([spa.lat, spa.lng]);
     setMapZoom(16.5);
+    setMobileView('map');
   };
 
   // Dynamically compute distances from current userCoords
@@ -712,12 +716,46 @@ export const PetMapHeroView = ({ embedded = false }) => {
     <div
       className={`relative z-10 isolate w-full flex flex-col md:flex-row bg-slate-50 dark:bg-[#0b1320] text-slate-800 dark:text-slate-100 overflow-hidden font-sans transition-colors duration-200 ${
         embedded
-          ? 'h-[780px] md:h-[660px] lg:h-[700px] rounded-3xl'
-          : 'h-[calc(100vh-108px)] min-h-[620px] max-h-[920px]'
+          ? 'h-[580px] sm:h-[640px] md:h-[660px] lg:h-[700px] rounded-3xl'
+          : 'h-[calc(100vh-148px)] md:h-[calc(100vh-108px)] min-h-[540px] md:min-h-[620px] max-h-[920px]'
       }`}
     >
+      {/* MOBILE VIEW SWITCHER (Bản đồ / Danh sách) */}
+      <div className="md:hidden shrink-0 p-2.5 bg-white dark:bg-[#0d1526] border-b border-slate-200 dark:border-slate-800 flex items-center gap-2">
+        <div className="grid grid-cols-2 gap-1.5 w-full p-1 rounded-2xl bg-slate-100 dark:bg-[#162136]">
+          <button
+            type="button"
+            onClick={() => setMobileView('map')}
+            className={`py-2 px-3 rounded-xl text-xs font-extrabold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+              mobileView === 'map'
+                ? 'bg-orange-500 text-white shadow-sm shadow-orange-500/25'
+                : 'text-slate-600 dark:text-slate-300'
+            }`}
+          >
+            <MapIcon className="w-3.5 h-3.5" />
+            <span>Bản đồ</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setMobileView('list')}
+            className={`py-2 px-3 rounded-xl text-xs font-extrabold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+              mobileView === 'list'
+                ? 'bg-orange-500 text-white shadow-sm shadow-orange-500/25'
+                : 'text-slate-600 dark:text-slate-300'
+            }`}
+          >
+            <List className="w-3.5 h-3.5" />
+            <span>Danh sách ({filteredSpas.length})</span>
+          </button>
+        </div>
+      </div>
+
       {/* LEFT PANEL (Responsive to Light & Dark Mode) */}
-      <div className="w-full md:w-[420px] lg:w-[460px] h-[380px] md:h-full flex flex-col bg-white dark:bg-[#0d1526] border-b md:border-b-0 md:border-r border-slate-200 dark:border-slate-800 z-10 shrink-0 transition-colors duration-200">
+      <div
+        className={`w-full md:w-[420px] lg:w-[460px] flex-1 md:flex-none md:h-full flex-col bg-white dark:bg-[#0d1526] md:border-r border-slate-200 dark:border-slate-800 z-10 shrink-0 transition-colors duration-200 min-h-0 ${
+          mobileView === 'list' ? 'flex' : 'hidden md:flex'
+        }`}
+      >
         {/* Top Header */}
         <div className="p-4 sm:p-5 border-b border-slate-200 dark:border-slate-800 space-y-3 shrink-0 bg-white/95 dark:bg-[#0d1526]/95 backdrop-blur-md">
           {/* Brand Tagline Badge */}
@@ -1112,7 +1150,11 @@ export const PetMapHeroView = ({ embedded = false }) => {
       </div>
 
       {/* RIGHT MAP (Matches dark interactive map of screenshot) */}
-      <div className="flex-1 h-full min-h-[550px] w-full relative">
+      <div
+        className={`flex-1 h-full min-h-[420px] md:min-h-[550px] w-full relative ${
+          mobileView === 'map' ? 'block' : 'hidden md:block'
+        }`}
+      >
         <Map
           center={mapTargetCoords}
           zoom={mapZoom}
