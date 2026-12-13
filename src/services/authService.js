@@ -2,22 +2,101 @@ import { storage } from '../utils/storage';
 import { INITIAL_USER, ROLES } from '../utils/constants';
 import { supabase, isSupabaseConfigured } from './supabaseClient';
 
-// Simulated delay helper for realistic UX
-const delay = (ms = 350) => new Promise((resolve) => setTimeout(resolve, ms));
+const DEFAULT_AVATAR =
+  'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=200&auto=format&fit=crop&q=80';
+
+const delay = (ms = 250) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const syncUserToPublicTable = async (userObj) => {
+  if (!isSupabaseConfigured || !userObj?.email) return userObj;
+  try {
+    const cleanEmail = userObj.email.trim().toLowerCase();
+    const { data: existingUser } = await supabase
+      .from('users')
+      .select('*')
+      .eq('email', cleanEmail)
+      .maybeSingle();
+
+    if (existingUser) {
+      const merged = {
+        ...userObj,
+        id: existingUser.id,
+        email: cleanEmail,
+        role: existingUser.role || userObj.role || ROLES.CUSTOMER,
+        phone: existingUser.phone || userObj.phone || '',
+        fullName: existingUser.full_name || userObj.fullName,
+        avatar: existingUser.avatar_url || userObj.avatar || DEFAULT_AVATAR,
+      };
+      await supabase
+        .from('users')
+        .update({
+          full_name: merged.fullName,
+          avatar_url: merged.avatar,
+          phone: merged.phone || null,
+        })
+        .eq('id', existingUser.id);
+      return merged;
+    }
+
+    await supabase.from('users').insert({
+      id: userObj.id,
+      email: cleanEmail,
+      full_name: userObj.fullName,
+      phone: userObj.phone || null,
+      avatar_url: userObj.avatar || DEFAULT_AVATAR,
+      role: userObj.role || ROLES.CUSTOMER,
+    });
+    return { ...userObj, email: cleanEmail };
+  } catch (err) {
+    console.warn('Đồng bộ bảng public.users gặp lỗi nhẹ:', err?.message || err);
+    return userObj;
+  }
+};
 
 export const authService = {
   async login(email, password) {
-    await delay();
-    // Default mock user check or demo bypass
-    const savedUser = storage.get('current_user') || INITIAL_USER;
-    if (email && password) {
-      const token = 'mock-jwt-token-' + Date.now();
-      storage.set('auth_token', token);
-      const user = { ...savedUser, email };
-      storage.set('current_user', user);
-      return { token, user };
+    const cleanEmail = (email || '').trim().toLowerCase();
+    if (!cleanEmail || !password) {
+      throw new Error('Vui lòng nhập đầy đủ email và mật khẩu');
     }
-    throw new Error('Email hoặc mật khẩu không chính xác');
+
+    if (isSupabaseConfigured) {
+      const { data, error } = await supabase.auth.signInWithPassword({
+        email: cleanEmail,
+        password,
+      });
+
+      if (error) {
+        const msg = (error.message || '').toLowerCase();
+        if (msg.includes('email not confirmed')) {
+          throw new Error('Email của bạn chưa xác thực OTP. Vui lòng kiểm tra hộp thư Gmail.');
+        }
+        if (msg.includes('invalid login credentials')) {
+          throw new Error('Email hoặc mật khẩu không chính xác.');
+        }
+        throw new Error(error.message || 'Đăng nhập thất bại. Vui lòng thử lại.');
+      }
+
+      if (data?.user) {
+        const baseUser = {
+          id: data.user.id,
+          email: data.user.email,
+          fullName:
+            data.user.user_metadata?.full_name ||
+            data.user.user_metadata?.name ||
+            cleanEmail.split('@')[0],
+          phone: data.user.user_metadata?.phone || '',
+          avatar: data.user.user_metadata?.avatar_url || DEFAULT_AVATAR,
+          role: ROLES.CUSTOMER,
+          pets: [],
+        };
+        const syncedUser = await syncUserToPublicTable(baseUser);
+        storage.set('current_user', syncedUser);
+        return { token: data.session?.access_token || 'supabase-session', user: syncedUser };
+      }
+    }
+
+    throw new Error('Không thể kết nối hệ thống xác thực. Vui lòng thử lại sau.');
   },
 
   async loginAsDemo(role = ROLES.CUSTOMER) {
@@ -34,7 +113,7 @@ export const authService = {
         phone: '0988 123 456',
         role: ROLES.SPA_OWNER,
         spaName: 'Petosory Flagship Spa',
-        avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=200&auto=format&fit=crop&q=80',
+        avatar: 'https://images.unsplash.com/photo-1534528741775-53994a99daeb?w=200&auto=format&fit=crop&q=80',
         pets: [],
       };
     } else {
@@ -46,79 +125,188 @@ export const authService = {
     return { token, user };
   },
 
+  /**
+   * Real registration via Supabase Auth — sends a real 6-digit OTP email to the user's Gmail.
+   */
   async register({ fullName, email, password, phone }) {
-    await delay(400);
-    const verificationCode = Math.floor(100000 + Math.random() * 900000).toString();
-    // Save pending registration
-    const pendingUser = {
-      id: 'usr-' + Date.now(),
-      fullName,
-      email,
-      phone,
+    if (!isSupabaseConfigured) {
+      throw new Error('Hệ thống gửi OTP chưa được cấu hình Supabase.');
+    }
+
+    const cleanEmail = (email || '').trim().toLowerCase();
+    const cleanName = (fullName || '').trim();
+    const cleanPhone = (phone || '').trim();
+
+    const { data, error } = await supabase.auth.signUp({
+      email: cleanEmail,
+      password,
+      options: {
+        emailRedirectTo: window.location.origin,
+        data: {
+          full_name: cleanName,
+          phone: cleanPhone,
+        },
+      },
+    });
+
+    if (error) {
+      const msg = (error.message || '').toLowerCase();
+      if (msg.includes('already registered') || msg.includes('user already')) {
+        throw new Error('Email này đã được đăng ký. Vui lòng chuyển sang trang Đăng nhập.');
+      }
+      if (msg.includes('rate limit') || msg.includes('too many') || error.status === 429) {
+        throw new Error(
+          'Bạn vừa gửi yêu cầu OTP quá nhanh. Vui lòng đợi 60 giây rồi thử lại (hoặc cấu hình Custom SMTP trên Supabase).'
+        );
+      }
+      throw new Error(error.message || 'Không thể gửi mã OTP tới email lúc này.');
+    }
+
+    // Save non-sensitive pending metadata for Step 2 profile sync (never store password!)
+    storage.set('pending_registration', {
+      id: data?.user?.id || null,
+      fullName: cleanName,
+      email: cleanEmail,
+      phone: cleanPhone,
       role: ROLES.CUSTOMER,
-      verificationCode,
-      avatar: 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=200&auto=format&fit=crop&q=80',
-      pets: [],
-    };
-    storage.set('pending_registration', pendingUser);
+      avatar: DEFAULT_AVATAR,
+    });
+
+    // If Supabase has "Confirm email" disabled, session is returned immediately
+    const autoConfirmed = Boolean(data?.session && data?.user);
+    if (autoConfirmed) {
+      const syncedUser = await syncUserToPublicTable({
+        id: data.user.id,
+        email: cleanEmail,
+        fullName: cleanName,
+        phone: cleanPhone,
+        avatar: DEFAULT_AVATAR,
+        role: ROLES.CUSTOMER,
+        pets: [],
+      });
+      storage.set('current_user', syncedUser);
+      storage.remove('pending_registration');
+      return {
+        autoConfirmed: true,
+        user: syncedUser,
+        message: 'Đăng ký tài khoản thành công!',
+      };
+    }
+
     return {
-      message: 'Mã xác thực đã được gửi đến email ' + email,
-      verificationCode, // Returned for effortless testing in development
+      autoConfirmed: false,
+      email: cleanEmail,
+      message: `Mã xác thực OTP đã được gửi thật tới hộp thư ${cleanEmail}. Vui lòng kiểm tra cả mục Thư rác (Spam) nếu chưa thấy.`,
     };
   },
 
-  async verifyEmail(code) {
-    await delay(300);
-    const pendingUser = storage.get('pending_registration');
-    if (!pendingUser) {
-      throw new Error('Không tìm thấy thông tin đăng ký chờ xác thực');
+  async resendSignupOtp(email) {
+    if (!isSupabaseConfigured) {
+      throw new Error('Supabase chưa được cấu hình.');
     }
-    if (pendingUser.verificationCode === code.trim() || code.trim() === '123456') {
-      const token = 'mock-jwt-token-' + Date.now();
-      delete pendingUser.verificationCode;
-      storage.set('auth_token', token);
-
-      // Lưu người dùng vào cơ sở dữ liệu Supabase 'users' table
-      if (isSupabaseConfigured) {
-        try {
-          const dbRow = {
-            id: pendingUser.id,
-            email: pendingUser.email,
-            full_name: pendingUser.fullName,
-            phone: pendingUser.phone || null,
-            avatar_url: pendingUser.avatar || null,
-            role: pendingUser.role || ROLES.CUSTOMER,
-          };
-          await supabase.from('users').upsert(dbRow, { onConflict: 'id' });
-        } catch (err) {
-          console.warn('Lỗi lưu đăng ký vào Supabase users:', err);
-        }
+    const cleanEmail = (email || '').trim().toLowerCase();
+    const { error } = await supabase.auth.resend({
+      type: 'signup',
+      email: cleanEmail,
+    });
+    if (error) {
+      if (error.status === 429 || (error.message || '').toLowerCase().includes('rate')) {
+        throw new Error('Vui lòng đợi khoảng 60 giây trước khi gửi lại mã OTP.');
       }
-
-      storage.set('current_user', pendingUser);
-      storage.remove('pending_registration');
-      return { token, user: pendingUser };
+      throw new Error(error.message || 'Không thể gửi lại mã OTP lúc này.');
     }
-    throw new Error('Mã xác thực OTP không chính xác!');
+    return { message: `Đã gửi lại mã OTP mới tới ${cleanEmail}!` };
+  },
+
+  /**
+   * Verify real 6-digit OTP sent to the user's Gmail via Supabase Auth.
+   */
+  async verifyEmail(code, emailOverride = null) {
+    if (!isSupabaseConfigured) {
+      throw new Error('Supabase chưa được cấu hình.');
+    }
+
+    const pendingUser = storage.get('pending_registration') || {};
+    const targetEmail = (emailOverride || pendingUser.email || '').trim().toLowerCase();
+    const cleanToken = (code || '').trim();
+
+    if (!targetEmail) {
+      throw new Error('Không tìm thấy email đăng ký cần xác thực. Vui lòng thử lại từ Bước 1.');
+    }
+    if (!/^\d{6}$/.test(cleanToken)) {
+      throw new Error('Mã OTP phải gồm đúng 6 chữ số.');
+    }
+
+    const { data, error } = await supabase.auth.verifyOtp({
+      email: targetEmail,
+      token: cleanToken,
+      type: 'signup',
+    });
+
+    if (error) {
+      const msg = (error.message || '').toLowerCase();
+      if (msg.includes('expired')) {
+        throw new Error('Mã OTP đã hết hạn. Vui lòng bấm "Gửi lại mã OTP".');
+      }
+      throw new Error('Mã OTP không chính xác. Vui lòng kiểm tra lại email Gmail của bạn.');
+    }
+
+    const authUser = data?.user;
+    const finalUser = await syncUserToPublicTable({
+      id: authUser?.id || pendingUser.id || 'usr-' + Date.now(),
+      email: authUser?.email || targetEmail,
+      fullName:
+        pendingUser.fullName ||
+        authUser?.user_metadata?.full_name ||
+        targetEmail.split('@')[0],
+      phone: pendingUser.phone || authUser?.user_metadata?.phone || '',
+      avatar: pendingUser.avatar || DEFAULT_AVATAR,
+      role: ROLES.CUSTOMER,
+      pets: [],
+    });
+
+    storage.set('current_user', finalUser);
+    storage.remove('pending_registration');
+
+    return {
+      token: data?.session?.access_token || 'supabase-session',
+      user: finalUser,
+    };
   },
 
   async resetPassword(email) {
-    await delay(400);
-    if (!email) throw new Error('Vui lòng nhập email');
-    return {
-      message: `Hướng dẫn đặt lại mật khẩu đã được gửi đến ${email}. (Mã xác thực demo: 654321)`,
-      resetCode: '654321',
-    };
+    const cleanEmail = (email || '').trim().toLowerCase();
+    if (!cleanEmail) throw new Error('Vui lòng nhập email');
+
+    if (isSupabaseConfigured) {
+      const { error } = await supabase.auth.resetPasswordForEmail(cleanEmail, {
+        redirectTo: `${window.location.origin}/reset-password`,
+      });
+      if (error) {
+        throw new Error(error.message || 'Không thể gửi email đặt lại mật khẩu.');
+      }
+      return {
+        message: `Liên kết đặt lại mật khẩu đã được gửi tới ${cleanEmail}. Vui lòng kiểm tra hộp thư Gmail.`,
+      };
+    }
+
+    throw new Error('Hệ thống email chưa được cấu hình.');
   },
 
   async changePassword(currentPassword, newPassword) {
-    await delay(300);
     if (newPassword.length < 6) {
       throw new Error('Mật khẩu mới phải có ít nhất 6 ký tự');
+    }
+    if (isSupabaseConfigured) {
+      const { error } = await supabase.auth.updateUser({ password: newPassword });
+      if (error) throw new Error(error.message || 'Không thể đổi mật khẩu');
     }
     return { message: 'Đổi mật khẩu thành công!' };
   },
 
+  /**
+   * Real Google OAuth redirect — opens Google's official Gmail account picker (accounts.google.com).
+   */
   async signInWithGoogleOAuth() {
     if (!isSupabaseConfigured) {
       throw new Error('Supabase chưa được cấu hình.');
@@ -127,82 +315,40 @@ export const authService = {
       provider: 'google',
       options: {
         redirectTo: window.location.origin,
+        queryParams: {
+          access_type: 'offline',
+          prompt: 'select_account',
+        },
       },
     });
-    if (error) throw error;
+    if (error) {
+      const msg = (error.message || '').toLowerCase();
+      if (msg.includes('provider is not enabled') || msg.includes('unsupported provider')) {
+        throw new Error(
+          'Google Provider chưa được bật trong Supabase Dashboard (Authentication → Providers → Google).'
+        );
+      }
+      throw new Error(error.message || 'Không thể kết nối đăng nhập Google.');
+    }
     return data;
   },
 
   async loginWithGoogle(profile = {}) {
-    await delay(350);
-    const token = 'google-jwt-token-' + Date.now();
-    storage.set('auth_token', token);
-
-    let googleUser = {
+    const syncedUser = await syncUserToPublicTable({
       id: profile.id || 'usr-google-' + Date.now(),
       email: profile.email || 'customer@gmail.com',
       fullName: profile.fullName || 'Người Dùng Google',
-      avatar:
-        profile.avatar ||
-        'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=200&auto=format&fit=crop&q=80',
+      avatar: profile.avatar || DEFAULT_AVATAR,
       role: ROLES.CUSTOMER,
-      phone: profile.phone || '0988 123 456',
+      phone: profile.phone || '',
       pets: [],
-    };
-
-    // Lưu / Đồng bộ tài khoản Google vào bảng 'users' trên Supabase Cloud
-    if (isSupabaseConfigured) {
-      try {
-        // Kiểm tra xem email này đã tồn tại trong database chưa
-        const { data: existingUser } = await supabase
-          .from('users')
-          .select('*')
-          .eq('email', googleUser.email)
-          .maybeSingle();
-
-        if (existingUser) {
-          // Kế thừa id & quyền hạn (nếu đã là spa_owner hoặc admin)
-          googleUser = {
-            ...googleUser,
-            id: existingUser.id,
-            role: existingUser.role || ROLES.CUSTOMER,
-            phone: existingUser.phone || googleUser.phone,
-            fullName: existingUser.full_name || googleUser.fullName,
-            avatar: existingUser.avatar_url || googleUser.avatar,
-          };
-          // Cập nhật thông tin mới nhất
-          await supabase
-            .from('users')
-            .update({
-              full_name: googleUser.fullName,
-              avatar_url: googleUser.avatar,
-            })
-            .eq('id', existingUser.id);
-        } else {
-          // Thêm mới tài khoản Google vào database
-          const dbRow = {
-            id: googleUser.id,
-            email: googleUser.email,
-            full_name: googleUser.fullName,
-            phone: googleUser.phone,
-            avatar_url: googleUser.avatar,
-            role: googleUser.role,
-          };
-          await supabase.from('users').insert(dbRow);
-        }
-      } catch (err) {
-        console.warn('Lỗi lưu tài khoản Google vào Supabase users:', err);
-      }
-    }
-
-    storage.set('current_user', googleUser);
-    return { token, user: googleUser };
+    });
+    storage.set('current_user', syncedUser);
+    return { token: 'google-oauth-session', user: syncedUser };
   },
 
   setCurrentUser(user) {
     if (user) {
-      const token = 'session-token-' + Date.now();
-      storage.set('auth_token', token);
       storage.set('current_user', user);
     }
   },
@@ -211,9 +357,16 @@ export const authService = {
     return storage.get('current_user', null);
   },
 
-  logout() {
+  async logout() {
     storage.remove('auth_token');
     storage.remove('current_user');
+    storage.remove('pending_registration');
+    if (isSupabaseConfigured) {
+      try {
+        await supabase.auth.signOut();
+      } catch {
+        // ignore signOut errors
+      }
+    }
   },
 };
-

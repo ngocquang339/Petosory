@@ -14,6 +14,7 @@ import {
 import { useCart } from '../hooks/useCart';
 import { useAuth } from '../hooks/useAuth';
 import { orderService } from '../services/orderService';
+import { COIN_VALUE_VND, spendStreakCoins } from '../services/streakService';
 import { formatCurrency } from '../utils/helpers';
 import { validateCheckoutForm } from '../utils/validators';
 import Button from '../components/common/Button';
@@ -21,7 +22,7 @@ import Input from '../components/common/Input';
 
 export const CheckoutPage = () => {
   const navigate = useNavigate();
-  const { items, subtotal, shippingFee, promoDiscount, finalTotal, clearCart } = useCart();
+  const { items, subtotal, shippingFee, promoDiscount, coinsDiscount, finalTotal, clearCart } = useCart();
   const { user } = useAuth();
 
   const [formData, setFormData] = useState({
@@ -69,9 +70,13 @@ export const CheckoutPage = () => {
         items,
         receiver: formData,
         paymentMethod,
-        discountAmount: promoDiscount,
+        discountAmount: promoDiscount + (coinsDiscount || 0),
         shippingFee,
       });
+
+      if (coinsDiscount > 0) {
+        spendStreakCoins(user, Math.ceil(coinsDiscount / COIN_VALUE_VND));
+      }
 
       clearCart();
       navigate(`/orders/${createdOrder.id}?new=true`);
@@ -265,6 +270,12 @@ export const CheckoutPage = () => {
                 <div className="flex justify-between text-emerald-600 font-semibold">
                   <span>Giảm giá voucher:</span>
                   <span>-{formatCurrency(promoDiscount)}</span>
+                </div>
+              )}
+              {coinsDiscount > 0 && (
+                <div className="flex justify-between text-amber-600 dark:text-amber-400 font-semibold">
+                  <span>Giảm từ Pet Xu:</span>
+                  <span>-{formatCurrency(coinsDiscount)}</span>
                 </div>
               )}
               <div className="border-t border-slate-100 dark:border-slate-700 pt-3 flex justify-between items-baseline">

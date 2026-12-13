@@ -29,6 +29,7 @@ import {
 import { productService } from '../services/productService';
 import { blogService } from '../services/blogService';
 import PetMapHeroView from '../components/map/PetMapHeroView';
+import DailyLoginStreakBanner from '../components/streak/DailyLoginStreakBanner';
 import ProductCard from '../components/product/ProductCard';
 import Button from '../components/common/Button';
 
@@ -203,6 +204,11 @@ export const HomePage = () => {
 
   return (
     <div className="bg-slate-50 dark:bg-[#090d16] text-slate-800 dark:text-slate-100 transition-colors duration-200 pb-20">
+      {/* =================================================================
+          0. DAILY LOGIN STREAK & REWARD BANNER (Visible immediately on arrival)
+      ================================================================= */}
+      <DailyLoginStreakBanner />
+
       {/* =================================================================
           1. EDITORIAL HERO SECTION
       ================================================================= */}

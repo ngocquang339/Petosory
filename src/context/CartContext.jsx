@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { storage } from '../utils/storage';
+import { findStreakVoucherByCode } from '../services/streakService';
 
 const CartContext = createContext(null);
 
@@ -19,6 +20,7 @@ export const CartProvider = ({ children }) => {
 
   const [promoDiscount, setPromoDiscount] = useState(0);
   const [promoCode, setPromoCode] = useState('');
+  const [coinsDiscount, setCoinsDiscount] = useState(0);
 
   useEffect(() => {
     storage.set('cart_items', items);
@@ -68,10 +70,11 @@ export const CartProvider = ({ children }) => {
     setItems([]);
     setPromoDiscount(0);
     setPromoCode('');
+    setCoinsDiscount(0);
   };
 
   const applyPromoCode = (code) => {
-    const cleanCode = code.trim().toUpperCase();
+    const cleanCode = (code || '').trim().toUpperCase();
     if (cleanCode === 'PETOSORY20') {
       setPromoDiscount(20000);
       setPromoCode('PETOSORY20');
@@ -82,13 +85,23 @@ export const CartProvider = ({ children }) => {
       setPromoCode('FREESHIP');
       return { success: true, message: 'Miễn phí vận chuyển thành công!' };
     }
+    const streakVoucher = findStreakVoucherByCode(cleanCode);
+    if (streakVoucher) {
+      setPromoDiscount(streakVoucher.discount);
+      setPromoCode(streakVoucher.code);
+      return {
+        success: true,
+        message: `Áp dụng ${streakVoucher.title} (${streakVoucher.code}) thành công!`,
+      };
+    }
     return { success: false, message: 'Mã giảm giá không hợp lệ hoặc đã hết hạn' };
   };
 
   const cartCount = items.reduce((sum, item) => sum + item.quantity, 0);
   const subtotal = items.reduce((sum, item) => sum + item.price * item.quantity, 0);
   const shippingFee = subtotal > 500000 || items.length === 0 ? 0 : 25000;
-  const finalTotal = Math.max(0, subtotal + shippingFee - promoDiscount);
+  const effectiveCoinsDiscount = Math.min(coinsDiscount, Math.max(0, subtotal + shippingFee - promoDiscount));
+  const finalTotal = Math.max(0, subtotal + shippingFee - promoDiscount - effectiveCoinsDiscount);
 
   return (
     <CartContext.Provider
@@ -104,6 +117,8 @@ export const CartProvider = ({ children }) => {
         promoDiscount,
         promoCode,
         applyPromoCode,
+        coinsDiscount: effectiveCoinsDiscount,
+        setCoinsDiscount,
         finalTotal,
       }}
     >

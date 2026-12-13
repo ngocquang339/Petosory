@@ -98,8 +98,15 @@ export const AuthProvider = ({ children }) => {
     return demoUser;
   };
 
-  const logout = () => {
-    authService.logout();
+  const setAuthenticatedUser = (authedUser) => {
+    setUser(authedUser);
+    if (authedUser) {
+      authService.setCurrentUser(authedUser);
+    }
+  };
+
+  const logout = async () => {
+    await authService.logout();
     setUser(null);
   };
 
@@ -134,6 +141,7 @@ export const AuthProvider = ({ children }) => {
         login,
         loginWithGoogle,
         loginAsDemo,
+        setAuthenticatedUser,
         logout,
         updateUserProfile,
         addPet,

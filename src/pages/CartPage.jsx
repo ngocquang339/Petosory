@@ -1,13 +1,16 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { ShoppingBag, ArrowRight, Trash2, Tag, ShieldCheck, ArrowLeft } from 'lucide-react';
+import { ShoppingBag, ArrowRight, Trash2, Tag, ShieldCheck, ArrowLeft, Coins, Ticket } from 'lucide-react';
 import { useCart } from '../hooks/useCart';
+import { useAuth } from '../hooks/useAuth';
+import { COIN_VALUE_VND, getStreakState, syncStreakFromCloud } from '../services/streakService';
 import { formatCurrency } from '../utils/helpers';
 import CartItem from '../components/product/CartItem';
 import Button from '../components/common/Button';
 
 export const CartPage = () => {
   const navigate = useNavigate();
+  const { user } = useAuth();
   const {
     items,
     cartCount,
@@ -16,12 +19,43 @@ export const CartPage = () => {
     promoDiscount,
     promoCode,
     applyPromoCode,
+    coinsDiscount,
+    setCoinsDiscount,
     finalTotal,
     clearCart,
   } = useCart();
 
   const [inputCode, setInputCode] = useState('');
   const [promoMessage, setPromoMessage] = useState(null);
+  const [streakState, setStreakState] = useState(() => getStreakState(user));
+
+  useEffect(() => {
+    let active = true;
+    const sync = () => {
+      if (active) setStreakState(getStreakState(user));
+    };
+    sync();
+    if (user) {
+      syncStreakFromCloud(user).then((cloud) => {
+        if (active && cloud) setStreakState(cloud);
+      });
+    }
+    window.addEventListener('petosory:streak-updated', sync);
+    return () => {
+      active = false;
+      window.removeEventListener('petosory:streak-updated', sync);
+    };
+  }, [user]);
+
+  const coinsVndValue = streakState.coins * COIN_VALUE_VND;
+
+  const handleToggleCoins = () => {
+    if (coinsDiscount > 0) {
+      setCoinsDiscount(0);
+    } else if (coinsVndValue > 0) {
+      setCoinsDiscount(coinsVndValue);
+    }
+  };
 
   const handleApplyPromo = (e) => {
     e.preventDefault();
@@ -127,6 +161,63 @@ export const CartPage = () => {
               💡 Thử mã: <b className="text-orange-600">PETOSORY20</b> (giảm 20.000₫) hoặc{' '}
               <b className="text-orange-600">FREESHIP</b> (miễn phí vận chuyển)!
             </div>
+
+            {/* Unlocked Daily Streak Vouchers Quick-Apply */}
+            {streakState.vouchers.length > 0 && (
+              <div className="space-y-1.5 pt-1">
+                <p className="text-[11px] font-bold text-slate-600 dark:text-slate-300 flex items-center gap-1">
+                  <Ticket className="w-3.5 h-3.5 text-orange-500" /> Voucher từ chuỗi đăng nhập:
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {streakState.vouchers.map((v) => (
+                    <button
+                      key={v.code}
+                      type="button"
+                      onClick={() => {
+                        setInputCode(v.code);
+                        const res = applyPromoCode(v.code);
+                        setPromoMessage(res);
+                      }}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold border transition-colors cursor-pointer ${
+                        promoCode === v.code
+                          ? 'bg-orange-500 text-white border-orange-500'
+                          : 'bg-orange-50 dark:bg-orange-950/40 text-orange-700 dark:text-orange-300 border-orange-200 dark:border-orange-500/40 hover:bg-orange-100'
+                      }`}
+                    >
+                      {v.code} (-{formatCurrency(v.discount)})
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Pet Xu Redeem Toggle */}
+            {streakState.coins > 0 && (
+              <div className="pt-2 border-t border-slate-100 dark:border-slate-700 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Coins className="w-4 h-4 text-amber-500 shrink-0" />
+                  <div className="text-xs">
+                    <p className="font-bold text-slate-800 dark:text-white">
+                      Dùng {streakState.coins.toLocaleString('vi-VN')} Pet Xu
+                    </p>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Giảm thêm {formatCurrency(coinsVndValue)}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleToggleCoins}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-extrabold transition-colors cursor-pointer ${
+                    coinsDiscount > 0
+                      ? 'bg-emerald-500 text-white'
+                      : 'bg-amber-100 dark:bg-amber-500/20 text-amber-700 dark:text-amber-300 hover:bg-amber-200'
+                  }`}
+                >
+                  {coinsDiscount > 0 ? 'Đang dùng ✓' : 'Áp dụng Xu'}
+                </button>
+              </div>
+            )}
           </div>
 
           {/* Pricing breakdown */}
@@ -156,6 +247,13 @@ export const CartPage = () => {
                 <div className="flex justify-between text-emerald-600 font-semibold">
                   <span>Mã voucher giảm giá ({promoCode}):</span>
                   <span>-{formatCurrency(promoDiscount)}</span>
+                </div>
+              )}
+
+              {coinsDiscount > 0 && (
+                <div className="flex justify-between text-amber-600 dark:text-amber-400 font-semibold">
+                  <span>Giảm từ Pet Xu:</span>
+                  <span>-{formatCurrency(coinsDiscount)}</span>
                 </div>
               )}
 
