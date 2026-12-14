@@ -15,6 +15,9 @@ import {
   createUserLocationIcon,
   createNavigationArrowIcon,
   createRouteEtaLabelIcon,
+  createUnrelatedPoiIcon,
+  createClusterIcon,
+  UNRELATED_HANOI_POIS,
   isVetLocation,
   HANOI_MAX_BOUNDS,
   HANOI_DEFAULT_COORDS,
@@ -51,7 +54,7 @@ const getHudManeuverIcon = (step) => {
   return ArrowUp;
 };
 
-// Subcomponent to handle flyTo, fitBounds, live navigation camera tracking, and user drag detection
+// Subcomponent to handle flyTo, fitBounds, live navigation camera tracking, zoom/pan events & cluster fly
 const MapController = ({
   center,
   zoom,
@@ -60,19 +63,54 @@ const MapController = ({
   followCamera,
   navPosition,
   onUserDragMap,
+  onViewportChange,
+  clusterFlyTarget,
+  onClusterFlyDone,
 }) => {
   const map = useLeafletMap();
   const onUserDragMapRef = useRef(onUserDragMap);
+  const onViewportChangeRef = useRef(onViewportChange);
+  const lastProgrammaticRef = useRef(0);
 
   useEffect(() => {
     onUserDragMapRef.current = onUserDragMap;
   }, [onUserDragMap]);
 
   useEffect(() => {
+    onViewportChangeRef.current = onViewportChange;
+  }, [onViewportChange]);
+
+  useEffect(() => {
     const timer = setTimeout(() => {
       map.invalidateSize();
     }, 150);
     return () => clearTimeout(timer);
+  }, [map]);
+
+  // Listen to zoomend / dragend / moveend for clustering (MP06) & "Tìm khu vực này" (MP05)
+  useEffect(() => {
+    const emitViewport = (userInitiated) => {
+      const c = map.getCenter();
+      if (onViewportChangeRef.current) {
+        onViewportChangeRef.current({
+          lat: c.lat,
+          lng: c.lng,
+          zoom: map.getZoom(),
+          userInitiated,
+        });
+      }
+    };
+    const handleDragEnd = () => emitViewport(true);
+    const handleZoomEnd = () => {
+      const isRecentProgrammatic = Date.now() - lastProgrammaticRef.current < 1100;
+      emitViewport(!isRecentProgrammatic);
+    };
+    map.on('dragend', handleDragEnd);
+    map.on('zoomend', handleZoomEnd);
+    return () => {
+      map.off('dragend', handleDragEnd);
+      map.off('zoomend', handleZoomEnd);
+    };
   }, [map]);
 
   // Detect manual drag while navigating so user can freely pan & later tap "Về giữa"
@@ -87,9 +125,21 @@ const MapController = ({
     };
   }, [map, isNavigating]);
 
+  // Cluster click zoom-in
+  useEffect(() => {
+    if (clusterFlyTarget && clusterFlyTarget.lat && clusterFlyTarget.lng) {
+      lastProgrammaticRef.current = Date.now();
+      map.setView([clusterFlyTarget.lat, clusterFlyTarget.lng], clusterFlyTarget.zoom || 15, {
+        animate: true,
+      });
+      if (onClusterFlyDone) onClusterFlyDone();
+    }
+  }, [clusterFlyTarget, map, onClusterFlyDone]);
+
   // Smooth camera tracking during Active Turn-by-Turn Navigation
   useEffect(() => {
     if (isNavigating && followCamera && navPosition?.lat && navPosition?.lng) {
+      lastProgrammaticRef.current = Date.now();
       const targetZoom = Math.max(map.getZoom(), 17);
       map.setView([navPosition.lat, navPosition.lng], targetZoom, {
         animate: true,
@@ -101,6 +151,7 @@ const MapController = ({
   // Fit route preview bounds when not actively navigating
   useEffect(() => {
     if (!isNavigating && routeBounds && routeBounds.length === 2) {
+      lastProgrammaticRef.current = Date.now();
       map.fitBounds(routeBounds, { padding: [55, 55], maxZoom: 17, animate: true });
     }
   }, [isNavigating, routeBounds, map]);
@@ -108,7 +159,8 @@ const MapController = ({
   // Standard center/zoom transitions when not navigating
   useEffect(() => {
     if (!isNavigating && center && center[0] && center[1]) {
-      map.flyTo(center, zoom, { duration: 0.9 });
+      lastProgrammaticRef.current = Date.now();
+      map.flyTo(center, zoom, { duration: 0.55 });
     }
   }, [isNavigating, center?.[0], center?.[1], zoom, map]);
 
@@ -145,6 +197,7 @@ export const Map = ({
   showUserPin = true,
   radiusMeters = 3000,
   onRefreshArea,
+  onSearchThisArea,
   onLocateUser,
   isLocating = false,
   isLiveTracking = false,
@@ -157,6 +210,69 @@ export const Map = ({
   className = 'h-[550px] min-h-[500px] w-full',
 }) => {
   const [focusMode, setFocusMode] = useState(true);
+  const [currentZoom, setCurrentZoom] = useState(zoom);
+  const [pendingViewportCenter, setPendingViewportCenter] = useState(null);
+  const [selectedUnrelatedPoi, setSelectedUnrelatedPoi] = useState(null);
+  const [hoveredSpa, setHoveredSpa] = useState(null);
+  const [clusterFlyTarget, setClusterFlyTarget] = useState(null);
+
+  useEffect(() => {
+    setCurrentZoom(zoom);
+  }, [zoom]);
+
+  // Deduplicate spas strictly by ID so continuous pan/zoom never creates duplicate markers (MP05)
+  const uniqueSpas = useMemo(() => {
+    const seen = new Set();
+    return (spas || []).filter((s) => {
+      if (!s?.id || seen.has(s.id)) return false;
+      seen.add(s.id);
+      return true;
+    });
+  }, [spas]);
+
+  // Smart spatial clustering when zoomed out (zoom <= 12) in high-density areas (MP06)
+  const { clusteredGroups, singleMarkers } = useMemo(() => {
+    if (currentZoom > 12 || uniqueSpas.length < 2) {
+      return { clusteredGroups: [], singleMarkers: uniqueSpas };
+    }
+    const cellSize = currentZoom <= 11 ? 0.04 : 0.024;
+    const buckets = new globalThis.Map();
+    for (const spa of uniqueSpas) {
+      const gx = Math.floor(spa.lat / cellSize);
+      const gy = Math.floor(spa.lng / cellSize);
+      const key = `${gx}_${gy}`;
+      if (!buckets.has(key)) buckets.set(key, []);
+      buckets.get(key).push(spa);
+    }
+    const clusters = [];
+    const singles = [];
+    for (const [key, items] of buckets.entries()) {
+      if (items.length >= 2) {
+        const avgLat = items.reduce((sum, s) => sum + s.lat, 0) / items.length;
+        const avgLng = items.reduce((sum, s) => sum + s.lng, 0) / items.length;
+        const vCount = items.filter((s) => isVetLocation(s)).length;
+        clusters.push({
+          id: `cluster-${key}`,
+          lat: avgLat,
+          lng: avgLng,
+          count: items.length,
+          spaCount: items.length - vCount,
+          vetCount: vCount,
+          items,
+        });
+      } else {
+        singles.push(items[0]);
+      }
+    }
+    return { clusteredGroups: clusters, singleMarkers: singles };
+  }, [uniqueSpas, currentZoom]);
+
+  const unrelatedPoiIcons = useMemo(
+    () => UNRELATED_HANOI_POIS.map((poi) => ({ poi, icon: createUnrelatedPoiIcon(poi) })),
+    []
+  );
+
+  const activePreviewSpa = hoveredSpa || selectedSpa;
 
   const mapCenter =
     center ||
@@ -179,19 +295,19 @@ export const Map = ({
   const { spaCount, vetCount } = useMemo(() => {
     let spaCnt = 0;
     let vetCnt = 0;
-    spas.forEach((item) => {
+    uniqueSpas.forEach((item) => {
       if (isVetLocation(item)) vetCnt += 1;
       else spaCnt += 1;
     });
     return { spaCount: spaCnt, vetCount: vetCnt };
-  }, [spas]);
+  }, [uniqueSpas]);
 
   const radiusLabel =
     radiusMeters < 1000
       ? `${radiusMeters}m`
       : `${(radiusMeters / 1000).toFixed(radiusMeters % 1000 === 0 ? 0 : 1)}km`;
 
-  const selectedIsVet = selectedSpa ? isVetLocation(selectedSpa) : false;
+  const selectedIsVet = activePreviewSpa ? isVetLocation(activePreviewSpa) : false;
 
   // Normalize routes list for preview rendering
   const previewRoutes = useMemo(() => {
@@ -226,6 +342,14 @@ export const Map = ({
           followCamera={followCamera}
           navPosition={navPosition}
           onUserDragMap={onUserDragMap}
+          onViewportChange={(vp) => {
+            setCurrentZoom(vp.zoom);
+            if (vp.userInitiated && !isNavigating) {
+              setPendingViewportCenter({ lat: vp.lat, lng: vp.lng });
+            }
+          }}
+          clusterFlyTarget={clusterFlyTarget}
+          onClusterFlyDone={() => setClusterFlyTarget(null)}
         />
 
         {/* Basemap: Clean Google Maps (ẩn POI nhiễu) hoặc Google Maps đầy đủ */}
@@ -439,14 +563,54 @@ export const Map = ({
           )
         )}
 
-        {/* Highlighted Pet Spa & Veterinary Clinic Markers */}
-        {spas.map((spa) => (
+        {/* Muted Unrelated POIs on lower z-index layer (MP01 & MP03 — info only, NO booking button) */}
+        {!isNavigating &&
+          unrelatedPoiIcons.map(({ poi, icon }) => (
+            <LeafletMarker
+              key={poi.id}
+              position={[poi.lat, poi.lng]}
+              icon={icon}
+              zIndexOffset={-200}
+              eventHandlers={{
+                click: () => {
+                  setSelectedUnrelatedPoi(poi);
+                  setHoveredSpa(null);
+                },
+              }}
+            />
+          ))}
+
+        {/* Smart Cluster Badges when zoomed out in dense areas (MP06) */}
+        {clusteredGroups.map((cluster) => (
+          <LeafletMarker
+            key={cluster.id}
+            position={[cluster.lat, cluster.lng]}
+            icon={createClusterIcon(cluster.count, cluster.spaCount, cluster.vetCount)}
+            zIndexOffset={700}
+            eventHandlers={{
+              click: () => {
+                setClusterFlyTarget({ lat: cluster.lat, lng: cluster.lng, zoom: 15 });
+              },
+            }}
+          />
+        ))}
+
+        {/* Highlighted Pet Spa & Veterinary Clinic Markers (Deduplicated) */}
+        {singleMarkers.map((spa) => (
           <PetMarker
             key={spa.id}
             spa={spa}
             isSelected={selectedSpa?.id === spa.id}
             showLabel={!isNavigating && (focusMode || selectedSpa?.id === spa.id)}
-            onClick={onSelectSpa}
+            onClick={(s) => {
+              setSelectedUnrelatedPoi(null);
+              setHoveredSpa(null);
+              onSelectSpa && onSelectSpa(s);
+            }}
+            onHover={(s) => {
+              setSelectedUnrelatedPoi(null);
+              setHoveredSpa(s);
+            }}
             onBook={onBookSpa}
             onGetDirections={onGetDirections}
           />
@@ -672,10 +836,62 @@ export const Map = ({
             </button>
           </div>
 
-          {/* Floating Preview Card for Selected Spa / Vet Clinic (hidden on mobile when route preview bar is open so they don't overlap) */}
-          {selectedSpa && (
+          {/* MP05: Floating "Tìm khu vực này" button after panning/zooming */}
+          {pendingViewportCenter && onSearchThisArea && (
+            <div className="absolute top-16 left-1/2 -translate-x-1/2 z-[1003] pointer-events-auto">
+              <button
+                type="button"
+                data-testid="search-this-area-btn"
+                onClick={() => {
+                  onSearchThisArea(pendingViewportCenter);
+                  setPendingViewportCenter(null);
+                }}
+                className="px-4 py-2 rounded-full bg-slate-900 hover:bg-slate-800 text-white text-xs font-extrabold shadow-xl border border-orange-400/60 flex items-center gap-1.5 cursor-pointer transition-all active:scale-95"
+              >
+                <RefreshCw className="w-3.5 h-3.5 text-orange-400" />
+                <span>Tìm khu vực này</span>
+              </button>
+            </div>
+          )}
+
+          {/* MP03: Basic Info Card for Unrelated POI (NO Booking button, compact bottom-left above legend) */}
+          {selectedUnrelatedPoi && (
             <div
-              className={`absolute bottom-16 left-3.5 right-3.5 sm:bottom-auto sm:left-auto sm:top-16 sm:right-4 z-[1000] pointer-events-auto sm:max-w-[260px] animate-scale-up ${
+              data-testid="unrelated-poi-card"
+              className="absolute bottom-16 left-3.5 z-[999] pointer-events-auto max-w-[260px] animate-scale-up"
+            >
+              <div className="p-3 rounded-2xl bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border border-slate-300 dark:border-slate-700 shadow-lg space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                    {selectedUnrelatedPoi.iconEmoji} {selectedUnrelatedPoi.categoryLabel}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedUnrelatedPoi(null)}
+                    aria-label="Đóng thẻ địa điểm"
+                    className="p-0.5 text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+                <h4 className="text-xs font-bold text-slate-800 dark:text-white">
+                  {selectedUnrelatedPoi.name}
+                </h4>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  {selectedUnrelatedPoi.address}
+                </p>
+                <p className="text-[10px] text-slate-400 italic">
+                  Địa điểm tham khảo trên bản đồ (không thuộc hệ thống đặt lịch thú cưng)
+                </p>
+              </div>
+            </div>
+          )}
+
+          {/* Floating Preview Card for Selected / Hovered Spa or Vet Clinic (MP02) */}
+          {activePreviewSpa && (
+            <div
+              data-testid="map-spa-preview-card"
+              className={`absolute bottom-16 left-3.5 right-3.5 sm:bottom-auto sm:left-auto sm:top-16 sm:right-4 z-[1000] pointer-events-auto sm:max-w-[275px] animate-scale-up ${
                 routeData ? 'hidden sm:block' : 'block'
               }`}
             >
@@ -696,30 +912,52 @@ export const Map = ({
                   >
                     {selectedIsVet ? 'Phòng khám Thú y' : 'Pet Spa'}
                   </span>
-                  <span className="inline-flex items-center gap-1 text-[10px] text-emerald-600 dark:text-emerald-400 font-semibold">
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                    Mở cửa
+                  <span
+                    className={`inline-flex items-center gap-1 text-[10px] font-semibold ${
+                      activePreviewSpa.isOpen !== false && activePreviewSpa.acceptingBookings !== false
+                        ? 'text-emerald-600 dark:text-emerald-400'
+                        : 'text-rose-600 dark:text-rose-400'
+                    }`}
+                  >
+                    <span
+                      className={`w-1.5 h-1.5 rounded-full ${
+                        activePreviewSpa.isOpen !== false && activePreviewSpa.acceptingBookings !== false
+                          ? 'bg-emerald-500'
+                          : 'bg-rose-500'
+                      }`}
+                    />
+                    {activePreviewSpa.isOpen !== false && activePreviewSpa.acceptingBookings !== false
+                      ? 'Đang mở cửa'
+                      : 'Tạm đóng cửa'}
                   </span>
                 </div>
 
                 <h4 className="text-xs font-bold text-slate-900 dark:text-white truncate">
-                  {selectedSpa.name}
+                  {activePreviewSpa.name}
                 </h4>
 
-                <div className="flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-300">
+                <div className="flex items-center flex-wrap gap-1.5 text-[11px] text-slate-500 dark:text-slate-300">
                   <span className="font-semibold text-sky-600 dark:text-sky-400">
-                    {selectedSpa.distanceText || 'Gần bạn'}
+                    {activePreviewSpa.distanceText || 'Gần bạn'}
                   </span>
                   <span>•</span>
-                  <span className="text-amber-500 dark:text-amber-400 font-bold">
-                    ★ {selectedSpa.rating}
+                  {Number(activePreviewSpa.rating) > 0 ? (
+                    <span className="text-amber-500 dark:text-amber-400 font-bold">
+                      ★ {activePreviewSpa.rating}
+                    </span>
+                  ) : (
+                    <span className="text-slate-400 dark:text-slate-500">Chưa có đánh giá</span>
+                  )}
+                  <span>•</span>
+                  <span className="text-[10.5px] font-medium text-slate-600 dark:text-slate-300">
+                    🕒 {activePreviewSpa.openTime || '08:00 - 20:30'}
                   </span>
                 </div>
 
                 <div className="pt-1.5 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-1.5">
                   <button
                     type="button"
-                    onClick={() => onGetDirections && onGetDirections(selectedSpa)}
+                    onClick={() => onGetDirections && onGetDirections(activePreviewSpa)}
                     className="flex-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold text-white bg-sky-600 hover:bg-sky-700 cursor-pointer transition-colors inline-flex items-center justify-center gap-1"
                   >
                     <Route className="w-3.5 h-3.5" />
@@ -727,14 +965,15 @@ export const Map = ({
                   </button>
                   <button
                     type="button"
-                    onClick={() => onBookSpa && onBookSpa(selectedSpa)}
+                    data-testid="preview-quick-book-btn"
+                    onClick={() => onBookSpa && onBookSpa(activePreviewSpa)}
                     className={`flex-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold text-white cursor-pointer transition-colors ${
                       selectedIsVet
                         ? 'bg-emerald-600 hover:bg-emerald-700'
                         : 'bg-orange-500 hover:bg-orange-600'
                     }`}
                   >
-                    Đặt lịch ngay
+                    Đặt lịch nhanh
                   </button>
                 </div>
               </div>

@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { useParams, Link } from 'react-router-dom';
+import { useParams, Link, useNavigate } from 'react-router-dom';
 import {
   Star,
   ShoppingCart,
@@ -13,6 +13,7 @@ import {
   ChevronRight,
   Heart,
   Share2,
+  Zap,
 } from 'lucide-react';
 import { productService } from '../services/productService';
 import { formatCurrency } from '../utils/helpers';
@@ -24,8 +25,9 @@ import Button from '../components/common/Button';
 
 export const ProductDetailPage = () => {
   const { id } = useParams();
-  const { addToCart } = useCart();
-  const { user } = useAuth();
+  const navigate = useNavigate();
+  const { addToCart, startBuyNow } = useCart();
+  const { user, isAuthenticated } = useAuth();
 
   const [product, setProduct] = useState(null);
   const [reviews, setReviews] = useState([]);
@@ -58,6 +60,17 @@ export const ProductDetailPage = () => {
     addToCart(product, quantity);
     setIsAdded(true);
     setTimeout(() => setIsAdded(false), 2000);
+  };
+
+  // TC03: Buy Now direct to checkout without mixing existing cart items
+  const handleBuyNow = () => {
+    if (!product || product.stock <= 0) return;
+    startBuyNow(product, quantity);
+    if (!isAuthenticated) {
+      navigate('/login', { state: { from: '/checkout?mode=buynow', reason: 'checkout' } });
+      return;
+    }
+    navigate('/checkout?mode=buynow');
   };
 
   const handleReviewSubmit = async ({ rating, comment }) => {
@@ -210,9 +223,10 @@ export const ProductDetailPage = () => {
 
             <div className="flex flex-col sm:flex-row gap-3 pt-2">
               <Button
-                variant="primary"
+                variant="outline"
                 size="lg"
                 className="flex-1"
+                data-testid="add-to-cart-btn"
                 onClick={handleAddToCart}
                 disabled={product.stock <= 0}
               >
@@ -227,9 +241,20 @@ export const ProductDetailPage = () => {
                 )}
               </Button>
 
+              <Button
+                variant="primary"
+                size="lg"
+                className="flex-1"
+                data-testid="buy-now-btn"
+                onClick={handleBuyNow}
+                disabled={product.stock <= 0}
+              >
+                <Zap className="w-5 h-5 mr-1.5" /> Mua ngay
+              </Button>
+
               <Link to="/cart" className="sm:w-auto">
-                <Button variant="outline" size="lg" className="w-full">
-                  Xem giỏ hàng
+                <Button variant="secondary" size="lg" className="w-full">
+                  Giỏ hàng
                 </Button>
               </Link>
             </div>

@@ -1,0 +1,1278 @@
+{
+  "info": {
+    "_postman_id": "petosory-returns-26tc-collection",
+    "name": "Petosory Returns & Refunds — 26 Test Cases (RT01-RT26)",
+    "description": "End-to-end Postman/Newman API verification covering RT01-RT26: partial return, order status & window checks, non-returnable items, validation, file attachment limits, COD bank info, XSS/length sanitization, dual Staff/Admin notifications, concurrency/race locks, idempotency, cancel rules, inventory restock vs damaged, proportional voucher refund math, IDOR, RBAC, and anti-tampering.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "00. Setup — Reset Sandbox & Seed Return Orders",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const twoDaysAgo = new Date(Date.now() - 2 * 86400000).toISOString();",
+              "const tenDaysAgo = new Date(Date.now() - 10 * 86400000).toISOString();",
+              "pm.collectionVariables.set('twoDaysAgo', twoDaysAgo);",
+              "pm.collectionVariables.set('tenDaysAgo', tenDaysAgo);",
+              "pm.collectionVariables.set('longText2200', '<script>alert(1)</script>' + 'Mo ta chi tiet '.repeat(150));"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Setup reset succeeds (200)', () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"seedOrders\":[{\"id\":\"ORD-RT-DELIV\",\"customerId\":\"usr-101\",\"customerEmail\":\"customer@petosory.vn\",\"status\":\"DELIVERED\",\"paymentMethod\":\"VNPAY\",\"deliveredAt\":\"{{twoDaysAgo}}\",\"items\":[{\"id\":\"prod-1\",\"name\":\"Royal Canin Mini Puppy\",\"price\":200000,\"quantity\":2},{\"id\":\"prod-4\",\"name\":\"Sữa tắm SOS\",\"price\":150000,\"quantity\":2},{\"id\":\"prod-6\",\"name\":\"Đồ chơi xương cao su\",\"price\":50000,\"quantity\":2}]},{\"id\":\"ORD-RT-COD\",\"customerId\":\"usr-101\",\"customerEmail\":\"customer@petosory.vn\",\"status\":\"DELIVERED\",\"paymentMethod\":\"COD\",\"deliveredAt\":\"{{twoDaysAgo}}\",\"items\":[{\"id\":\"prod-2\",\"name\":\"Pate Me-O cá hồi\",\"price\":100000,\"quantity\":1}]},{\"id\":\"ORD-RT-PEND\",\"customerId\":\"usr-101\",\"customerEmail\":\"customer@petosory.vn\",\"status\":\"PENDING\",\"paymentMethod\":\"VNPAY\",\"items\":[{\"id\":\"prod-1\",\"name\":\"Royal Canin\",\"price\":385000,\"quantity\":1}]},{\"id\":\"ORD-RT-SHIP\",\"customerId\":\"usr-101\",\"customerEmail\":\"customer@petosory.vn\",\"status\":\"SHIPPING\",\"paymentMethod\":\"VNPAY\",\"items\":[{\"id\":\"prod-1\",\"name\":\"Royal Canin\",\"price\":385000,\"quantity\":1}]},{\"id\":\"ORD-RT-CANC\",\"customerId\":\"usr-101\",\"customerEmail\":\"customer@petosory.vn\",\"status\":\"CANCELLED\",\"paymentMethod\":\"VNPAY\",\"items\":[{\"id\":\"prod-1\",\"name\":\"Royal Canin\",\"price\":385000,\"quantity\":1}]},{\"id\":\"ORD-RT-EXPIRED\",\"customerId\":\"usr-101\",\"customerEmail\":\"customer@petosory.vn\",\"status\":\"DELIVERED\",\"paymentMethod\":\"VNPAY\",\"deliveredAt\":\"{{tenDaysAgo}}\",\"items\":[{\"id\":\"prod-1\",\"name\":\"Royal Canin\",\"price\":385000,\"quantity\":1}]},{\"id\":\"ORD-RT-NONRET\",\"customerId\":\"usr-101\",\"customerEmail\":\"customer@petosory.vn\",\"status\":\"DELIVERED\",\"paymentMethod\":\"VNPAY\",\"deliveredAt\":\"{{twoDaysAgo}}\",\"items\":[{\"id\":\"prod-fresh-1\",\"name\":\"Thức ăn tươi sống Barf bò\",\"category\":\"fresh_food\",\"nonReturnable\":true,\"price\":120000,\"quantity\":1}]},{\"id\":\"ORD-RT-VOUCHER\",\"customerId\":\"usr-101\",\"customerEmail\":\"customer@petosory.vn\",\"status\":\"DELIVERED\",\"paymentMethod\":\"VNPAY\",\"subtotal\":500000,\"discountAmount\":50000,\"shippingFee\":30000,\"totalAmount\":480000,\"deliveredAt\":\"{{twoDaysAgo}}\",\"items\":[{\"id\":\"prod-1\",\"name\":\"Royal Canin Mini Puppy\",\"price\":250000,\"quantity\":1},{\"id\":\"prod-4\",\"name\":\"Sữa tắm SOS\",\"price\":250000,\"quantity\":1}]},{\"id\":\"ORD-RT-USERB\",\"customerId\":\"usr-102\",\"customerEmail\":\"minh.tran@gmail.com\",\"status\":\"DELIVERED\",\"paymentMethod\":\"VNPAY\",\"deliveredAt\":\"{{twoDaysAgo}}\",\"items\":[{\"id\":\"prod-1\",\"name\":\"Royal Canin\",\"price\":385000,\"quantity\":1}]},{\"id\":\"ORD-RT-ADMIN\",\"customerId\":\"usr-101\",\"customerEmail\":\"customer@petosory.vn\",\"status\":\"DELIVERED\",\"paymentMethod\":\"VNPAY\",\"deliveredAt\":\"{{twoDaysAgo}}\",\"items\":[{\"id\":\"prod-4\",\"name\":\"Sữa tắm SOS\",\"price\":145000,\"quantity\":1}]},{\"id\":\"ORD-RT-REJECT\",\"customerId\":\"usr-101\",\"customerEmail\":\"customer@petosory.vn\",\"status\":\"DELIVERED\",\"paymentMethod\":\"VNPAY\",\"deliveredAt\":\"{{twoDaysAgo}}\",\"items\":[{\"id\":\"prod-6\",\"name\":\"Đồ chơi xương\",\"price\":49000,\"quantity\":1}]},{\"id\":\"ORD-RT-CANCEL\",\"customerId\":\"usr-101\",\"customerEmail\":\"customer@petosory.vn\",\"status\":\"DELIVERED\",\"paymentMethod\":\"VNPAY\",\"deliveredAt\":\"{{twoDaysAgo}}\",\"items\":[{\"id\":\"prod-7\",\"name\":\"Cát đậu nành\",\"price\":135000,\"quantity\":1}]},{\"id\":\"ORD-RT-DMG\",\"customerId\":\"usr-101\",\"customerEmail\":\"customer@petosory.vn\",\"status\":\"DELIVERED\",\"paymentMethod\":\"VNPAY\",\"deliveredAt\":\"{{twoDaysAgo}}\",\"items\":[{\"id\":\"prod-8\",\"name\":\"Dây dắt phản quang\",\"price\":120000,\"quantity\":1}]}]}"
+        },
+        "url": "{{baseUrl}}/api/test/reset"
+      }
+    },
+    {
+      "name": "RT01 — Happy Path: Create Return on Delivered Order inside 7-day Window",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{customerToken}}" },
+          { "key": "Idempotency-Key", "value": "pm-rt01-idem-key" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"orderId\":\"ORD-RT-DELIV\",\"reason\":\"Sản phẩm bị lỗi / hư hỏng khi nhận\",\"detail\":\"Bao bì rách góc và đổ hạt ra ngoài khi mở hộp.\",\"items\":[{\"productId\":\"prod-1\",\"quantity\":1}],\"attachments\":[{\"name\":\"unbox-proof.jpg\",\"type\":\"image/jpeg\",\"size\":204800}]}"
+        },
+        "url": "{{baseUrl}}/api/returns"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('RT01 creates return (201)', () => pm.response.to.have.status(201));",
+              "const body = pm.response.json();",
+              "pm.test('Status is PENDING_APPROVAL (Chờ duyệt) with reason & attachment', () => {",
+              "  pm.expect(body.status).to.eql('PENDING_APPROVAL');",
+              "  pm.expect(body.statusLabel).to.eql('Chờ duyệt');",
+              "  pm.expect(body.attachments.length).to.eql(1);",
+              "  pm.expect(body.refundAmount).to.eql(200000);",
+              "});",
+              "pm.collectionVariables.set('rt01Id', body.id);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "RT17 — Spam / Duplicate Idempotency-Key Returns Same Return Without Duplicating",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{customerToken}}" },
+          { "key": "Idempotency-Key", "value": "pm-rt01-idem-key" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"orderId\":\"ORD-RT-DELIV\",\"reason\":\"Sản phẩm bị lỗi / hư hỏng khi nhận\",\"detail\":\"Bao bì rách góc và đổ hạt ra ngoài khi mở hộp.\",\"items\":[{\"productId\":\"prod-1\",\"quantity\":1}],\"attachments\":[{\"name\":\"unbox-proof.jpg\",\"type\":\"image/jpeg\",\"size\":204800}]}"
+        },
+        "url": "{{baseUrl}}/api/returns"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('RT17 deduplicates same Idempotency-Key (200)', () => pm.response.to.have.status(200));",
+              "const body = pm.response.json();",
+              "pm.test('Returns original return ID with deduplicated flag', () => {",
+              "  pm.expect(body.deduplicated).to.eql(true);",
+              "  pm.expect(body.id).to.eql(pm.collectionVariables.get('rt01Id'));",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "RT12a — Staff Receives Immediate Notification for New Return",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{staffToken}}" }],
+        "url": "{{baseUrl}}/api/returns/notifications"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Staff notifications returns 200', () => pm.response.to.have.status(200));",
+              "const body = pm.response.json();",
+              "const found = body.items.some(n => n.returnId === pm.collectionVariables.get('rt01Id'));",
+              "pm.test('Staff received notification for RT01', () => pm.expect(found).to.eql(true));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "RT12b — Admin Simultaneously Receives Notification for New Return",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }],
+        "url": "{{baseUrl}}/api/returns/notifications"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Admin notifications returns 200', () => pm.response.to.have.status(200));",
+              "const body = pm.response.json();",
+              "const found = body.items.some(n => n.returnId === pm.collectionVariables.get('rt01Id'));",
+              "pm.test('Admin received simultaneous notification for RT01', () => pm.expect(found).to.eql(true));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "RT02 — Partial Return: 1 of 2 Qty of Second Item on 3-Item Order",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{customerToken}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"orderId\":\"ORD-RT-DELIV\",\"reason\":\"Shop giao sai hương vị\",\"detail\":\"Chỉ trả 1 chai sữa tắm trong tổng 2 chai đã mua.\",\"items\":[{\"productId\":\"prod-4\",\"quantity\":1}],\"attachments\":[{\"name\":\"bottle.png\",\"type\":\"image/png\",\"size\":150000}]}"
+        },
+        "url": "{{baseUrl}}/api/returns"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('RT02 partial return succeeds (201)', () => pm.response.to.have.status(201));",
+              "const body = pm.response.json();",
+              "pm.test('Calculates exact partial refund = 150,000đ', () => {",
+              "  pm.expect(body.items[0].quantity).to.eql(1);",
+              "  pm.expect(body.refundAmount).to.eql(150000);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "RT03a — Reject Return on PENDING Order",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{customerToken}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"orderId\":\"ORD-RT-PEND\",\"reason\":\"Đổi ý\",\"detail\":\"Muốn trả đơn chưa giao\",\"items\":[{\"productId\":\"prod-1\",\"quantity\":1}],\"attachments\":[{\"name\":\"a.jpg\",\"type\":\"image/jpeg\",\"size\":1024}]}"
+        },
+        "url": "{{baseUrl}}/api/returns"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('RT03a blocks PENDING order (400)', () => pm.response.to.have.status(400));",
+              "const body = pm.response.json();",
+              "pm.test('Error code INVALID_ORDER_STATUS', () => pm.expect(body.code).to.eql('INVALID_ORDER_STATUS'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "RT03b — Reject Return on SHIPPING Order",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{customerToken}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"orderId\":\"ORD-RT-SHIP\",\"reason\":\"Đổi ý\",\"detail\":\"Muốn trả đơn đang giao\",\"items\":[{\"productId\":\"prod-1\",\"quantity\":1}],\"attachments\":[{\"name\":\"a.jpg\",\"type\":\"image/jpeg\",\"size\":1024}]}"
+        },
+        "url": "{{baseUrl}}/api/returns"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('RT03b blocks SHIPPING order (400)', () => pm.response.to.have.status(400));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "RT03c — Reject Return on CANCELLED Order",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{customerToken}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"orderId\":\"ORD-RT-CANC\",\"reason\":\"Đổi ý\",\"detail\":\"Muốn trả đơn đã hủy\",\"items\":[{\"productId\":\"prod-1\",\"quantity\":1}],\"attachments\":[{\"name\":\"a.jpg\",\"type\":\"image/jpeg\",\"size\":1024}]}"
+        },
+        "url": "{{baseUrl}}/api/returns"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('RT03c blocks CANCELLED order (400)', () => pm.response.to.have.status(400));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "RT04 — Reject Return Past 7-Day Window (Delivered 10 Days Ago)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{customerToken}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"orderId\":\"ORD-RT-EXPIRED\",\"reason\":\"Sản phẩm lỗi\",\"detail\":\"Đơn đã giao hơn 10 ngày trước\",\"items\":[{\"productId\":\"prod-1\",\"quantity\":1}],\"attachments\":[{\"name\":\"a.jpg\",\"type\":\"image/jpeg\",\"size\":1024}]}"
+        },
+        "url": "{{baseUrl}}/api/returns"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('RT04 rejects expired order (400)', () => pm.response.to.have.status(400));",
+              "const body = pm.response.json();",
+              "pm.test('Returns RETURN_WINDOW_EXPIRED message', () => {",
+              "  pm.expect(body.code).to.eql('RETURN_WINDOW_EXPIRED');",
+              "  pm.expect(body.message).to.include('quá thời hạn yêu cầu trả hàng');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "RT05 — Block Duplicate Return Exceeding Remaining Active Qty",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{customerToken}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"orderId\":\"ORD-RT-DELIV\",\"reason\":\"Gửi trùng\",\"detail\":\"Cố gắng yêu cầu trả 2/2 khi 1/2 đang chờ duyệt\",\"items\":[{\"productId\":\"prod-1\",\"quantity\":2}],\"attachments\":[{\"name\":\"dup.jpg\",\"type\":\"image/jpeg\",\"size\":1024}]}"
+        },
+        "url": "{{baseUrl}}/api/returns"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('RT05 blocks duplicate/over-requested qty (409)', () => pm.response.to.have.status(409));",
+              "const body = pm.response.json();",
+              "pm.test('Returns DUPLICATE_RETURN_REQUEST', () => pm.expect(body.code).to.eql('DUPLICATE_RETURN_REQUEST'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "RT06 — Block Non-Returnable Item (Fresh Food)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{customerToken}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"orderId\":\"ORD-RT-NONRET\",\"reason\":\"Thức ăn tươi\",\"detail\":\"Cố gắng trả hàng tươi sống\",\"items\":[{\"productId\":\"prod-fresh-1\",\"quantity\":1}],\"attachments\":[{\"name\":\"fresh.jpg\",\"type\":\"image/jpeg\",\"size\":1024}]}"
+        },
+        "url": "{{baseUrl}}/api/returns"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('RT06 rejects non-returnable item (400)', () => pm.response.to.have.status(400));",
+              "const body = pm.response.json();",
+              "pm.test('Returns NON_RETURNABLE_ITEM', () => pm.expect(body.code).to.eql('NON_RETURNABLE_ITEM'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "RT07 — Validate Missing Reason, Detail & Evidence Attachments",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{customerToken}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"orderId\":\"ORD-RT-DELIV\",\"reason\":\"\",\"detail\":\"\",\"items\":[{\"productId\":\"prod-6\",\"quantity\":1}],\"attachments\":[]}"
+        },
+        "url": "{{baseUrl}}/api/returns"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('RT07 rejects missing fields (400)', () => pm.response.to.have.status(400));",
+              "const body = pm.response.json();",
+              "pm.test('Returns field errors for reason, detail, attachments', () => {",
+              "  pm.expect(body.errors).to.have.keys('reason', 'detail', 'attachments');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "RT08a — Reject Invalid Return Quantity (0, -1, abc)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{customerToken}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"orderId\":\"ORD-RT-DELIV\",\"reason\":\"Lỗi\",\"detail\":\"Kiểm thử số lượng sai\",\"items\":[{\"productId\":\"prod-6\",\"quantity\":\"abc\"}],\"attachments\":[{\"name\":\"a.jpg\",\"type\":\"image/jpeg\",\"size\":1024}]}"
+        },
+        "url": "{{baseUrl}}/api/returns"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('RT08a rejects non-numeric quantity (400)', () => pm.response.to.have.status(400));",
+              "const body = pm.response.json();",
+              "pm.test('Returns INVALID_RETURN_QUANTITY', () => pm.expect(body.code).to.eql('INVALID_RETURN_QUANTITY'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "RT08b — Reject Return Quantity Exceeding Ordered Qty (99 > 2)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{customerToken}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"orderId\":\"ORD-RT-DELIV\",\"reason\":\"Lỗi\",\"detail\":\"Số lượng vượt quá số đã mua\",\"items\":[{\"productId\":\"prod-6\",\"quantity\":99}],\"attachments\":[{\"name\":\"a.jpg\",\"type\":\"image/jpeg\",\"size\":1024}]}"
+        },
+        "url": "{{baseUrl}}/api/returns"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('RT08b rejects excessive quantity (400)', () => pm.response.to.have.status(400));",
+              "const body = pm.response.json();",
+              "pm.test('Returns INVALID_RETURN_QUANTITY', () => pm.expect(body.code).to.eql('INVALID_RETURN_QUANTITY'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "RT09a — Reject Disallowed Attachment Extension (.exe)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{customerToken}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"orderId\":\"ORD-RT-DELIV\",\"reason\":\"Lỗi\",\"detail\":\"Đính kèm file độc hại\",\"items\":[{\"productId\":\"prod-6\",\"quantity\":1}],\"attachments\":[{\"name\":\"malware.exe\",\"type\":\"application/octet-stream\",\"size\":4096}]}"
+        },
+        "url": "{{baseUrl}}/api/returns"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('RT09a rejects .exe file (400)', () => pm.response.to.have.status(400));",
+              "const body = pm.response.json();",
+              "pm.test('Returns INVALID_FILE_TYPE', () => pm.expect(body.code).to.eql('INVALID_FILE_TYPE'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "RT09b — Reject Attachment Exceeding 20MB",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{customerToken}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"orderId\":\"ORD-RT-DELIV\",\"reason\":\"Lỗi\",\"detail\":\"Video quá dung lượng 25MB\",\"items\":[{\"productId\":\"prod-6\",\"quantity\":1}],\"attachments\":[{\"name\":\"huge.mp4\",\"type\":\"video/mp4\",\"size\":26214400}]}"
+        },
+        "url": "{{baseUrl}}/api/returns"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('RT09b rejects >20MB file (400)', () => pm.response.to.have.status(400));",
+              "const body = pm.response.json();",
+              "pm.test('Returns FILE_TOO_LARGE', () => pm.expect(body.code).to.eql('FILE_TOO_LARGE'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "RT09c — Reject More Than 5 Attachments",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{customerToken}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"orderId\":\"ORD-RT-DELIV\",\"reason\":\"Lỗi\",\"detail\":\"Tải lên 6 ảnh vượt mức tối đa 5\",\"items\":[{\"productId\":\"prod-6\",\"quantity\":1}],\"attachments\":[{\"name\":\"1.jpg\",\"type\":\"image/jpeg\",\"size\":1024},{\"name\":\"2.jpg\",\"type\":\"image/jpeg\",\"size\":1024},{\"name\":\"3.jpg\",\"type\":\"image/jpeg\",\"size\":1024},{\"name\":\"4.jpg\",\"type\":\"image/jpeg\",\"size\":1024},{\"name\":\"5.jpg\",\"type\":\"image/jpeg\",\"size\":1024},{\"name\":\"6.jpg\",\"type\":\"image/jpeg\",\"size\":1024}]}"
+        },
+        "url": "{{baseUrl}}/api/returns"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('RT09c rejects >5 attachments (400)', () => pm.response.to.have.status(400));",
+              "const body = pm.response.json();",
+              "pm.test('Returns TOO_MANY_ATTACHMENTS', () => pm.expect(body.code).to.eql('TOO_MANY_ATTACHMENTS'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "RT10a — COD Order Rejects Missing/Invalid Bank Refund Details",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{customerToken}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"orderId\":\"ORD-RT-COD\",\"reason\":\"Lỗi sản phẩm\",\"detail\":\"Đơn COD bỏ trống thông tin ngân hàng\",\"items\":[{\"productId\":\"prod-2\",\"quantity\":1}],\"attachments\":[{\"name\":\"cod.jpg\",\"type\":\"image/jpeg\",\"size\":1024}],\"bankInfo\":{\"bankName\":\"\",\"accountNumber\":\"abc\",\"accountHolder\":\"\"}}"
+        },
+        "url": "{{baseUrl}}/api/returns"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('RT10a requires valid COD bank info (400)', () => pm.response.to.have.status(400));",
+              "const body = pm.response.json();",
+              "pm.test('Returns bank field errors', () => pm.expect(body.errors).to.have.keys('bankName', 'accountNumber', 'accountHolder'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "RT10b + RT11 — COD Valid Bank Info + XSS & 2200-Char Detail Sanitization",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{customerToken}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"orderId\":\"ORD-RT-COD\",\"reason\":\"Sản phẩm lỗi\",\"detail\":\"{{longText2200}}\",\"items\":[{\"productId\":\"prod-2\",\"quantity\":1}],\"attachments\":[{\"name\":\"cod.jpg\",\"type\":\"image/jpeg\",\"size\":2048}],\"bankInfo\":{\"bankName\":\"Vietcombank\",\"accountNumber\":\"0123456789\",\"accountHolder\":\"NGUYEN THI HUONG\"}}"
+        },
+        "url": "{{baseUrl}}/api/returns"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('RT10b/RT11 succeeds with 201', () => pm.response.to.have.status(201));",
+              "const body = pm.response.json();",
+              "pm.test('XSS stripped, detail capped <= 1000 chars, bankInfo saved', () => {",
+              "  pm.expect(body.detail).to.not.include('<script>');",
+              "  pm.expect(body.detail.length).to.be.at.most(1000);",
+              "  pm.expect(body.bankInfo.bankName).to.eql('Vietcombank');",
+              "});",
+              "pm.collectionVariables.set('rtCodId', body.id);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "RT24a — Cross-Account IDOR: User A Cannot Create Return on User B Order",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{customerToken}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"orderId\":\"ORD-RT-USERB\",\"reason\":\"IDOR test\",\"detail\":\"Cố tạo trả hàng cho đơn người khác\",\"items\":[{\"productId\":\"prod-1\",\"quantity\":1}],\"attachments\":[{\"name\":\"a.jpg\",\"type\":\"image/jpeg\",\"size\":1024}]}"
+        },
+        "url": "{{baseUrl}}/api/returns"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('RT24a returns 403 FORBIDDEN_ORDER_ACCESS', () => pm.response.to.have.status(403));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "RT24b — Cross-Account IDOR: User B Cannot View User A Return",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{customer2Token}}" }],
+        "url": "{{baseUrl}}/api/returns/{{rt01Id}}"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('RT24b blocks User B from viewing User A return (403)', () => pm.response.to.have.status(403));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "RT24c — Cross-Account IDOR: User B Cannot Cancel User A Return",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{customer2Token}}" }
+        ],
+        "body": { "mode": "raw", "raw": "{}" },
+        "url": "{{baseUrl}}/api/returns/{{rt01Id}}/cancel"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('RT24c blocks User B from cancelling User A return (403)', () => pm.response.to.have.status(403));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "RT25 — RBAC: Customer Cannot Approve or Reject Return",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{customerToken}}" }
+        ],
+        "body": { "mode": "raw", "raw": "{}" },
+        "url": "{{baseUrl}}/api/returns/{{rt01Id}}/approve"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('RT25 denies customer approval with 403 FORBIDDEN_ROLE', () => pm.response.to.have.status(403));",
+              "const body = pm.response.json();",
+              "pm.test('Code is FORBIDDEN_ROLE', () => pm.expect(body.code).to.eql('FORBIDDEN_ROLE'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "RT13 — Staff Approves RT01 Return Request",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{staffToken}}" }
+        ],
+        "body": { "mode": "raw", "raw": "{\"note\":\"Shop đã xác minh video và duyệt trả hàng\"}" },
+        "url": "{{baseUrl}}/api/returns/{{rt01Id}}/approve"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('RT13 Staff approval succeeds (200)', () => pm.response.to.have.status(200));",
+              "const body = pm.response.json();",
+              "pm.test('Status APPROVED & recorded Staff actor', () => {",
+              "  pm.expect(body.status).to.eql('APPROVED');",
+              "  pm.expect(body.approvedBy.role).to.eql('shop_owner');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "RT16 — Concurrency Guard: Second Actor Cannot Overwrite Already-Processed Return",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{adminToken}}" }
+        ],
+        "body": { "mode": "raw", "raw": "{\"reason\":\"Cố từ chối đè lên kết quả Staff\"}" },
+        "url": "{{baseUrl}}/api/returns/{{rt01Id}}/reject"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('RT16 blocks overwrite with 409 RETURN_ALREADY_PROCESSED', () => pm.response.to.have.status(409));",
+              "const body = pm.response.json();",
+              "pm.test('Message names who already processed the request', () => {",
+              "  pm.expect(body.code).to.eql('RETURN_ALREADY_PROCESSED');",
+              "  pm.expect(body.message).to.include('Yêu cầu này đã được xử lý bởi');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "RT19 — Customer Cannot Cancel After Request Is Approved",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{customerToken}}" }
+        ],
+        "body": { "mode": "raw", "raw": "{}" },
+        "url": "{{baseUrl}}/api/returns/{{rt01Id}}/cancel"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('RT19 blocks cancel after approval (409)', () => pm.response.to.have.status(409));",
+              "const body = pm.response.json();",
+              "pm.test('Code CANNOT_CANCEL_APPROVED_RETURN', () => pm.expect(body.code).to.eql('CANNOT_CANCEL_APPROVED_RETURN'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "RT14a — Create Return for Direct Admin Approval",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{customerToken}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"orderId\":\"ORD-RT-ADMIN\",\"reason\":\"Sai sản phẩm\",\"detail\":\"Chờ Admin duyệt trực tiếp không qua Staff\",\"items\":[{\"productId\":\"prod-4\",\"quantity\":1}],\"attachments\":[{\"name\":\"adm.jpg\",\"type\":\"image/jpeg\",\"size\":2048}]}"
+        },
+        "url": "{{baseUrl}}/api/returns"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Created return for RT14 (201)', () => pm.response.to.have.status(201));",
+              "const body = pm.response.json();",
+              "pm.collectionVariables.set('rtAdminId', body.id);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "RT14b — Admin Approves Directly Without Waiting for Staff",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{adminToken}}" }
+        ],
+        "body": { "mode": "raw", "raw": "{\"note\":\"Admin duyệt trực tiếp\"}" },
+        "url": "{{baseUrl}}/api/returns/{{rtAdminId}}/approve"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('RT14b Admin direct approval succeeds (200)', () => pm.response.to.have.status(200));",
+              "const body = pm.response.json();",
+              "pm.test('Approved by Admin', () => pm.expect(body.approvedBy.role).to.eql('admin'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "RT15a — Create Return & Reject Without Reason Fails (400)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{customerToken}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"orderId\":\"ORD-RT-REJECT\",\"reason\":\"Đổi ý\",\"detail\":\"Yêu cầu sẽ bị từ chối\",\"items\":[{\"productId\":\"prod-6\",\"quantity\":1}],\"attachments\":[{\"name\":\"rej.jpg\",\"type\":\"image/jpeg\",\"size\":2048}]}"
+        },
+        "url": "{{baseUrl}}/api/returns"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Created return for RT15 (201)', () => pm.response.to.have.status(201));",
+              "const body = pm.response.json();",
+              "pm.collectionVariables.set('rtRejectId', body.id);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "RT15b — Reject Without Reason Blocked (400 REJECT_REASON_REQUIRED)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{staffToken}}" }
+        ],
+        "body": { "mode": "raw", "raw": "{\"reason\":\"\"}" },
+        "url": "{{baseUrl}}/api/returns/{{rtRejectId}}/reject"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('RT15b requires rejection reason (400)', () => pm.response.to.have.status(400));",
+              "const body = pm.response.json();",
+              "pm.test('Code is REJECT_REASON_REQUIRED', () => pm.expect(body.code).to.eql('REJECT_REASON_REQUIRED'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "RT15c — Staff Rejects With Reason (200 REJECTED)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{staffToken}}" }
+        ],
+        "body": { "mode": "raw", "raw": "{\"reason\":\"Sản phẩm đã bị tháo tem và sử dụng\"}" },
+        "url": "{{baseUrl}}/api/returns/{{rtRejectId}}/reject"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('RT15c rejects with reason (200)', () => pm.response.to.have.status(200));",
+              "const body = pm.response.json();",
+              "pm.test('Status REJECTED & reason stored', () => {",
+              "  pm.expect(body.status).to.eql('REJECTED');",
+              "  pm.expect(body.rejectedReason).to.include('tháo tem');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "RT18a — Create Return & Customer Cancels While PENDING_APPROVAL",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{customerToken}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"orderId\":\"ORD-RT-CANCEL\",\"reason\":\"Nhầm\",\"detail\":\"Khách đổi ý sẽ hủy yêu cầu ngay\",\"items\":[{\"productId\":\"prod-7\",\"quantity\":1}],\"attachments\":[{\"name\":\"c.jpg\",\"type\":\"image/jpeg\",\"size\":2048}]}"
+        },
+        "url": "{{baseUrl}}/api/returns"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Created return for RT18 (201)', () => pm.response.to.have.status(201));",
+              "const body = pm.response.json();",
+              "pm.collectionVariables.set('rtCancelId', body.id);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "RT18b — Customer Cancels PENDING Return (200 CANCELLED)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{customerToken}}" }
+        ],
+        "body": { "mode": "raw", "raw": "{}" },
+        "url": "{{baseUrl}}/api/returns/{{rtCancelId}}/cancel"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('RT18b cancels PENDING return (200)', () => pm.response.to.have.status(200));",
+              "const body = pm.response.json();",
+              "pm.test('Status is CANCELLED (Đã hủy)', () => pm.expect(body.status).to.eql('CANCELLED'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "RT18c — Staff Cannot Approve Cancelled Return (409)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{staffToken}}" }
+        ],
+        "body": { "mode": "raw", "raw": "{}" },
+        "url": "{{baseUrl}}/api/returns/{{rtCancelId}}/approve"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('RT18c prevents approving cancelled return (409)', () => pm.response.to.have.status(409));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "RT20 + RT21a — Receive Returned Goods (RESTOCK) & Verify Stock +1",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{staffToken}}" }
+        ],
+        "body": { "mode": "raw", "raw": "{\"itemCondition\":\"RESTOCK\",\"note\":\"Hàng còn nguyên seal\"}" },
+        "url": "{{baseUrl}}/api/returns/{{rt01Id}}/receive"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('RT20/21a Receive RESTOCK returns 200', () => pm.response.to.have.status(200));",
+              "const body = pm.response.json();",
+              "pm.test('Status RECEIVED & prod-1 stock incremented 45 -> 46', () => {",
+              "  pm.expect(body.status).to.eql('RECEIVED');",
+              "  pm.expect(body.stockRestored).to.eql(true);",
+              "  pm.expect(body.updatedStocks['prod-1']).to.eql(46);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "RT21b — Setup Damaged Return, Approve & Receive DAMAGED (Stock Unchanged)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{customerToken}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"orderId\":\"ORD-RT-DMG\",\"reason\":\"Hư hỏng nặng\",\"detail\":\"Khóa gãy không thể tái sử dụng\",\"items\":[{\"productId\":\"prod-8\",\"quantity\":1}],\"attachments\":[{\"name\":\"dmg.jpg\",\"type\":\"image/jpeg\",\"size\":2048}]}"
+        },
+        "url": "{{baseUrl}}/api/returns"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Created damaged return (201)', () => pm.response.to.have.status(201));",
+              "const body = pm.response.json();",
+              "pm.collectionVariables.set('rtDmgId', body.id);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "RT21c — Approve Damaged Return",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{staffToken}}" }
+        ],
+        "body": { "mode": "raw", "raw": "{}" },
+        "url": "{{baseUrl}}/api/returns/{{rtDmgId}}/approve"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": ["pm.test('Approved damaged return (200)', () => pm.response.to.have.status(200));"]
+          }
+        }
+      ]
+    },
+    {
+      "name": "RT21d — Receive DAMAGED Keeps prod-8 Stock Unchanged (50)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{staffToken}}" }
+        ],
+        "body": { "mode": "raw", "raw": "{\"itemCondition\":\"DAMAGED\",\"note\":\"Gãy khóa, bỏ kho lỗi\"}" },
+        "url": "{{baseUrl}}/api/returns/{{rtDmgId}}/receive"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('RT21d Receive DAMAGED succeeds (200)', () => pm.response.to.have.status(200));",
+              "const body = pm.response.json();",
+              "pm.test('Stock NOT added back to sellable inventory (stays 50)', () => {",
+              "  pm.expect(body.stockRestored).to.eql(false);",
+              "  pm.expect(body.updatedStocks['prod-8']).to.eql(50);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "RT22 + RT26 — Proportional Voucher Refund & Anti-Tampering (Ignores Client refund_amount)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{customerToken}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"orderId\":\"ORD-RT-VOUCHER\",\"reason\":\"Trả 1 món có voucher\",\"detail\":\"Đơn 500k giảm 50k ship 30k, trả 1 món 250k\",\"items\":[{\"productId\":\"prod-1\",\"quantity\":1}],\"attachments\":[{\"name\":\"vch.jpg\",\"type\":\"image/jpeg\",\"size\":2048}],\"refund_amount\":99999999}"
+        },
+        "url": "{{baseUrl}}/api/returns"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('RT22/RT26 created (201)', () => pm.response.to.have.status(201));",
+              "const body = pm.response.json();",
+              "pm.test('Server ignores 99,999,999 & calculates exact proportional refund 225,000đ', () => {",
+              "  pm.expect(body.refundAmount).to.eql(225000);",
+              "  pm.expect(body.refundBreakdown.discountShare).to.eql(25000);",
+              "});",
+              "pm.collectionVariables.set('rtVoucherId', body.id);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "RT23a — Approve & Receive Partial Voucher Return",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{adminToken}}" }
+        ],
+        "body": { "mode": "raw", "raw": "{}" },
+        "url": "{{baseUrl}}/api/returns/{{rtVoucherId}}/approve"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": ["pm.test('Approved voucher return (200)', () => pm.response.to.have.status(200));"]
+          }
+        }
+      ]
+    },
+    {
+      "name": "RT23b — Receive Partial Voucher Return",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{adminToken}}" }
+        ],
+        "body": { "mode": "raw", "raw": "{\"itemCondition\":\"RESTOCK\"}" },
+        "url": "{{baseUrl}}/api/returns/{{rtVoucherId}}/receive"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": ["pm.test('Received voucher return (200)', () => pm.response.to.have.status(200));"]
+          }
+        }
+      ]
+    },
+    {
+      "name": "RT23c — Confirm Refund on Partial Return -> Order PaymentStatus 'Hoàn tiền một phần'",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{adminToken}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"refundMethod\":\"Hoàn về cổng thanh toán (VNPAY)\",\"receiptName\":\"UNC-VNPAY-225K.png\",\"refund_amount\":99999999}"
+        },
+        "url": "{{baseUrl}}/api/returns/{{rtVoucherId}}/refund"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('RT23c confirms refund (200)', () => pm.response.to.have.status(200));",
+              "const body = pm.response.json();",
+              "pm.test('Return REFUNDED (225,000đ) & order paymentStatus = Hoàn tiền một phần', () => {",
+              "  pm.expect(body.returnRequest.status).to.eql('REFUNDED');",
+              "  pm.expect(body.returnRequest.refundAmount).to.eql(225000);",
+              "  pm.expect(body.order.paymentStatus).to.eql('Hoàn tiền một phần');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "RT23d — Full Return Refund on COD Order -> Order PaymentStatus 'Đã hoàn tiền'",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{adminToken}}" }
+        ],
+        "body": { "mode": "raw", "raw": "{}" },
+        "url": "{{baseUrl}}/api/returns/{{rtCodId}}/approve"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": ["pm.test('Approved COD return (200)', () => pm.response.to.have.status(200));"]
+          }
+        }
+      ]
+    },
+    {
+      "name": "RT23e — Receive COD Return",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{adminToken}}" }
+        ],
+        "body": { "mode": "raw", "raw": "{\"itemCondition\":\"RESTOCK\"}" },
+        "url": "{{baseUrl}}/api/returns/{{rtCodId}}/receive"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": ["pm.test('Received COD return (200)', () => pm.response.to.have.status(200));"]
+          }
+        }
+      ]
+    },
+    {
+      "name": "RT23f — Confirm Full COD Refund -> Order Status REFUNDED & 'Đã hoàn tiền'",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{adminToken}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"refundMethod\":\"Chuyển khoản ngân hàng (24/7)\",\"receiptName\":\"UNC-VCB-COD.png\"}"
+        },
+        "url": "{{baseUrl}}/api/returns/{{rtCodId}}/refund"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('RT23f confirms full COD refund (200)', () => pm.response.to.have.status(200));",
+              "const body = pm.response.json();",
+              "pm.test('Order marked Đã hoàn tiền & REFUNDED', () => {",
+              "  pm.expect(body.returnRequest.status).to.eql('REFUNDED');",
+              "  pm.expect(body.order.paymentStatus).to.eql('Đã hoàn tiền');",
+              "  pm.expect(body.order.status).to.eql('REFUNDED');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "99. Teardown — Exit Sandbox & Restore Live Mode",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{}" },
+        "url": "{{baseUrl}}/api/test/exit-sandbox"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Exit sandbox succeeds (200)', () => pm.response.to.have.status(200));",
+              "const body = pm.response.json();",
+              "pm.test('sandboxMode is false', () => pm.expect(body.sandboxMode).to.eql(false));"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,11 +1,46 @@
 import { storage } from '../utils/storage';
 import { INITIAL_USER, ROLES } from '../utils/constants';
 import { supabase, isSupabaseConfigured } from './supabaseClient';
+import { validateEmail } from '../utils/validators';
+import { DEFAULT_USER_AVATAR, extractGoogleAvatar } from '../components/common/UserAvatar';
 
-const DEFAULT_AVATAR =
-  'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=200&auto=format&fit=crop&q=80';
+const DEFAULT_AVATAR = DEFAULT_USER_AVATAR;
 
 const delay = (ms = 250) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const buildAuthError = (message, status, data = {}) => {
+  const err = new Error(message || 'Xác thực thất bại.');
+  err.status = status;
+  err.code = data.code || null;
+  err.field = data.field || null;
+  err.errors = data.errors || null;
+  err.locked = Boolean(data.locked);
+  err.retryAfterSeconds = data.retryAfterSeconds || null;
+  err.attemptsRemaining = data.attemptsRemaining ?? null;
+  return err;
+};
+
+const postAuthApi = async (path, payload) => {
+  let response;
+  try {
+    response = await fetch(path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+  } catch {
+    return { networkError: true, ok: false, status: 0, data: {} };
+  }
+
+  let data = {};
+  try {
+    data = await response.json();
+  } catch {
+    data = {};
+  }
+
+  return { networkError: false, ok: response.ok, status: response.status, data };
+};
 
 const syncUserToPublicTable = async (userObj) => {
   if (!isSupabaseConfigured || !userObj?.email) return userObj;
@@ -54,27 +89,106 @@ const syncUserToPublicTable = async (userObj) => {
 };
 
 export const authService = {
-  async login(email, password) {
-    const cleanEmail = (email || '').trim().toLowerCase();
-    if (!cleanEmail || !password) {
-      throw new Error('Vui lòng nhập đầy đủ email và mật khẩu');
+  async login(identifier, password) {
+    const cleanId = String(identifier || '').trim();
+    if (!cleanId || !password) {
+      throw buildAuthError('Vui lòng nhập đầy đủ email/số điện thoại và mật khẩu.', 400, {
+        code: 'VALIDATION_ERROR',
+      });
     }
 
-    if (isSupabaseConfigured) {
+    // Primary hardened backend login (supports email & phone, scrypt verification, account status, injection guard, rate limiting)
+    const apiRes = await postAuthApi('/api/auth/login', {
+      identifier: cleanId,
+      password,
+    });
+
+    if (!apiRes.networkError) {
+      if (apiRes.ok && apiRes.data?.user) {
+        const userObj = {
+          avatar: DEFAULT_AVATAR,
+          pets: [],
+          ...apiRes.data.user,
+        };
+        if (apiRes.data.token) {
+          storage.set('auth_token', apiRes.data.token);
+        }
+        storage.set('current_user', userObj);
+        return { token: apiRes.data.token || 'petosory-session', user: userObj };
+      }
+
+      // Immediately propagate format errors (400), banned/unverified (403), and brute-force lockout (429)
+      if (apiRes.status === 400 || apiRes.status === 403 || apiRes.status === 429) {
+        throw buildAuthError(apiRes.data?.message, apiRes.status, apiRes.data);
+      }
+
+      // On 401: optionally check real Supabase email accounts when online and not a local/test domain
+      const lowerEmail = cleanId.toLowerCase();
+      const isLocalTestDomain = /@(petosory\.vn|example\.com|test\.com|mail\.com)$/i.test(lowerEmail);
+      if (apiRes.status === 401 && isSupabaseConfigured && validateEmail(lowerEmail) && !isLocalTestDomain) {
+        try {
+          const { data, error } = await supabase.auth.signInWithPassword({
+            email: lowerEmail,
+            password,
+          });
+          if (!error && data?.user) {
+            const baseUser = {
+              id: data.user.id,
+              email: data.user.email,
+              fullName:
+                data.user.user_metadata?.full_name ||
+                data.user.user_metadata?.name ||
+                lowerEmail.split('@')[0],
+              phone: data.user.user_metadata?.phone || '',
+              avatar: extractGoogleAvatar(data.user) || DEFAULT_AVATAR,
+              role: ROLES.CUSTOMER,
+              pets: [],
+            };
+            const syncedUser = await syncUserToPublicTable(baseUser);
+            const token = data.session?.access_token || 'supabase-session';
+            storage.set('auth_token', token);
+            storage.set('current_user', syncedUser);
+            return { token, user: syncedUser };
+          }
+          if (error && (error.message || '').toLowerCase().includes('email not confirmed')) {
+            throw buildAuthError(
+              'Tài khoản chưa được xác thực Email/OTP. Vui lòng kiểm tra hộp thư để kích hoạt tài khoản.',
+              403,
+              { code: 'ACCOUNT_UNVERIFIED' }
+            );
+          }
+        } catch (supaErr) {
+          if (supaErr?.status === 403) throw supaErr;
+        }
+      }
+
+      // Anti-enumeration generic error (LG03, LG04, LG06)
+      throw buildAuthError(
+        apiRes.data?.message || 'Email/SĐT hoặc mật khẩu không chính xác.',
+        apiRes.status || 401,
+        apiRes.data
+      );
+    }
+
+    // Fallback when local backend API is unavailable: Supabase direct
+    if (isSupabaseConfigured && validateEmail(cleanId)) {
       const { data, error } = await supabase.auth.signInWithPassword({
-        email: cleanEmail,
+        email: cleanId.toLowerCase(),
         password,
       });
 
       if (error) {
         const msg = (error.message || '').toLowerCase();
         if (msg.includes('email not confirmed')) {
-          throw new Error('Email của bạn chưa xác thực OTP. Vui lòng kiểm tra hộp thư Gmail.');
+          throw buildAuthError(
+            'Tài khoản chưa được xác thực Email/OTP. Vui lòng kiểm tra hộp thư để kích hoạt tài khoản.',
+            403,
+            { code: 'ACCOUNT_UNVERIFIED' }
+          );
         }
-        if (msg.includes('invalid login credentials')) {
-          throw new Error('Email hoặc mật khẩu không chính xác.');
-        }
-        throw new Error(error.message || 'Đăng nhập thất bại. Vui lòng thử lại.');
+        throw buildAuthError('Email/SĐT hoặc mật khẩu không chính xác.', 401, {
+          code: 'INVALID_CREDENTIALS',
+        });
       }
 
       if (data?.user) {
@@ -84,15 +198,17 @@ export const authService = {
           fullName:
             data.user.user_metadata?.full_name ||
             data.user.user_metadata?.name ||
-            cleanEmail.split('@')[0],
+            cleanId.split('@')[0],
           phone: data.user.user_metadata?.phone || '',
-          avatar: data.user.user_metadata?.avatar_url || DEFAULT_AVATAR,
+          avatar: extractGoogleAvatar(data.user) || DEFAULT_AVATAR,
           role: ROLES.CUSTOMER,
           pets: [],
         };
         const syncedUser = await syncUserToPublicTable(baseUser);
+        const token = data.session?.access_token || 'supabase-session';
+        storage.set('auth_token', token);
         storage.set('current_user', syncedUser);
-        return { token: data.session?.access_token || 'supabase-session', user: syncedUser };
+        return { token, user: syncedUser };
       }
     }
 
@@ -107,13 +223,34 @@ export const authService = {
     let user;
     if (role === ROLES.SPA_OWNER) {
       user = {
-        id: 'usr-owner-1',
-        email: 'owner@petosory.vn',
-        fullName: 'Trần Văn Quản Lý',
+        id: 'usr-spa-owner-1',
+        email: 'spa-owner@petosory.vn',
+        fullName: 'Trần Văn Quản Lý (Chủ Spa)',
         phone: '0988 123 456',
         role: ROLES.SPA_OWNER,
         spaName: 'Petosory Flagship Spa',
         avatar: 'https://images.unsplash.com/photo-1534528741775-53994a99daeb?w=200&auto=format&fit=crop&q=80',
+        pets: [],
+      };
+    } else if (role === ROLES.SHOP_OWNER) {
+      user = {
+        id: 'usr-shop-owner-1',
+        email: 'shop-owner@petosory.vn',
+        fullName: 'Nguyễn Minh Khôi (Chủ Pet Shop)',
+        phone: '0977 889 900',
+        role: ROLES.SHOP_OWNER,
+        shopName: 'Petosory Flagship Store',
+        avatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=200&auto=format&fit=crop&q=80',
+        pets: [],
+      };
+    } else if (role === ROLES.ADMIN) {
+      user = {
+        id: 'usr-admin-1',
+        email: 'admin@petosory.vn',
+        fullName: 'Quản trị viên Petosory',
+        phone: '1900 6868',
+        role: ROLES.ADMIN,
+        avatar: 'https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?w=200&auto=format&fit=crop&q=80',
         pets: [],
       };
     } else {
@@ -126,16 +263,74 @@ export const authService = {
   },
 
   /**
-   * Real registration via Supabase Auth — sends a real 6-digit OTP email to the user's Gmail.
+   * Hardened registration: validates & deduplicates via backend API (RG01-RG09)
+   * and triggers real Gmail 6-digit OTP via Supabase Auth when running in live mode.
    */
-  async register({ fullName, email, password, phone }) {
+  async register({ fullName, email, password, confirmPassword, phone, acceptedTerms = true }) {
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    const cleanName = String(fullName || '').trim();
+    const cleanPhone = String(phone || '').trim();
+
+    const apiRes = await postAuthApi('/api/auth/register', {
+      fullName: cleanName,
+      email: cleanEmail,
+      phone: cleanPhone,
+      password,
+      confirmPassword: confirmPassword !== undefined ? confirmPassword : password,
+      acceptedTerms,
+    });
+
+    if (!apiRes.networkError) {
+      if (!apiRes.ok) {
+        throw buildAuthError(
+          apiRes.data?.message || 'Không thể đăng ký tài khoản lúc này.',
+          apiRes.status,
+          apiRes.data
+        );
+      }
+
+      // Save non-sensitive pending metadata for Step 2 verification (never store password!)
+      storage.set('pending_registration', {
+        id: apiRes.data?.user?.id || null,
+        fullName: apiRes.data?.user?.fullName || cleanName,
+        email: apiRes.data?.email || cleanEmail,
+        phone: apiRes.data?.user?.phone || cleanPhone,
+        role: ROLES.CUSTOMER,
+        avatar: DEFAULT_AVATAR,
+      });
+
+      // In live mode (not test sandbox), also send real OTP email via Supabase Auth
+      if (!apiRes.data?.sandboxMode && isSupabaseConfigured) {
+        try {
+          await supabase.auth.signUp({
+            email: cleanEmail,
+            password,
+            options: {
+              emailRedirectTo: window.location.origin,
+              data: {
+                full_name: cleanName,
+                phone: cleanPhone,
+              },
+            },
+          });
+        } catch (supaErr) {
+          console.warn('Supabase signup email dispatch note:', supaErr?.message || supaErr);
+        }
+      }
+
+      return {
+        autoConfirmed: false,
+        email: apiRes.data?.email || cleanEmail,
+        user: apiRes.data?.user,
+        message:
+          apiRes.data?.message ||
+          `Mã xác thực OTP đã được gửi thật tới hộp thư ${cleanEmail}. Vui lòng kiểm tra cả mục Thư rác (Spam) nếu chưa thấy.`,
+      };
+    }
+
     if (!isSupabaseConfigured) {
       throw new Error('Hệ thống gửi OTP chưa được cấu hình Supabase.');
     }
-
-    const cleanEmail = (email || '').trim().toLowerCase();
-    const cleanName = (fullName || '').trim();
-    const cleanPhone = (phone || '').trim();
 
     const { data, error } = await supabase.auth.signUp({
       email: cleanEmail,
@@ -152,7 +347,11 @@ export const authService = {
     if (error) {
       const msg = (error.message || '').toLowerCase();
       if (msg.includes('already registered') || msg.includes('user already')) {
-        throw new Error('Email này đã được đăng ký. Vui lòng chuyển sang trang Đăng nhập.');
+        throw buildAuthError(
+          'Email này đã được sử dụng. Vui lòng dùng email khác hoặc chuyển sang Đăng nhập.',
+          409,
+          { code: 'EMAIL_ALREADY_EXISTS', field: 'email' }
+        );
       }
       if (msg.includes('rate limit') || msg.includes('too many') || error.status === 429) {
         throw new Error(
@@ -162,7 +361,6 @@ export const authService = {
       throw new Error(error.message || 'Không thể gửi mã OTP tới email lúc này.');
     }
 
-    // Save non-sensitive pending metadata for Step 2 profile sync (never store password!)
     storage.set('pending_registration', {
       id: data?.user?.id || null,
       fullName: cleanName,
@@ -172,7 +370,6 @@ export const authService = {
       avatar: DEFAULT_AVATAR,
     });
 
-    // If Supabase has "Confirm email" disabled, session is returned immediately
     const autoConfirmed = Boolean(data?.session && data?.user);
     if (autoConfirmed) {
       const syncedUser = await syncUserToPublicTable({
@@ -219,13 +416,9 @@ export const authService = {
   },
 
   /**
-   * Verify real 6-digit OTP sent to the user's Gmail via Supabase Auth.
+   * Verify 6-digit OTP via backend API or Supabase Auth.
    */
   async verifyEmail(code, emailOverride = null) {
-    if (!isSupabaseConfigured) {
-      throw new Error('Supabase chưa được cấu hình.');
-    }
-
     const pendingUser = storage.get('pending_registration') || {};
     const targetEmail = (emailOverride || pendingUser.email || '').trim().toLowerCase();
     const cleanToken = (code || '').trim();
@@ -235,6 +428,22 @@ export const authService = {
     }
     if (!/^\d{6}$/.test(cleanToken)) {
       throw new Error('Mã OTP phải gồm đúng 6 chữ số.');
+    }
+
+    const apiRes = await postAuthApi('/api/auth/verify-otp', {
+      email: targetEmail,
+      otp: cleanToken,
+    });
+    if (!apiRes.networkError && apiRes.ok && apiRes.data?.user) {
+      const userObj = { avatar: DEFAULT_AVATAR, pets: [], ...apiRes.data.user };
+      if (apiRes.data.token) storage.set('auth_token', apiRes.data.token);
+      storage.set('current_user', userObj);
+      storage.remove('pending_registration');
+      return { token: apiRes.data.token || 'petosory-session', user: userObj };
+    }
+
+    if (!isSupabaseConfigured) {
+      throw new Error(apiRes.data?.message || 'Mã OTP không chính xác hoặc đã hết hạn.');
     }
 
     const { data, error } = await supabase.auth.verifyOtp({
@@ -260,16 +469,18 @@ export const authService = {
         authUser?.user_metadata?.full_name ||
         targetEmail.split('@')[0],
       phone: pendingUser.phone || authUser?.user_metadata?.phone || '',
-      avatar: pendingUser.avatar || DEFAULT_AVATAR,
+      avatar: extractGoogleAvatar(authUser) || pendingUser.avatar || DEFAULT_AVATAR,
       role: ROLES.CUSTOMER,
       pets: [],
     });
 
+    const token = data?.session?.access_token || 'supabase-session';
+    storage.set('auth_token', token);
     storage.set('current_user', finalUser);
     storage.remove('pending_registration');
 
     return {
-      token: data?.session?.access_token || 'supabase-session',
+      token,
       user: finalUser,
     };
   },
@@ -355,6 +566,184 @@ export const authService = {
 
   getCurrentUser() {
     return storage.get('current_user', null);
+  },
+
+  /**
+   * Admin User Directory: Merge Supabase public.users with local platform users
+   */
+  async getAllUsers() {
+    const SEED_DIRECTORY = [
+      {
+        id: 'usr-admin-1',
+        email: 'admin@petosory.vn',
+        fullName: 'Quản trị viên Petosory',
+        phone: '1900 6868',
+        role: ROLES.ADMIN,
+        avatar: 'https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?w=200&auto=format&fit=crop&q=80',
+        joinedAt: '01/01/2026',
+      },
+      {
+        id: 'usr-spa-owner-1',
+        email: 'spa-owner@petosory.vn',
+        fullName: 'Trần Văn Quản Lý (Petosory Flagship Spa)',
+        phone: '0988 123 456',
+        role: ROLES.SPA_OWNER,
+        avatar: 'https://images.unsplash.com/photo-1534528741775-53994a99daeb?w=200&auto=format&fit=crop&q=80',
+        joinedAt: '15/02/2026',
+      },
+      {
+        id: 'usr-shop-owner-1',
+        email: 'shop-owner@petosory.vn',
+        fullName: 'Nguyễn Minh Khôi (Petosory Flagship Store)',
+        phone: '0977 889 900',
+        role: ROLES.SHOP_OWNER,
+        avatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=200&auto=format&fit=crop&q=80',
+        joinedAt: '18/02/2026',
+      },
+      {
+        id: 'usr-101',
+        email: 'customer@petosory.vn',
+        fullName: 'Nguyễn Thị Hương',
+        phone: '0912 345 678',
+        role: ROLES.CUSTOMER,
+        avatar: 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=200&auto=format&fit=crop&q=80',
+        joinedAt: '20/03/2026',
+      },
+      {
+        id: 'usr-102',
+        email: 'minh.tran@gmail.com',
+        fullName: 'Trần Quang Minh',
+        phone: '0966 882 314',
+        role: ROLES.CUSTOMER,
+        avatar: DEFAULT_AVATAR,
+        joinedAt: '05/06/2026',
+      },
+      {
+        id: 'usr-owner-2',
+        email: 'hoangnam.spa@gmail.com',
+        fullName: 'Lê Hoàng Nam (Happy Paws Mỹ Đình)',
+        phone: '0936 772 889',
+        role: ROLES.SPA_OWNER,
+        avatar: DEFAULT_AVATAR,
+        joinedAt: '10/12/2026',
+      },
+      {
+        id: 'usr-owner-3',
+        email: 'minhanh.vet@gmail.com',
+        fullName: 'BS. Phạm Minh Anh (Mèo Béo Long Biên)',
+        phone: '0918 554 201',
+        role: ROLES.SPA_OWNER,
+        avatar: DEFAULT_AVATAR,
+        joinedAt: '12/12/2026',
+      },
+    ];
+
+    let localDir = storage.get('platform_users');
+    if (!Array.isArray(localDir) || localDir.length === 0) {
+      localDir = SEED_DIRECTORY;
+      storage.set('platform_users', localDir);
+    } else if (!localDir.some((u) => u.role === ROLES.SHOP_OWNER)) {
+      const shopSeed = SEED_DIRECTORY.find((u) => u.role === ROLES.SHOP_OWNER);
+      if (shopSeed) {
+        localDir = [shopSeed, ...localDir];
+        storage.set('platform_users', localDir);
+      }
+    }
+
+    const byEmail = new Map();
+    localDir.forEach((u) => {
+      if (u?.email) byEmail.set(u.email.toLowerCase(), u);
+    });
+
+    const current = storage.get('current_user', null);
+    if (current?.email && !byEmail.has(current.email.toLowerCase())) {
+      byEmail.set(current.email.toLowerCase(), {
+        id: current.id,
+        email: current.email.toLowerCase(),
+        fullName: current.fullName || current.email.split('@')[0],
+        phone: current.phone || '',
+        role: current.role || ROLES.CUSTOMER,
+        avatar: current.avatar || DEFAULT_AVATAR,
+        joinedAt: new Date().toLocaleDateString('vi-VN'),
+      });
+    }
+
+    if (isSupabaseConfigured) {
+      try {
+        const { data, error } = await supabase.from('users').select('*');
+        if (!error && Array.isArray(data)) {
+          data.forEach((row) => {
+            const cleanEmail = String(row.email || '').trim().toLowerCase();
+            if (!cleanEmail) return;
+            const prev = byEmail.get(cleanEmail);
+            byEmail.set(cleanEmail, {
+              id: row.id || prev?.id || 'usr-' + Date.now(),
+              email: cleanEmail,
+              fullName: row.full_name || prev?.fullName || cleanEmail.split('@')[0],
+              phone: row.phone || prev?.phone || '',
+              role: row.role || prev?.role || ROLES.CUSTOMER,
+              avatar: row.avatar_url || prev?.avatar || DEFAULT_AVATAR,
+              joinedAt: row.created_at
+                ? new Date(row.created_at).toLocaleDateString('vi-VN')
+                : prev?.joinedAt || '—',
+              fromCloud: true,
+            });
+          });
+        }
+      } catch (err) {
+        console.warn('Supabase getAllUsers fallback to local:', err?.message || err);
+      }
+    }
+
+    const merged = Array.from(byEmail.values());
+    storage.set('platform_users', merged);
+    return merged;
+  },
+
+  /**
+   * Admin RBAC: Assign role (customer | spa_owner | shop_owner | admin) to a user
+   */
+  async updateUserRole(email, newRole) {
+    const allowedRoles = [ROLES.CUSTOMER, ROLES.SPA_OWNER, ROLES.SHOP_OWNER, ROLES.ADMIN];
+    if (!allowedRoles.includes(newRole)) {
+      throw new Error(
+        'Vai trò không hợp lệ (chỉ chấp nhận customer, spa_owner, shop_owner hoặc admin)'
+      );
+    }
+
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    const list = await this.getAllUsers();
+    const targetIdx = list.findIndex((u) => u.email.toLowerCase() === cleanEmail);
+    if (targetIdx === -1) throw new Error('Không tìm thấy người dùng');
+
+    const target = list[targetIdx];
+    const adminCount = list.filter((u) => u.role === ROLES.ADMIN).length;
+    if (target.role === ROLES.ADMIN && newRole !== ROLES.ADMIN && adminCount <= 1) {
+      throw new Error('Không thể hạ quyền tài khoản Quản trị viên duy nhất của hệ thống!');
+    }
+
+    const updatedUser = { ...target, role: newRole };
+    list[targetIdx] = updatedUser;
+    storage.set('platform_users', list);
+
+    if (isSupabaseConfigured) {
+      try {
+        await supabase
+          .from('users')
+          .update({ role: newRole })
+          .eq('email', cleanEmail);
+      } catch (err) {
+        console.warn('Supabase updateUserRole sync skipped:', err?.message || err);
+      }
+    }
+
+    // Keep current_user synced if Admin edited their own account
+    const current = storage.get('current_user', null);
+    if (current?.email && current.email.toLowerCase() === cleanEmail) {
+      storage.set('current_user', { ...current, role: newRole });
+    }
+
+    return updatedUser;
   },
 
   async logout() {

@@ -20,6 +20,7 @@ import { useAuth } from '../../hooks/useAuth';
 import { useCart } from '../../hooks/useCart';
 import {
   COIN_VALUE_VND,
+  formatVoucherDateVi,
   getFlameTier,
   getStreakState,
   syncStreakFromCloud,
@@ -518,54 +519,100 @@ export const DailyLoginStreakBanner = () => {
               </p>
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                {streakState.vouchers.map((v) => (
-                  <div
-                    key={v.code}
-                    className="p-3 rounded-2xl bg-white dark:bg-slate-900/90 border border-orange-200 dark:border-orange-500/35 flex flex-col justify-between gap-2.5 shadow-xs"
-                  >
-                    <div>
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="px-2 py-0.5 rounded-md bg-orange-100 dark:bg-orange-500/20 text-orange-700 dark:text-orange-300 font-mono text-xs font-black">
-                          {v.code}
-                        </span>
-                        <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400">
-                          {v.quantity > 1 ? `x${v.quantity} • ` : ''}Tuần {v.weekUnlocked || 1}
-                        </span>
-                      </div>
-                      <p className="text-xs font-extrabold text-slate-900 dark:text-white mt-1.5">
-                        {v.title}
-                      </p>
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400">{v.desc}</p>
-                    </div>
+                {streakState.vouchers.map((v) => {
+                  const isOutdated = v.status === 'outdated';
+                  const isUsed = v.status === 'used';
+                  const isInactive = isOutdated || isUsed;
 
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => handleCopyCode(v.code)}
-                        className="flex-1 py-1.5 px-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-bold inline-flex items-center justify-center gap-1 cursor-pointer transition-colors"
-                      >
-                        {copiedCode === v.code ? (
-                          <>
-                            <Check className="w-3 h-3 text-emerald-500" aria-hidden="true" />
-                            <span>Đã chép</span>
-                          </>
-                        ) : (
-                          <>
-                            <Copy className="w-3 h-3" aria-hidden="true" />
-                            <span>Sao chép</span>
-                          </>
+                  return (
+                    <div
+                      key={v.id || v.code}
+                      data-testid={`wallet-voucher-${v.status || 'active'}-${v.code}`}
+                      className={`p-3 rounded-2xl border flex flex-col justify-between gap-2.5 shadow-xs transition-all ${
+                        isInactive
+                          ? 'bg-slate-100/80 dark:bg-slate-900/50 border-slate-200 dark:border-slate-700/80 opacity-60 grayscale'
+                          : 'bg-white dark:bg-slate-900/90 border-orange-200 dark:border-orange-500/35'
+                      }`}
+                    >
+                      <div>
+                        <div className="flex items-center justify-between gap-2">
+                          <span
+                            className={`px-2 py-0.5 rounded-md font-mono text-xs font-black ${
+                              isInactive
+                                ? 'bg-slate-200 dark:bg-slate-800 text-slate-500 line-through'
+                                : 'bg-orange-100 dark:bg-orange-500/20 text-orange-700 dark:text-orange-300'
+                            }`}
+                          >
+                            {v.code}
+                          </span>
+                          {isOutdated ? (
+                            <span
+                              data-testid={`wallet-voucher-badge-outdated-${v.code}`}
+                              className="px-2 py-0.5 rounded-full bg-rose-100 dark:bg-rose-950/70 text-rose-600 dark:text-rose-300 text-[10px] font-extrabold uppercase"
+                            >
+                              Hết hạn
+                            </span>
+                          ) : isUsed ? (
+                            <span
+                              data-testid={`wallet-voucher-badge-used-${v.code}`}
+                              className="px-2 py-0.5 rounded-full bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300 text-[10px] font-extrabold uppercase"
+                            >
+                              Đã dùng
+                            </span>
+                          ) : (
+                            <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400">
+                              Tuần {v.weekUnlocked || 1}
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs font-extrabold text-slate-900 dark:text-white mt-1.5">
+                          {v.title}
+                        </p>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400">{v.desc}</p>
+                        {v.expiresAt && (
+                          <p
+                            className={`text-[10px] mt-1 font-semibold ${
+                              isOutdated
+                                ? 'text-rose-500 dark:text-rose-400'
+                                : 'text-slate-400 dark:text-slate-500'
+                            }`}
+                          >
+                            HSD: {formatVoucherDateVi(v.expiresAt)}
+                          </p>
                         )}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleUseVoucherNow(v.code)}
-                        className="flex-1 py-1.5 px-2.5 rounded-xl bg-orange-500 hover:bg-orange-600 text-white text-[11px] font-bold cursor-pointer transition-colors"
-                      >
-                        Dùng ngay
-                      </button>
+                      </div>
+
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={isInactive}
+                          onClick={() => handleCopyCode(v.code)}
+                          className="flex-1 py-1.5 px-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-bold inline-flex items-center justify-center gap-1 cursor-pointer transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                        >
+                          {copiedCode === v.code ? (
+                            <>
+                              <Check className="w-3 h-3 text-emerald-500" aria-hidden="true" />
+                              <span>Đã chép</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="w-3 h-3" aria-hidden="true" />
+                              <span>Sao chép</span>
+                            </>
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isInactive}
+                          onClick={() => handleUseVoucherNow(v.code)}
+                          className="flex-1 py-1.5 px-2.5 rounded-xl bg-orange-500 hover:bg-orange-600 text-white text-[11px] font-bold cursor-pointer transition-colors disabled:bg-slate-300 dark:disabled:bg-slate-700 disabled:text-slate-500 disabled:cursor-not-allowed"
+                        >
+                          {isOutdated ? 'Hết hạn' : isUsed ? 'Đã dùng' : 'Dùng ngay'}
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>

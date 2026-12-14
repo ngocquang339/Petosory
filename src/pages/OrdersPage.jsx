@@ -15,6 +15,7 @@ import {
 import { orderService } from '../services/orderService';
 import { formatCurrency, getOrderStatusInfo } from '../utils/helpers';
 import { useCart } from '../hooks/useCart';
+import { useAuth } from '../hooks/useAuth';
 import Button from '../components/common/Button';
 import Modal from '../components/common/Modal';
 import FeedbackModal from '../components/product/FeedbackModal';
@@ -22,9 +23,15 @@ import FeedbackModal from '../components/product/FeedbackModal';
 export const OrdersPage = () => {
   const navigate = useNavigate();
   const { addToCart } = useCart();
+  const { user } = useAuth();
   const [orders, setOrders] = useState([]);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState('ALL');
+  const [actionToast, setActionToast] = useState(null);
+
+  // Confirm Received Modal State
+  const [confirmReceiveOrder, setConfirmReceiveOrder] = useState(null);
+  const [isConfirmingReceive, setIsConfirmingReceive] = useState(false);
 
   // Cancel Order Modal State
   const [cancelModalOrder, setCancelModalOrder] = useState(null);
@@ -37,7 +44,7 @@ export const OrdersPage = () => {
   const fetchOrders = async () => {
     setLoading(true);
     try {
-      const data = await orderService.getMyOrders(activeTab);
+      const data = await orderService.getMyOrders(activeTab, user);
       setOrders(data);
     } catch (err) {
       console.error(err);
@@ -48,7 +55,16 @@ export const OrdersPage = () => {
 
   useEffect(() => {
     fetchOrders();
-  }, [activeTab]);
+  }, [activeTab, user]);
+
+  useEffect(() => {
+    const unsubscribe = orderService.subscribeToOrders(() => {
+      fetchOrders();
+    });
+    return () => {
+      if (unsubscribe) unsubscribe();
+    };
+  }, [activeTab, user]);
 
   // Use Case: Re-buy Product
   const handleRebuy = (order) => {
@@ -59,11 +75,30 @@ export const OrdersPage = () => {
           name: item.name,
           price: item.price,
           image: item.image,
+          brand: item.brand || '',
         },
         item.quantity || 1
       );
     });
     navigate('/cart');
+  };
+
+  // Use Case: Confirm Order Received
+  const handleConfirmReceived = async () => {
+    if (!confirmReceiveOrder) return;
+    setIsConfirmingReceive(true);
+    try {
+      await orderService.confirmOrderReceived(confirmReceiveOrder.id);
+      const receivedId = confirmReceiveOrder.id;
+      setConfirmReceiveOrder(null);
+      await fetchOrders();
+      setActionToast(`Đã xác nhận nhận thành công đơn #${receivedId}! Bạn có thể đánh giá đơn ngay bây giờ.`);
+      setTimeout(() => setActionToast(null), 4500);
+    } catch (err) {
+      alert(err.message || 'Không thể xác nhận đã nhận hàng');
+    } finally {
+      setIsConfirmingReceive(false);
+    }
   };
 
   // Use Case: Cancel Submitted Order
@@ -117,6 +152,17 @@ export const OrdersPage = () => {
         </Link>
       </div>
 
+      {/* Success Toast */}
+      {actionToast && (
+        <div
+          role="status"
+          className="p-3.5 rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-xs font-bold text-emerald-700 dark:text-emerald-300 flex items-center gap-2"
+        >
+          <CheckCircle2 className="w-4 h-4 shrink-0" />
+          <span>{actionToast}</span>
+        </div>
+      )}
+
       {/* Tabs */}
       <div className="flex items-center gap-2 overflow-x-auto pb-2 border-b border-slate-200 dark:border-slate-800 scrollbar-none">
         {tabs.map((tab) => (
@@ -164,6 +210,8 @@ export const OrdersPage = () => {
           {orders.map((order) => {
             const statusInfo = getOrderStatusInfo(order.status);
             const canCancel = order.status === 'PENDING' || order.status === 'PROCESSING';
+            const canConfirmReceived =
+              order.status === 'SHIPPING' || order.status === 'PROCESSING';
             const isDelivered = order.status === 'DELIVERED';
 
             return (
@@ -244,6 +292,18 @@ export const OrdersPage = () => {
                       </Button>
                     </Link>
 
+                    {/* Confirm Order Received (when SHIPPING or PROCESSING) */}
+                    {canConfirmReceived && (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmReceiveOrder(order)}
+                        className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        <span>Đã nhận được hàng</span>
+                      </button>
+                    )}
+
                     {/* Use Case: Re-buy Product */}
                     <Button
                       variant="secondary"
@@ -282,6 +342,42 @@ export const OrdersPage = () => {
             );
           })}
         </div>
+      )}
+
+      {/* Confirm Order Received Modal */}
+      {confirmReceiveOrder && (
+        <Modal
+          isOpen={Boolean(confirmReceiveOrder)}
+          onClose={() => setConfirmReceiveOrder(null)}
+          title={`Xác nhận đã nhận đơn #${confirmReceiveOrder.id}`}
+          size="sm"
+        >
+          <div className="space-y-4">
+            <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+              Bạn xác nhận đã nhận đủ sản phẩm và hài lòng với đơn hàng này? Sau khi xác nhận, đơn hàng sẽ chuyển sang trạng thái{' '}
+              <strong className="text-emerald-600 dark:text-emerald-400">Đã giao thành công</strong> và bạn có thể gửi đánh giá sản phẩm.
+            </p>
+            <div className="flex justify-end gap-2.5 pt-2">
+              <Button
+                variant="outline"
+                size="md"
+                onClick={() => setConfirmReceiveOrder(null)}
+                disabled={isConfirmingReceive}
+              >
+                Chưa nhận
+              </Button>
+              <button
+                type="button"
+                disabled={isConfirmingReceive}
+                onClick={handleConfirmReceived}
+                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60"
+              >
+                <CheckCircle2 className="w-4 h-4" />
+                <span>{isConfirmingReceive ? 'Đang xử lý...' : 'Xác nhận đã nhận'}</span>
+              </button>
+            </div>
+          </div>
+        </Modal>
       )}
 
       {/* Cancel Order Modal */}

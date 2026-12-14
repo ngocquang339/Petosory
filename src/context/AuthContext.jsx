@@ -2,20 +2,26 @@ import React, { createContext, useContext, useState, useEffect } from 'react';
 import { authService } from '../services/authService';
 import { userService } from '../services/userService';
 import { supabase, isSupabaseConfigured } from '../services/supabaseClient';
-import { ROLES, INITIAL_USER } from '../utils/constants';
+import { ROLES } from '../utils/constants';
+import { DEFAULT_USER_AVATAR, extractGoogleAvatar } from '../components/common/UserAvatar';
+
+const POST_AUTH_REDIRECT_KEY = 'petosory_post_auth_redirect';
+
+const getSafeInternalPath = (rawPath) => {
+  if (typeof rawPath === 'string' && rawPath.startsWith('/') && !rawPath.startsWith('//')) {
+    return rawPath;
+  }
+  return null;
+};
 
 const AuthContext = createContext(null);
 
 export const AuthProvider = ({ children }) => {
-  const [user, setUser] = useState(null);
-  const [loading, setLoading] = useState(true);
+  // Initialize synchronously from localStorage so dependent providers (CartContext) never observe a spurious Guest -> User flicker on reload
+  const [user, setUser] = useState(() => authService.getCurrentUser());
+  const [loading, setLoading] = useState(false);
 
   useEffect(() => {
-    // Initialize user session
-    const current = authService.getCurrentUser() || INITIAL_USER;
-    setUser(current);
-    setLoading(false);
-
     // Listen to Supabase Auth state changes (triggers on OAuth Google redirect return)
     if (isSupabaseConfigured) {
       const {
@@ -28,10 +34,8 @@ export const AuthProvider = ({ children }) => {
             session.user.user_metadata?.name ||
             session.user.email?.split('@')[0] ||
             'Người Dùng Google';
-          const avatar =
-            session.user.user_metadata?.avatar_url ||
-            session.user.user_metadata?.picture ||
-            'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=200&auto=format&fit=crop&q=80';
+          const googlePhoto = extractGoogleAvatar(session.user);
+          const avatar = googlePhoto || DEFAULT_USER_AVATAR;
 
           let googleUser = {
             id: session.user.id,
@@ -43,7 +47,7 @@ export const AuthProvider = ({ children }) => {
             pets: [],
           };
 
-          // Lưu / Cập nhật vào bảng 'users' trên Supabase
+          // Lưu / Cập nhật vào bảng 'users' trên Supabase (ưu tiên giữ avatar Gmail thật)
           try {
             const { data: existingUser } = await supabase
               .from('users')
@@ -55,6 +59,14 @@ export const AuthProvider = ({ children }) => {
               googleUser.id = existingUser.id;
               googleUser.role = existingUser.role || ROLES.CUSTOMER;
               if (existingUser.phone) googleUser.phone = existingUser.phone;
+              const finalAvatar = googlePhoto || existingUser.avatar_url || DEFAULT_USER_AVATAR;
+              googleUser.avatar = finalAvatar;
+              if (googlePhoto && existingUser.avatar_url !== googlePhoto) {
+                await supabase
+                  .from('users')
+                  .update({ avatar_url: googlePhoto })
+                  .eq('id', existingUser.id);
+              }
             } else {
               await supabase.from('users').insert({
                 id: session.user.id,
@@ -71,6 +83,23 @@ export const AuthProvider = ({ children }) => {
 
           setUser(googleUser);
           authService.setCurrentUser(googleUser);
+
+          // If user was redirected to Google OAuth from /checkout, send them right back
+          try {
+            const pendingRedirect = getSafeInternalPath(
+              sessionStorage.getItem(POST_AUTH_REDIRECT_KEY)
+            );
+            if (pendingRedirect) {
+              sessionStorage.removeItem(POST_AUTH_REDIRECT_KEY);
+              if (window.location.pathname !== pendingRedirect) {
+                window.location.replace(pendingRedirect);
+              }
+            }
+          } catch {
+            // ignore storage errors
+          }
+        } else if (event === 'SIGNED_OUT') {
+          setUser(null);
         }
       });
 
@@ -116,10 +145,11 @@ export const AuthProvider = ({ children }) => {
     return updated;
   };
 
-  const addPet = async (petData) => {
-    await userService.addPet(petData);
+  const addPet = async (petData, options) => {
+    const createdPet = await userService.addPet(petData, options);
     const updated = await userService.getProfile();
     setUser({ ...updated });
+    return createdPet;
   };
 
   const deletePet = async (petId) => {

@@ -24,7 +24,10 @@ import {
 import { useAuth } from '../hooks/useAuth';
 import AnimatedPetCharacter from '../components/pet/AnimatedPetCharacter';
 import { petStatusService } from '../services/petStatusService';
+import { DEFAULT_FALLBACK_PET, MAX_PETS } from '../services/userService';
 import Button from '../components/common/Button';
+import Modal from '../components/common/Modal';
+import Input from '../components/common/Input';
 
 const MOOD_OPTIONS = [
   {
@@ -133,15 +136,6 @@ const QUICK_NOTE_TEMPLATES = [
   'Bé có dấu hiệu mệt và nóng mũi, dự kiến đưa đi khám thú y.',
 ];
 
-const DEFAULT_FALLBACK_PET = {
-  id: 'pet-default-dog',
-  name: 'Lucky',
-  type: 'dog',
-  breed: 'Corgi Pembroke',
-  age: '8 tháng',
-  weight: '8.5 kg',
-};
-
 const formatDateTime = (iso) => {
   try {
     return new Date(iso).toLocaleString('vi-VN', {
@@ -157,7 +151,21 @@ const formatDateTime = (iso) => {
 };
 
 export const PetStatusPage = () => {
-  const { user } = useAuth();
+  const { user, addPet } = useAuth();
+
+  // Add Pet centered panel state
+  const [addPetOpen, setAddPetOpen] = useState(false);
+  const [addingPet, setAddingPet] = useState(false);
+  const [petFormError, setPetFormError] = useState('');
+  const [petAddedNotice, setPetAddedNotice] = useState('');
+  const [petForm, setPetForm] = useState({
+    name: '',
+    type: 'dog',
+    breed: '',
+    age: '',
+    weight: '',
+    gender: 'Đực',
+  });
 
   const petList = useMemo(() => {
     if (user?.pets && user.pets.length > 0) {
@@ -264,6 +272,59 @@ export const PetStatusPage = () => {
     setLogs(updated);
   };
 
+  const isAtMaxPets = petList.length >= MAX_PETS;
+
+  const handleOpenAddPet = () => {
+    if (isAtMaxPets) return;
+    setPetForm({
+      name: '',
+      type: 'dog',
+      breed: '',
+      age: '',
+      weight: '',
+      gender: 'Đực',
+    });
+    setPetFormError('');
+    setAddPetOpen(true);
+  };
+
+  const handleAddPetSubmit = async (e) => {
+    e.preventDefault();
+    if (isAtMaxPets) {
+      setPetFormError(`Bạn chỉ có thể thêm tối đa ${MAX_PETS} bé thú cưng.`);
+      return;
+    }
+    const cleanName = petForm.name.trim();
+    if (!cleanName) {
+      setPetFormError('Vui lòng nhập tên bé cưng.');
+      return;
+    }
+    setPetFormError('');
+    setAddingPet(true);
+    try {
+      const created = await addPet(
+        {
+          ...petForm,
+          name: cleanName,
+          breed: petForm.breed.trim(),
+          age: petForm.age.trim(),
+          weight: petForm.weight.trim(),
+        },
+        { includeDefaultPetIfEmpty: true }
+      );
+      if (created?.id) {
+        setSelectedPetId(created.id);
+      }
+      setAddPetOpen(false);
+      setPetAddedNotice(`Đã thêm bé ${cleanName} thành công!`);
+      setTimeout(() => setPetAddedNotice(''), 4000);
+    } catch (err) {
+      setPetFormError(err?.message || 'Không thể thêm bé lúc này, vui lòng thử lại.');
+    } finally {
+      setAddingPet(false);
+    }
+  };
+
   const visibleLogs = useMemo(() => {
     if (!filterByPet) return logs;
     return logs.filter((item) => item.petId === activePet.id);
@@ -319,17 +380,37 @@ export const PetStatusPage = () => {
               );
             })}
 
-            <Link
-              to="/profile"
-              className="inline-flex items-center gap-1 px-3 py-2 rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:border-orange-400 hover:text-orange-600 transition-colors"
+            <button
+              type="button"
+              data-testid="open-add-pet-modal-btn"
+              disabled={isAtMaxPets}
+              onClick={handleOpenAddPet}
+              title={isAtMaxPets ? `Đã đạt giới hạn tối đa ${MAX_PETS} bé` : `Thêm bé mới (${petList.length}/${MAX_PETS})`}
+              className={`inline-flex items-center gap-1 px-3 py-2 rounded-2xl border border-dashed text-xs font-semibold transition-colors ${
+                isAtMaxPets
+                  ? 'border-slate-300 dark:border-slate-700 text-slate-400 dark:text-slate-500 opacity-60 cursor-not-allowed'
+                  : 'border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-orange-400 hover:text-orange-500 cursor-pointer'
+              }`}
             >
               <Plus className="w-3.5 h-3.5" />
-              <span>Thêm bé</span>
-            </Link>
+              <span>
+                {isAtMaxPets ? `Tối đa ${MAX_PETS}/${MAX_PETS} bé` : `Thêm bé (${petList.length}/${MAX_PETS})`}
+              </span>
+            </button>
           </div>
         </div>
 
         {/* Success Toast Banner */}
+        {petAddedNotice && (
+          <div
+            data-testid="pet-added-toast"
+            role="status"
+            className="p-4 rounded-2xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-700/60 text-emerald-800 dark:text-emerald-200 flex items-center gap-2.5 text-xs sm:text-sm font-bold animate-scale-up shadow-sm"
+          >
+            <CheckCircle2 className="w-5 h-5 text-emerald-500 shrink-0" />
+            <span>{petAddedNotice}</span>
+          </div>
+        )}
         {savedToast && (
           <div className="p-4 rounded-2xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-700/60 text-emerald-800 dark:text-emerald-200 flex items-center justify-between gap-3 animate-scale-up shadow-sm">
             <div className="flex items-center gap-2.5 text-xs sm:text-sm font-bold">
@@ -729,6 +810,133 @@ export const PetStatusPage = () => {
           )}
         </section>
       </div>
+
+      {/* Centered Add Pet Modal Panel */}
+      <Modal
+        isOpen={addPetOpen}
+        onClose={() => !addingPet && setAddPetOpen(false)}
+        title="Thêm bé thú cưng mới"
+        size="md"
+      >
+        <form onSubmit={handleAddPetSubmit} noValidate className="space-y-4">
+          <Input
+            id="pet-status-add-name"
+            data-testid="add-pet-name-input"
+            label="Tên bé cưng"
+            required
+            value={petForm.name}
+            onChange={(e) => {
+              setPetForm((prev) => ({ ...prev, name: e.target.value }));
+              if (petFormError) setPetFormError('');
+            }}
+            error={petFormError}
+            errorTestId="error-add-pet-name"
+            placeholder="VD: Mochi, Kem, Bông, Bắp..."
+          />
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                Loài <span className="text-rose-500">*</span>
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  data-testid="add-pet-type-dog"
+                  onClick={() => setPetForm((prev) => ({ ...prev, type: 'dog' }))}
+                  className={`py-2.5 text-xs font-bold rounded-xl border transition-all cursor-pointer ${
+                    petForm.type === 'dog'
+                      ? 'border-orange-500 bg-orange-50 dark:bg-orange-500/20 text-orange-600 dark:text-orange-300'
+                      : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:border-orange-400'
+                  }`}
+                >
+                  🐶 Chó
+                </button>
+                <button
+                  type="button"
+                  data-testid="add-pet-type-cat"
+                  onClick={() => setPetForm((prev) => ({ ...prev, type: 'cat' }))}
+                  className={`py-2.5 text-xs font-bold rounded-xl border transition-all cursor-pointer ${
+                    petForm.type === 'cat'
+                      ? 'border-orange-500 bg-orange-50 dark:bg-orange-500/20 text-orange-600 dark:text-orange-300'
+                      : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:border-orange-400'
+                  }`}
+                >
+                  🐱 Mèo
+                </button>
+              </div>
+            </div>
+
+            <Input
+              id="pet-status-add-breed"
+              data-testid="add-pet-breed-input"
+              label="Giống loài"
+              value={petForm.breed}
+              onChange={(e) => setPetForm((prev) => ({ ...prev, breed: e.target.value }))}
+              placeholder="VD: Corgi, Poodle, Mèo Anh..."
+            />
+          </div>
+
+          <div className="grid grid-cols-3 gap-3">
+            <Input
+              id="pet-status-add-age"
+              data-testid="add-pet-age-input"
+              label="Độ tuổi"
+              value={petForm.age}
+              onChange={(e) => setPetForm((prev) => ({ ...prev, age: e.target.value }))}
+              placeholder="VD: 1 tuổi"
+            />
+            <Input
+              id="pet-status-add-weight"
+              data-testid="add-pet-weight-input"
+              label="Cân nặng"
+              value={petForm.weight}
+              onChange={(e) => setPetForm((prev) => ({ ...prev, weight: e.target.value }))}
+              placeholder="VD: 5 kg"
+            />
+            <div>
+              <label
+                htmlFor="pet-status-add-gender"
+                className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+              >
+                Giới tính
+              </label>
+              <select
+                id="pet-status-add-gender"
+                data-testid="add-pet-gender-select"
+                value={petForm.gender}
+                onChange={(e) => setPetForm((prev) => ({ ...prev, gender: e.target.value }))}
+                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white px-3 py-2.5 text-sm focus:outline-none focus:border-orange-500"
+              >
+                <option value="Đực">Đực</option>
+                <option value="Cái">Cái</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="flex justify-end gap-2.5 pt-3 border-t border-slate-100 dark:border-slate-800">
+            <Button
+              type="button"
+              variant="outline"
+              size="md"
+              onClick={() => setAddPetOpen(false)}
+              disabled={addingPet}
+            >
+              Hủy
+            </Button>
+            <Button
+              type="submit"
+              data-testid="submit-add-pet-btn"
+              variant="primary"
+              size="md"
+              icon={Plus}
+              loading={addingPet}
+            >
+              Thêm bé cưng
+            </Button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 };

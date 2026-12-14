@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import React, { useEffect, useRef, useState } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   Mail,
   Lock,
@@ -10,16 +10,40 @@ import {
   Loader2,
   AlertCircle,
   RefreshCw,
+  ShoppingBag,
+  Eye,
+  EyeOff,
+  Check,
 } from 'lucide-react';
 import { authService } from '../services/authService';
 import { useAuth } from '../hooks/useAuth';
 import Button from '../components/common/Button';
 import Input from '../components/common/Input';
-import { validateEmail, validatePhone } from '../utils/validators';
+import {
+  validateEmail,
+  validatePhone,
+  validateHumanName,
+  validatePasswordStrength,
+} from '../utils/validators';
+
+const getSafeRedirect = (raw) =>
+  typeof raw === 'string' && raw.startsWith('/') && !raw.startsWith('//') ? raw : '/';
 
 export const RegisterPage = () => {
   const navigate = useNavigate();
+  const location = useLocation();
   const { setAuthenticatedUser } = useAuth();
+
+  const redirectTo = getSafeRedirect(location.state?.from);
+  const fromCheckout = location.state?.reason === 'checkout' || redirectTo === '/checkout';
+
+  // Refs for focusing the first invalid field (RG01)
+  const fullNameRef = useRef(null);
+  const emailRef = useRef(null);
+  const phoneRef = useRef(null);
+  const passwordRef = useRef(null);
+  const confirmPasswordRef = useRef(null);
+  const termsRef = useRef(null);
 
   // Step 1: Register form, Step 2: Real Gmail 6-digit OTP verification
   const [step, setStep] = useState(1);
@@ -30,6 +54,10 @@ export const RegisterPage = () => {
     password: '',
     confirmPassword: '',
   });
+  const [acceptedTerms, setAcceptedTerms] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const [fieldErrors, setFieldErrors] = useState({});
 
   const [otpCode, setOtpCode] = useState('');
   const [statusMessage, setStatusMessage] = useState('');
@@ -37,6 +65,8 @@ export const RegisterPage = () => {
   const [loading, setLoading] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
   const [error, setError] = useState('');
+
+  const passwordCheck = validatePasswordStrength(formData.password);
 
   useEffect(() => {
     if (resendCooldown <= 0) return;
@@ -46,10 +76,38 @@ export const RegisterPage = () => {
     return () => clearInterval(timer);
   }, [resendCooldown]);
 
+  const updateField = (field, value) => {
+    setFormData((prev) => ({ ...prev, [field]: value }));
+    if (fieldErrors[field]) {
+      setFieldErrors((prev) => ({ ...prev, [field]: '' }));
+    }
+    if (error) setError('');
+  };
+
+  const focusFirstError = (errs) => {
+    const order = [
+      ['fullName', fullNameRef],
+      ['email', emailRef],
+      ['phone', phoneRef],
+      ['password', passwordRef],
+      ['confirmPassword', confirmPasswordRef],
+      ['terms', termsRef],
+    ];
+    for (const [key, ref] of order) {
+      if (errs[key] && ref.current) {
+        ref.current.focus();
+        break;
+      }
+    }
+  };
+
   const handleGoogleSignUp = async () => {
     setError('');
     setGoogleLoading(true);
     try {
+      if (redirectTo !== '/') {
+        sessionStorage.setItem('petosory_post_auth_redirect', redirectTo);
+      }
       await authService.signInWithGoogleOAuth();
     } catch (err) {
       setError(err.message || 'Không thể kết nối Google lúc này.');
@@ -62,39 +120,94 @@ export const RegisterPage = () => {
     setError('');
     setStatusMessage('');
 
-    if (formData.fullName.trim().length < 2) {
-      setError('Vui lòng nhập họ và tên');
-      return;
+    const trimmedName = formData.fullName.trim();
+    const trimmedEmail = formData.email.trim();
+    const trimmedPhone = formData.phone.trim();
+
+    const errs = {};
+
+    // RG01 & RG07: Full name required + sanitize/no XSS/special chars/emoji
+    const nameResult = validateHumanName(formData.fullName);
+    if (!nameResult.isValid) {
+      errs.fullName = nameResult.error;
     }
-    if (!validateEmail(formData.email)) {
-      setError('Địa chỉ email không hợp lệ');
-      return;
+
+    // RG01, RG02 & RG09: Email required + valid format (trims outer whitespace, rejects inner spaces)
+    if (!trimmedEmail) {
+      errs.email = 'Vui lòng nhập địa chỉ email.';
+    } else if (!validateEmail(trimmedEmail)) {
+      errs.email = 'Địa chỉ email không hợp lệ.';
     }
-    if (!validatePhone(formData.phone)) {
-      setError('Số điện thoại không hợp lệ (10 chữ số)');
-      return;
+
+    // RG01 & RG02: Phone required + valid VN format
+    if (!trimmedPhone) {
+      errs.phone = 'Vui lòng nhập số điện thoại.';
+    } else if (!validatePhone(trimmedPhone)) {
+      errs.phone = 'Số điện thoại không hợp lệ (gồm 10 chữ số đầu 03/05/07/08/09).';
     }
-    if (formData.password.length < 6) {
-      setError('Mật khẩu phải có ít nhất 6 ký tự');
-      return;
+
+    // RG01, RG04 & RG05: Password strength + 8-128 char cap + no whitespace-only
+    const pwResult = validatePasswordStrength(formData.password);
+    if (!pwResult.isValid) {
+      errs.password = pwResult.error;
     }
-    if (formData.password !== formData.confirmPassword) {
-      setError('Mật khẩu xác nhận không khớp');
+
+    // RG01 & RG06: Confirm password strict match
+    if (!formData.confirmPassword) {
+      errs.confirmPassword = 'Vui lòng xác nhận lại mật khẩu.';
+    } else if (formData.password !== formData.confirmPassword) {
+      errs.confirmPassword = 'Mật khẩu xác nhận không khớp.';
+    }
+
+    // RG08: Must accept Terms of Service & Privacy Policy
+    if (!acceptedTerms) {
+      errs.terms =
+        'Vui lòng đồng ý với Điều khoản dịch vụ và Chính sách bảo mật trước khi tiếp tục.';
+    }
+
+    if (Object.keys(errs).length > 0) {
+      setFieldErrors(errs);
+      focusFirstError(errs);
       return;
     }
 
+    // RG09: Normalize trimmed values before submitting
+    const normalizedEmail = trimmedEmail.toLowerCase();
+    const normalizedForm = {
+      ...formData,
+      fullName: trimmedName,
+      email: normalizedEmail,
+      phone: trimmedPhone,
+    };
+    setFormData(normalizedForm);
+    setFieldErrors({});
+
     setLoading(true);
     try {
-      const res = await authService.register(formData);
+      const res = await authService.register({
+        ...normalizedForm,
+        acceptedTerms,
+      });
       if (res.autoConfirmed && res.user) {
         setAuthenticatedUser(res.user);
-        navigate('/');
+        navigate(redirectTo, { replace: true });
         return;
       }
       setStatusMessage(res.message);
       setResendCooldown(60);
       setStep(2);
     } catch (err) {
+      const nextFieldErrors = {};
+      if (err.errors && typeof err.errors === 'object') {
+        Object.assign(nextFieldErrors, err.errors);
+      }
+      if (err.field && !nextFieldErrors[err.field]) {
+        nextFieldErrors[err.field] = err.message;
+      }
+      if (Object.keys(nextFieldErrors).length > 0) {
+        setFieldErrors(nextFieldErrors);
+        focusFirstError(nextFieldErrors);
+      }
       setError(err.message || 'Lỗi đăng ký tài khoản');
     } finally {
       setLoading(false);
@@ -130,7 +243,7 @@ export const RegisterPage = () => {
     try {
       const { user } = await authService.verifyEmail(cleanOtp, formData.email);
       setAuthenticatedUser(user);
-      navigate('/');
+      navigate(redirectTo, { replace: true });
     } catch (err) {
       setError(err.message || 'Mã xác thực không hợp lệ');
     } finally {
@@ -155,6 +268,14 @@ export const RegisterPage = () => {
       </div>
 
       <div className="bg-white dark:bg-slate-800 p-8 rounded-3xl border border-slate-100 dark:border-slate-700 shadow-xl space-y-6">
+        {fromCheckout && (
+          <div className="p-3.5 rounded-2xl bg-orange-50 dark:bg-orange-950/40 border border-orange-200 dark:border-orange-500/40 text-xs text-orange-800 dark:text-orange-200 flex items-start gap-2.5">
+            <ShoppingBag className="w-4 h-4 text-orange-500 shrink-0 mt-0.5" aria-hidden="true" />
+            <span>
+              Tạo tài khoản xong hệ thống sẽ tự đưa bạn quay lại <strong>Trang Thanh toán</strong> (giỏ hàng vẫn được giữ nguyên).
+            </span>
+          </div>
+        )}
         {step === 1 ? (
           <div className="space-y-4">
             {/* Real Google OAuth Fast Sign Up Button */}
@@ -191,57 +312,185 @@ export const RegisterPage = () => {
               <div className="border-t border-slate-200 dark:border-slate-700 w-full" />
             </div>
 
-            <form onSubmit={handleRegisterSubmit} className="space-y-4">
+            <form onSubmit={handleRegisterSubmit} noValidate className="space-y-4">
               <Input
+                ref={fullNameRef}
+                id="register-fullname"
+                data-testid="register-fullname"
                 label="Họ và tên"
                 required
+                autoComplete="name"
                 value={formData.fullName}
-                onChange={(e) => setFormData({ ...formData, fullName: e.target.value })}
+                onChange={(e) => updateField('fullName', e.target.value)}
+                error={fieldErrors.fullName}
+                errorTestId="error-register-fullName"
                 icon={User}
                 placeholder="Nguyễn Văn A"
               />
 
               <Input
+                ref={emailRef}
+                id="register-email"
+                data-testid="register-email"
                 label="Địa chỉ Gmail nhận OTP"
-                type="email"
+                type="text"
+                inputMode="email"
+                autoComplete="email"
                 required
                 value={formData.email}
-                onChange={(e) => setFormData({ ...formData, email: e.target.value })}
+                onChange={(e) => updateField('email', e.target.value)}
+                error={fieldErrors.email}
+                errorTestId="error-register-email"
                 icon={Mail}
                 placeholder="nguyenvana@gmail.com"
               />
 
               <Input
+                ref={phoneRef}
+                id="register-phone"
+                data-testid="register-phone"
                 label="Số điện thoại"
+                type="tel"
+                autoComplete="tel"
                 required
                 value={formData.phone}
-                onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
+                onChange={(e) => updateField('phone', e.target.value)}
+                error={fieldErrors.phone}
+                errorTestId="error-register-phone"
                 icon={Phone}
                 placeholder="0912 345 678"
               />
 
-              <Input
-                label="Mật khẩu"
-                type="password"
-                required
-                value={formData.password}
-                onChange={(e) => setFormData({ ...formData, password: e.target.value })}
-                icon={Lock}
-                placeholder="Tối thiểu 6 ký tự"
-              />
+              <div className="space-y-2">
+                <Input
+                  ref={passwordRef}
+                  id="register-password"
+                  data-testid="register-password"
+                  label="Mật khẩu"
+                  type={showPassword ? 'text' : 'password'}
+                  autoComplete="new-password"
+                  required
+                  value={formData.password}
+                  onChange={(e) => updateField('password', e.target.value)}
+                  error={fieldErrors.password}
+                  errorTestId="error-register-password"
+                  icon={Lock}
+                  placeholder="Tối thiểu 8 ký tự (Aa1@)"
+                  rightSlot={
+                    <button
+                      type="button"
+                      data-testid="toggle-register-password"
+                      onClick={() => setShowPassword((prev) => !prev)}
+                      aria-label={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+                      className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 transition-colors cursor-pointer"
+                    >
+                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  }
+                />
+                {/* Compact password policy indicators (RG04 / RG05) */}
+                <div className="flex flex-wrap gap-1.5 text-[11px]">
+                  {[
+                    {
+                      ok: passwordCheck.rules.minLength && passwordCheck.rules.maxLength,
+                      label: '8–128 ký tự',
+                    },
+                    { ok: passwordCheck.rules.hasUpper, label: 'Chữ hoa' },
+                    { ok: passwordCheck.rules.hasLower, label: 'Chữ thường' },
+                    {
+                      ok: passwordCheck.rules.hasDigit && passwordCheck.rules.hasSpecial,
+                      label: 'Số & Ký tự đặc biệt',
+                    },
+                  ].map((item) => (
+                    <span
+                      key={item.label}
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border transition-colors ${
+                        item.ok
+                          ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300 font-semibold'
+                          : 'bg-slate-50 dark:bg-slate-700/40 border-slate-200 dark:border-slate-600 text-slate-500 dark:text-slate-400'
+                      }`}
+                    >
+                      <Check className="w-3 h-3" aria-hidden="true" />
+                      {item.label}
+                    </span>
+                  ))}
+                </div>
+              </div>
 
               <Input
+                ref={confirmPasswordRef}
+                id="register-confirm-password"
+                data-testid="register-confirm-password"
                 label="Xác nhận mật khẩu"
-                type="password"
+                type={showConfirmPassword ? 'text' : 'password'}
+                autoComplete="new-password"
                 required
                 value={formData.confirmPassword}
-                onChange={(e) => setFormData({ ...formData, confirmPassword: e.target.value })}
+                onChange={(e) => updateField('confirmPassword', e.target.value)}
+                error={fieldErrors.confirmPassword}
+                errorTestId="error-register-confirmPassword"
                 icon={Lock}
                 placeholder="Nhập lại mật khẩu"
+                rightSlot={
+                  <button
+                    type="button"
+                    data-testid="toggle-register-confirm-password"
+                    onClick={() => setShowConfirmPassword((prev) => !prev)}
+                    aria-label={showConfirmPassword ? 'Ẩn mật khẩu xác nhận' : 'Hiện mật khẩu xác nhận'}
+                    className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 transition-colors cursor-pointer"
+                  >
+                    {showConfirmPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                }
               />
+
+              {/* RG08: Terms of Service & Privacy Policy checkbox */}
+              <div className="space-y-1">
+                <label
+                  htmlFor="register-terms"
+                  className="flex items-start gap-2.5 text-xs text-slate-600 dark:text-slate-300 cursor-pointer select-none"
+                >
+                  <input
+                    ref={termsRef}
+                    id="register-terms"
+                    data-testid="register-terms-checkbox"
+                    type="checkbox"
+                    checked={acceptedTerms}
+                    onChange={(e) => {
+                      setAcceptedTerms(e.target.checked);
+                      if (fieldErrors.terms) {
+                        setFieldErrors((prev) => ({ ...prev, terms: '' }));
+                      }
+                    }}
+                    aria-invalid={Boolean(fieldErrors.terms)}
+                    className="mt-0.5 w-4 h-4 rounded border-slate-300 accent-orange-500 cursor-pointer shrink-0"
+                  />
+                  <span className="leading-relaxed">
+                    Tôi đồng ý với{' '}
+                    <span className="font-bold text-orange-600 dark:text-orange-400">
+                      Điều khoản dịch vụ
+                    </span>{' '}
+                    và{' '}
+                    <span className="font-bold text-orange-600 dark:text-orange-400">
+                      Chính sách bảo mật
+                    </span>{' '}
+                    của Petosory.
+                  </span>
+                </label>
+                {fieldErrors.terms && (
+                  <p
+                    data-testid="error-register-terms"
+                    role="alert"
+                    className="text-xs text-rose-500 font-medium pl-6"
+                  >
+                    {fieldErrors.terms}
+                  </p>
+                )}
+              </div>
 
               {error && (
                 <div
+                  data-testid="register-error-banner"
                   role="alert"
                   className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-xs text-rose-600 dark:text-rose-300 font-medium flex items-start gap-2"
                 >
@@ -252,6 +501,7 @@ export const RegisterPage = () => {
 
               <Button
                 type="submit"
+                data-testid="register-submit-btn"
                 variant="primary"
                 size="lg"
                 className="w-full font-bold"
@@ -264,7 +514,7 @@ export const RegisterPage = () => {
           </div>
         ) : (
           /* Step 2: Real Gmail OTP Verification */
-          <form onSubmit={handleVerifyOtp} className="space-y-5">
+          <form onSubmit={handleVerifyOtp} noValidate className="space-y-5" data-testid="register-otp-step">
             <div className="bg-emerald-50 dark:bg-emerald-950/35 p-4 rounded-2xl border border-emerald-200 dark:border-emerald-800/70 text-center space-y-1.5">
               <div className="w-10 h-10 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 flex items-center justify-center mx-auto">
                 <Mail className="w-5 h-5" aria-hidden="true" />
@@ -272,7 +522,10 @@ export const RegisterPage = () => {
               <p className="text-xs font-bold text-emerald-800 dark:text-emerald-200">
                 Kiểm tra hộp thư Gmail của bạn
               </p>
-              <p className="text-[11px] text-emerald-700/90 dark:text-emerald-300/80 leading-relaxed">
+              <p
+                data-testid="register-otp-email-notice"
+                className="text-[11px] text-emerald-700/90 dark:text-emerald-300/80 leading-relaxed"
+              >
                 {statusMessage ||
                   `Mã xác thực gồm 6 chữ số đã được gửi tới ${formData.email}. Nếu chưa thấy sau 30 giây, hãy kiểm tra thêm mục Thư rác (Spam).`}
               </p>
@@ -340,7 +593,11 @@ export const RegisterPage = () => {
 
         <div className="text-center text-xs text-slate-500 pt-2 border-t border-slate-100 dark:border-slate-700">
           Đã có tài khoản?{' '}
-          <Link to="/login" className="text-orange-600 font-bold hover:underline">
+          <Link
+            to="/login"
+            state={location.state}
+            className="text-orange-600 font-bold hover:underline"
+          >
             Đăng nhập ngay
           </Link>
         </div>

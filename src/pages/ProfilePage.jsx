@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   User,
@@ -9,14 +9,64 @@ import {
   Check,
   ShieldCheck,
   Camera,
+  Image as ImageIcon,
   Calendar,
   ChevronRight,
+  AlertCircle,
 } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
 import { authService } from '../services/authService';
 import Button from '../components/common/Button';
 import Input from '../components/common/Input';
 import Modal from '../components/common/Modal';
+import UserAvatar from '../components/common/UserAvatar';
+
+const ALLOWED_AVATAR_MIMES = new Set([
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+  'image/avif',
+]);
+const ALLOWED_AVATAR_EXTS = new Set(['.jpg', '.jpeg', '.png', '.webp', '.gif', '.avif']);
+const MAX_AVATAR_BYTES = 5 * 1024 * 1024; // 5MB
+
+const isMobileDevice = () => {
+  if (typeof navigator === 'undefined') return false;
+  return /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(
+    navigator.userAgent || ''
+  );
+};
+
+const compressAvatarImage = (file) =>
+  new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Không thể đọc tệp ảnh này.'));
+    reader.onload = () => {
+      const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+      if (!dataUrl) return reject(new Error('Tệp ảnh không hợp lệ.'));
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const maxDim = 400;
+          const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+          const w = Math.max(1, Math.round((img.width || maxDim) * scale));
+          const h = Math.max(1, Math.round((img.height || maxDim) * scale));
+          const canvas = document.createElement('canvas');
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext('2d');
+          ctx.drawImage(img, 0, 0, w, h);
+          resolve(canvas.toDataURL('image/jpeg', 0.85));
+        } catch {
+          resolve(dataUrl);
+        }
+      };
+      img.onerror = () => reject(new Error('Tệp chọn không phải là ảnh hợp lệ hoặc đã bị hỏng.'));
+      img.src = dataUrl;
+    };
+    reader.readAsDataURL(file);
+  });
 
 export const ProfilePage = () => {
   const { user, updateUserProfile, addPet, deletePet } = useAuth();
@@ -31,6 +81,66 @@ export const ProfilePage = () => {
   });
   const [savingProfile, setSavingProfile] = useState(false);
   const [profileSuccess, setProfileSuccess] = useState(false);
+
+  // Avatar upload (Mobile: Camera / Gallery chooser; Desktop: File Explorer image-only)
+  const fileInputRef = useRef(null);
+  const cameraInputRef = useRef(null);
+  const [avatarMenuOpen, setAvatarMenuOpen] = useState(false);
+  const [uploadingAvatar, setUploadingAvatar] = useState(false);
+  const [avatarError, setAvatarError] = useState('');
+  const [avatarNotice, setAvatarNotice] = useState('');
+
+  const handleAvatarButtonClick = () => {
+    setAvatarError('');
+    if (isMobileDevice()) {
+      setAvatarMenuOpen((prev) => !prev);
+    } else {
+      fileInputRef.current?.click();
+    }
+  };
+
+  const handleAvatarFileSelected = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    setAvatarMenuOpen(false);
+    if (!file) return;
+
+    setAvatarError('');
+    setAvatarNotice('');
+
+    // Reject folders (empty type & size 0) and any non-image file format
+    const name = String(file.name || '');
+    const extMatch = name.toLowerCase().match(/(\.[a-z0-9]+)$/);
+    const ext = extMatch ? extMatch[1] : '';
+    const mime = String(file.type || '').toLowerCase();
+
+    if (!ext || !ALLOWED_AVATAR_EXTS.has(ext) || !mime || !ALLOWED_AVATAR_MIMES.has(mime)) {
+      setAvatarError(
+        'Chỉ chấp nhận tệp ảnh (JPG, PNG, WEBP, GIF, AVIF). Không hỗ trợ thư mục hoặc định dạng khác.'
+      );
+      return;
+    }
+    if (file.size <= 0) {
+      setAvatarError('Tệp ảnh rỗng hoặc không hợp lệ.');
+      return;
+    }
+    if (file.size > MAX_AVATAR_BYTES) {
+      setAvatarError('Dung lượng ảnh tối đa 5MB. Vui lòng chọn ảnh nhẹ hơn.');
+      return;
+    }
+
+    setUploadingAvatar(true);
+    try {
+      const optimizedDataUrl = await compressAvatarImage(file);
+      await updateUserProfile({ avatar: optimizedDataUrl });
+      setAvatarNotice('Đã cập nhật ảnh đại diện thành công!');
+      setTimeout(() => setAvatarNotice(''), 3500);
+    } catch (err) {
+      setAvatarError(err?.message || 'Không thể tải ảnh đại diện lên lúc này.');
+    } finally {
+      setUploadingAvatar(false);
+    }
+  };
 
   // Change password state (Account Feature: Change Password)
   const [passwordForm, setPasswordForm] = useState({
@@ -132,19 +242,89 @@ export const ProfilePage = () => {
         <div className="lg:col-span-4 space-y-4">
           <div className="bg-white dark:bg-slate-800 p-6 rounded-2xl border border-slate-100 dark:border-slate-700 shadow-xs text-center space-y-3">
             <div className="relative w-24 h-24 mx-auto">
-              <img
-                src={user?.avatar || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=200'}
-                alt={user?.fullName}
-                className="w-full h-full rounded-full object-cover border-4 border-orange-100 dark:border-slate-700 shadow-md"
+              <UserAvatar
+                data-testid="profile-avatar-img"
+                src={user?.avatar}
+                alt={user?.fullName || 'Ảnh đại diện'}
+                className="w-full h-full rounded-full border-4 border-orange-100 dark:border-slate-700 shadow-md"
+              />
+              {/* Hidden image-only file picker (PC File Explorer & Mobile Gallery) */}
+              <input
+                ref={fileInputRef}
+                type="file"
+                data-testid="avatar-file-input"
+                accept="image/jpeg,image/png,image/webp,image/gif,image/avif"
+                onChange={handleAvatarFileSelected}
+                className="hidden"
+              />
+              {/* Hidden mobile camera capture input */}
+              <input
+                ref={cameraInputRef}
+                type="file"
+                data-testid="avatar-camera-input"
+                accept="image/jpeg,image/png,image/webp,image/gif,image/avif"
+                capture="user"
+                onChange={handleAvatarFileSelected}
+                className="hidden"
               />
               <button
                 type="button"
-                className="absolute bottom-0 right-0 p-2 rounded-full bg-orange-500 text-white shadow-md hover:bg-orange-600 transition-colors cursor-pointer"
+                data-testid="change-avatar-btn"
+                disabled={uploadingAvatar}
+                onClick={handleAvatarButtonClick}
+                aria-label="Thay đổi ảnh đại diện"
                 title="Thay đổi ảnh đại diện"
+                className="absolute bottom-0 right-0 p-2 rounded-full bg-orange-500 text-white shadow-md hover:bg-orange-600 transition-colors cursor-pointer disabled:opacity-60"
               >
                 <Camera className="w-3.5 h-3.5" />
               </button>
+
+              {/* Mobile Camera vs Gallery action menu */}
+              {avatarMenuOpen && (
+                <div
+                  data-testid="mobile-avatar-menu"
+                  className="absolute left-1/2 -translate-x-1/2 top-full mt-2 w-52 bg-white dark:bg-slate-800 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-700 p-1.5 z-30 text-left space-y-1 animate-scale-up"
+                >
+                  <button
+                    type="button"
+                    data-testid="mobile-avatar-camera-opt"
+                    onClick={() => cameraInputRef.current?.click()}
+                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-orange-50 dark:hover:bg-slate-700 cursor-pointer"
+                  >
+                    <Camera className="w-4 h-4 text-orange-500 shrink-0" />
+                    <span>Chụp ảnh bằng Camera</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="mobile-avatar-gallery-opt"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-orange-50 dark:hover:bg-slate-700 cursor-pointer"
+                  >
+                    <ImageIcon className="w-4 h-4 text-sky-500 shrink-0" />
+                    <span>Chọn ảnh từ Thư viện</span>
+                  </button>
+                </div>
+              )}
             </div>
+            {avatarError && (
+              <p
+                data-testid="avatar-upload-error"
+                role="alert"
+                className="text-[11px] font-semibold text-rose-500 flex items-center justify-center gap-1"
+              >
+                <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                <span>{avatarError}</span>
+              </p>
+            )}
+            {avatarNotice && (
+              <p
+                data-testid="avatar-upload-success"
+                role="status"
+                className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400"
+              >
+                {avatarNotice}
+              </p>
+            )}
             <div>
               <h3 className="text-base font-bold text-slate-900 dark:text-white">
                 {user?.fullName}

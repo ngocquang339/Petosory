@@ -1,0 +1,797 @@
+{
+  "info": {
+    "_postman_id": "petosory-auth-17tc-collection",
+    "name": "Petosory Auth — 17 Test Cases (RG01-RG09 & LG01-LG08)",
+    "description": "Automated API verification suite for Register (RG01-RG09) and Login (LG01-LG07 + happy paths & security hardening) against Petosory Checkout/Auth API.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "00. Setup — Reset Test Sandbox",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{}" },
+        "url": "{{baseUrl}}/api/test/reset"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Sandbox reset succeeds (200)', () => pm.response.to.have.status(200));",
+              "const body = pm.response.json();",
+              "pm.test('Reset ok flag is true', () => pm.expect(body.ok).to.eql(true));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "RG01 — Register with all fields empty",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{}" },
+        "url": "{{baseUrl}}/api/auth/register"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('RG01 returns 400 VALIDATION_ERROR', () => pm.response.to.have.status(400));",
+              "const body = pm.response.json();",
+              "pm.test('Reports missing errors for all required fields', () => {",
+              "  pm.expect(body.code).to.eql('VALIDATION_ERROR');",
+              "  pm.expect(body.errors).to.have.keys('fullName', 'email', 'phone', 'password', 'confirmPassword', 'terms');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "RG02a — Register with invalid email format (a b@c.com)",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"fullName\":\"Nguyen Van A\",\"email\":\"a b@c.com\",\"phone\":\"0911223344\",\"password\":\"Password@123\",\"confirmPassword\":\"Password@123\",\"acceptedTerms\":true}"
+        },
+        "url": "{{baseUrl}}/api/auth/register"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('RG02a rejects invalid email with 400', () => pm.response.to.have.status(400));",
+              "const body = pm.response.json();",
+              "pm.test('Email error is returned', () => pm.expect(body.errors.email).to.include('email'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "RG02b — Register with invalid phone format (0912abc890)",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"fullName\":\"Nguyen Van A\",\"email\":\"valid.rg02@gmail.com\",\"phone\":\"0912abc890\",\"password\":\"Password@123\",\"confirmPassword\":\"Password@123\",\"acceptedTerms\":true}"
+        },
+        "url": "{{baseUrl}}/api/auth/register"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('RG02b rejects invalid phone with 400', () => pm.response.to.have.status(400));",
+              "const body = pm.response.json();",
+              "pm.test('Phone error is returned', () => pm.expect(body.errors.phone).to.include('điện thoại'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "RG03a — Register with duplicate email (case-insensitive)",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"fullName\":\"Nguyen Van B\",\"email\":\"Customer@Petosory.VN\",\"phone\":\"0911223355\",\"password\":\"Password@123\",\"confirmPassword\":\"Password@123\",\"acceptedTerms\":true}"
+        },
+        "url": "{{baseUrl}}/api/auth/register"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('RG03a rejects duplicate email with 409', () => pm.response.to.have.status(409));",
+              "const body = pm.response.json();",
+              "pm.test('Returns EMAIL_ALREADY_EXISTS', () => pm.expect(body.code).to.eql('EMAIL_ALREADY_EXISTS'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "RG03b — Register with duplicate phone number",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"fullName\":\"Nguyen Van B\",\"email\":\"unique.phone.test@gmail.com\",\"phone\":\"0912 345 678\",\"password\":\"Password@123\",\"confirmPassword\":\"Password@123\",\"acceptedTerms\":true}"
+        },
+        "url": "{{baseUrl}}/api/auth/register"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('RG03b rejects duplicate phone with 409', () => pm.response.to.have.status(409));",
+              "const body = pm.response.json();",
+              "pm.test('Returns PHONE_ALREADY_EXISTS', () => pm.expect(body.code).to.eql('PHONE_ALREADY_EXISTS'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "RG04 — Register with weak/short password (123456)",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"fullName\":\"Nguyen Van C\",\"email\":\"weakpass@gmail.com\",\"phone\":\"0911223366\",\"password\":\"123456\",\"confirmPassword\":\"123456\",\"acceptedTerms\":true}"
+        },
+        "url": "{{baseUrl}}/api/auth/register"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('RG04 rejects short/weak password with 400', () => pm.response.to.have.status(400));",
+              "const body = pm.response.json();",
+              "pm.test('Password policy error returned', () => pm.expect(body.errors.password).to.include('8 ký tự'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "RG05a — Register with whitespace-only password",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"fullName\":\"Nguyen Van C\",\"email\":\"spacepass@gmail.com\",\"phone\":\"0911223367\",\"password\":\"        \",\"confirmPassword\":\"        \",\"acceptedTerms\":true}"
+        },
+        "url": "{{baseUrl}}/api/auth/register"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('RG05a rejects whitespace-only password with 400', () => pm.response.to.have.status(400));",
+              "const body = pm.response.json();",
+              "pm.test('Mentions whitespace restriction', () => pm.expect(body.errors.password).to.include('khoảng trắng'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "RG05b — Register with overly long password (>128 chars)",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"fullName\":\"Nguyen Van C\",\"email\":\"longpass@gmail.com\",\"phone\":\"0911223368\",\"password\":\"Aa1@AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"confirmPassword\":\"Aa1@AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"acceptedTerms\":true}"
+        },
+        "url": "{{baseUrl}}/api/auth/register"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('RG05b rejects >128 char password safely with 400 (no 500)', () => pm.response.to.have.status(400));",
+              "const body = pm.response.json();",
+              "pm.test('Enforces 128 char limit', () => pm.expect(body.errors.password).to.include('128'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "RG06 — Register with mismatched confirmPassword",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"fullName\":\"Nguyen Van D\",\"email\":\"mismatch@gmail.com\",\"phone\":\"0911223369\",\"password\":\"Password@123\",\"confirmPassword\":\"password@123\",\"acceptedTerms\":true}"
+        },
+        "url": "{{baseUrl}}/api/auth/register"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('RG06 rejects mismatched password confirmation with 400', () => pm.response.to.have.status(400));",
+              "const body = pm.response.json();",
+              "pm.test('Confirm password mismatch message returned', () => pm.expect(body.errors.confirmPassword).to.include('không khớp'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "RG07a — Register with XSS script tag in fullName",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"fullName\":\"<script>alert(1)</script>\",\"email\":\"xssname@gmail.com\",\"phone\":\"0911223370\",\"password\":\"Password@123\",\"confirmPassword\":\"Password@123\",\"acceptedTerms\":true}"
+        },
+        "url": "{{baseUrl}}/api/auth/register"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('RG07a rejects XSS payload in fullName with 400', () => pm.response.to.have.status(400));",
+              "const body = pm.response.json();",
+              "pm.test('Returns fullName validation error', () => pm.expect(body.errors).to.have.property('fullName'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "RG07b — Register with emoji & special chars in fullName",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"fullName\":\"Nguyen 😀 @#$%\",\"email\":\"emojiname@gmail.com\",\"phone\":\"0911223371\",\"password\":\"Password@123\",\"confirmPassword\":\"Password@123\",\"acceptedTerms\":true}"
+        },
+        "url": "{{baseUrl}}/api/auth/register"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('RG07b rejects emoji/special chars in fullName with 400', () => pm.response.to.have.status(400));",
+              "const body = pm.response.json();",
+              "pm.test('Returns fullName error', () => pm.expect(body.errors).to.have.property('fullName'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "RG08 — Register without accepting Terms of Service",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"fullName\":\"Nguyen Van E\",\"email\":\"noterms@gmail.com\",\"phone\":\"0911223372\",\"password\":\"Password@123\",\"confirmPassword\":\"Password@123\",\"acceptedTerms\":false}"
+        },
+        "url": "{{baseUrl}}/api/auth/register"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('RG08 blocks registration without ToS consent (400)', () => pm.response.to.have.status(400));",
+              "const body = pm.response.json();",
+              "pm.test('Returns terms error', () => pm.expect(body.errors.terms).to.include('Điều khoản'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "RG09a — Register trims outer whitespace & normalizes email",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"fullName\":\"  Nguyễn Văn Trim  \",\"email\":\"  TrimUser@Gmail.com  \",\"phone\":\"0911223373\",\"password\":\"Password@123\",\"confirmPassword\":\"Password@123\",\"acceptedTerms\":true}"
+        },
+        "url": "{{baseUrl}}/api/auth/register"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('RG09a succeeds with 201', () => pm.response.to.have.status(201));",
+              "const body = pm.response.json();",
+              "pm.test('Email trimmed & lowercased, name trimmed, no passwordHash leaked', () => {",
+              "  pm.expect(body.email).to.eql('trimuser@gmail.com');",
+              "  pm.expect(body.user.fullName).to.eql('Nguyễn Văn Trim');",
+              "  pm.expect(body.user).to.not.have.property('passwordHash');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "RG09b — Re-register normalized email rejected as duplicate (409)",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"fullName\":\"Another User\",\"email\":\"TRIMUSER@gmail.com\",\"phone\":\"0911223374\",\"password\":\"Password@123\",\"confirmPassword\":\"Password@123\",\"acceptedTerms\":true}"
+        },
+        "url": "{{baseUrl}}/api/auth/register"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('RG09b detects duplicate after normalization (409)', () => pm.response.to.have.status(409));",
+              "const body = pm.response.json();",
+              "pm.test('Code is EMAIL_ALREADY_EXISTS', () => pm.expect(body.code).to.eql('EMAIL_ALREADY_EXISTS'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "LG01 — Login with empty email & empty password",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\"identifier\":\"\",\"password\":\"\"}" },
+        "url": "{{baseUrl}}/api/auth/login"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('LG01 returns 400 VALIDATION_ERROR', () => pm.response.to.have.status(400));",
+              "const body = pm.response.json();",
+              "pm.test('Both identifier and password errors returned', () => {",
+              "  pm.expect(body.errors).to.have.keys('identifier', 'password');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "LG02 — Login with invalid email/phone format (abc)",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\"identifier\":\"abc\",\"password\":\"Petosory@123\"}" },
+        "url": "{{baseUrl}}/api/auth/login"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('LG02 returns 400 INVALID_IDENTIFIER_FORMAT', () => pm.response.to.have.status(400));",
+              "const body = pm.response.json();",
+              "pm.test('Error code matches format error', () => pm.expect(body.code).to.eql('INVALID_IDENTIFIER_FORMAT'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "LG03 — Login with valid email + wrong password (CapsLock)",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\"identifier\":\"customer@petosory.vn\",\"password\":\"pETOSORY@123\"}" },
+        "url": "{{baseUrl}}/api/auth/login"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('LG03 returns 401 INVALID_CREDENTIALS', () => pm.response.to.have.status(401));",
+              "const body = pm.response.json();",
+              "pm.test('Generic error message & no token issued', () => {",
+              "  pm.expect(body.code).to.eql('INVALID_CREDENTIALS');",
+              "  pm.expect(body.message).to.eql('Email/SĐT hoặc mật khẩu không chính xác.');",
+              "  pm.expect(body).to.not.have.property('token');",
+              "});",
+              "pm.collectionVariables.set('lg03Msg', body.message);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "LG04 — Login with non-existent account (anti-enumeration)",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\"identifier\":\"khongtontai@petosory.vn\",\"password\":\"Petosory@123\"}" },
+        "url": "{{baseUrl}}/api/auth/login"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('LG04 returns 401 INVALID_CREDENTIALS', () => pm.response.to.have.status(401));",
+              "const body = pm.response.json();",
+              "pm.test('Exact same generic message as LG03 (no user enumeration)', () => {",
+              "  pm.expect(body.message).to.eql(pm.collectionVariables.get('lg03Msg'));",
+              "  pm.expect(body).to.not.have.property('token');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "LG05a — Login with banned account",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\"identifier\":\"banned@petosory.vn\",\"password\":\"Petosory@123\"}" },
+        "url": "{{baseUrl}}/api/auth/login"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('LG05a blocks banned account with 403', () => pm.response.to.have.status(403));",
+              "const body = pm.response.json();",
+              "pm.test('Returns ACCOUNT_BANNED & no token', () => {",
+              "  pm.expect(body.code).to.eql('ACCOUNT_BANNED');",
+              "  pm.expect(body).to.not.have.property('token');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "LG05b — Login with unverified account",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\"identifier\":\"unverified@petosory.vn\",\"password\":\"Petosory@123\"}" },
+        "url": "{{baseUrl}}/api/auth/login"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('LG05b blocks unverified account with 403', () => pm.response.to.have.status(403));",
+              "const body = pm.response.json();",
+              "pm.test('Returns ACCOUNT_UNVERIFIED & no token', () => {",
+              "  pm.expect(body.code).to.eql('ACCOUNT_UNVERIFIED');",
+              "  pm.expect(body).to.not.have.property('token');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "LG06a — Login SQL Injection (' OR '1'='1)",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\"identifier\":\"' OR '1'='1\",\"password\":\"' OR '1'='1\"}" },
+        "url": "{{baseUrl}}/api/auth/login"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('LG06a rejects SQLi safely with 401 (no 500, no bypass)', () => pm.response.to.have.status(401));",
+              "const body = pm.response.json();",
+              "pm.test('No token issued', () => pm.expect(body).to.not.have.property('token'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "LG06b — Login NoSQL Object Injection ({ $ne: '' })",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\"identifier\":{\"$ne\":\"\"},\"password\":{\"$ne\":\"\"}}" },
+        "url": "{{baseUrl}}/api/auth/login"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('LG06b rejects NoSQL object safely with 400 (no 500)', () => pm.response.to.have.status(400));",
+              "const body = pm.response.json();",
+              "pm.test('No token issued', () => pm.expect(body).to.not.have.property('token'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "LG06c — Login XSS Payload (<script>alert(1)</script>)",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\"identifier\":\"<script>alert(1)</script>\",\"password\":\"test\"}" },
+        "url": "{{baseUrl}}/api/auth/login"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('LG06c rejects XSS safely with 401', () => pm.response.to.have.status(401));",
+              "pm.test('Security header X-Content-Type-Options: nosniff present', () => {",
+              "  pm.expect(pm.response.headers.get('X-Content-Type-Options')).to.eql('nosniff');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "LG07 (1/5) — Brute-force attempt #1",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\"identifier\":\"customer2@petosory.vn\",\"password\":\"WrongPass1@\"}" },
+        "url": "{{baseUrl}}/api/auth/login"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Attempt 1 returns 401', () => pm.response.to.have.status(401));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "LG07 (2/5) — Brute-force attempt #2",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\"identifier\":\"customer2@petosory.vn\",\"password\":\"WrongPass2@\"}" },
+        "url": "{{baseUrl}}/api/auth/login"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Attempt 2 returns 401', () => pm.response.to.have.status(401));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "LG07 (3/5) — Brute-force attempt #3",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\"identifier\":\"customer2@petosory.vn\",\"password\":\"WrongPass3@\"}" },
+        "url": "{{baseUrl}}/api/auth/login"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Attempt 3 returns 401', () => pm.response.to.have.status(401));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "LG07 (4/5) — Brute-force attempt #4",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\"identifier\":\"customer2@petosory.vn\",\"password\":\"WrongPass4@\"}" },
+        "url": "{{baseUrl}}/api/auth/login"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Attempt 4 returns 401', () => pm.response.to.have.status(401));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "LG07 (5/5) — Brute-force attempt #5 triggers 429 Lockout",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\"identifier\":\"customer2@petosory.vn\",\"password\":\"WrongPass5@\"}" },
+        "url": "{{baseUrl}}/api/auth/login"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('LG07 Attempt 5 triggers 429 RATE_LIMITED', () => pm.response.to.have.status(429));",
+              "const body = pm.response.json();",
+              "pm.test('Lockout metadata returned', () => {",
+              "  pm.expect(body.code).to.eql('RATE_LIMITED');",
+              "  pm.expect(body.locked).to.eql(true);",
+              "  pm.expect(body.retryAfterSeconds).to.be.above(0);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "LG07 (6) — Correct password still blocked during temporary lockout",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\"identifier\":\"customer2@petosory.vn\",\"password\":\"Petosory@123\"}" },
+        "url": "{{baseUrl}}/api/auth/login"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Locked account remains blocked (429) even with valid password', () => pm.response.to.have.status(429));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "LG-OKa — Valid login with email",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\"identifier\":\"customer@petosory.vn\",\"password\":\"Petosory@123\"}" },
+        "url": "{{baseUrl}}/api/auth/login"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Valid email login returns 200', () => pm.response.to.have.status(200));",
+              "const body = pm.response.json();",
+              "pm.test('Returns token & safe user object', () => {",
+              "  pm.expect(body.token).to.be.a('string').and.not.be.empty;",
+              "  pm.expect(body.user.email).to.eql('customer@petosory.vn');",
+              "  pm.expect(body.user).to.not.have.property('passwordHash');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "LG-OKb — Valid login with phone number",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\"identifier\":\"0912 345 678\",\"password\":\"Petosory@123\"}" },
+        "url": "{{baseUrl}}/api/auth/login"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Valid phone login returns 200', () => pm.response.to.have.status(200));",
+              "const body = pm.response.json();",
+              "pm.test('Matches customer user by phone', () => pm.expect(body.user.email).to.eql('customer@petosory.vn'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "99. Teardown — Exit Sandbox & Restore Live Mode",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{}" },
+        "url": "{{baseUrl}}/api/test/exit-sandbox"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Exit sandbox returns 200', () => pm.response.to.have.status(200));",
+              "const body = pm.response.json();",
+              "pm.test('Sandbox mode disabled', () => pm.expect(body.sandboxMode).to.eql(false));"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

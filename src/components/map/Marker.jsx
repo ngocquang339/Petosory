@@ -7,10 +7,12 @@ export const PetMarker = ({
   isSelected,
   showLabel = true,
   onClick,
+  onHover,
   onBook,
   onGetDirections,
 }) => {
   const isVet = isVetLocation(spa);
+  const isOpenNow = spa.isOpen !== false && spa.acceptingBookings !== false;
 
   const icon = useMemo(
     () =>
@@ -18,10 +20,11 @@ export const PetMarker = ({
         isSelected,
         isVet,
         label: spa.name,
-        rating: spa.rating,
+        rating: Number(spa.rating) > 0 ? spa.rating : '',
         showLabel,
+        spaId: spa.id,
       }),
-    [isSelected, isVet, spa.name, spa.rating, showLabel]
+    [isSelected, isVet, spa.name, spa.rating, showLabel, spa.id]
   );
 
   return (
@@ -31,10 +34,11 @@ export const PetMarker = ({
       zIndexOffset={isSelected ? 1000 : isVet ? 600 : 500}
       eventHandlers={{
         click: () => onClick && onClick(spa),
+        mouseover: () => onHover && onHover(spa),
       }}
     >
       <Popup className="petosory-dark-popup">
-        <div className="p-1.5 min-w-[215px] text-white space-y-1.5">
+        <div className="p-1.5 min-w-[225px] text-white space-y-1.5" data-testid="pet-marker-popup">
           <div className="flex items-center justify-between gap-2">
             <span
               className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wide ${
@@ -45,7 +49,9 @@ export const PetMarker = ({
             >
               {isVet ? 'Phòng khám Thú y' : 'Pet Spa & Grooming'}
             </span>
-            <span className="text-[10px] text-emerald-400 font-semibold">● Đang mở</span>
+            <span className={`text-[10px] font-semibold ${isOpenNow ? 'text-emerald-400' : 'text-rose-400'}`}>
+              {isOpenNow ? '● Đang mở' : '● Đóng cửa'}
+            </span>
           </div>
 
           <div className="font-bold text-xs text-white leading-snug">
@@ -55,9 +61,15 @@ export const PetMarker = ({
           <div className="flex items-center gap-2 text-[11px] text-slate-300">
             <span className="font-semibold text-sky-300">{spa.distanceText || 'Gần bạn'}</span>
             <span>•</span>
-            <span className="text-amber-400 font-bold flex items-center gap-0.5">
-              ★ {spa.rating}
-            </span>
+            {Number(spa.rating) > 0 ? (
+              <span className="text-amber-400 font-bold flex items-center gap-0.5">
+                ★ {spa.rating}
+              </span>
+            ) : (
+              <span className="text-slate-400">Chưa có đánh giá</span>
+            )}
+            <span>•</span>
+            <span className="text-slate-300">{spa.openTime || '08:00 - 20:30'}</span>
           </div>
 
           <p className="text-[10.5px] text-slate-400 truncate">{spa.address}</p>

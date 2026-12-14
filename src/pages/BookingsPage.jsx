@@ -36,8 +36,18 @@ export const BookingsPage = () => {
   const [cancelModalBooking, setCancelModalBooking] = useState(null);
   const [cancelReason, setCancelReason] = useState('Bận việc đột xuất không thể đưa bé qua');
   const [customReason, setCustomReason] = useState('');
+  const [confirmLateFee, setConfirmLateFee] = useState(false);
   const [isCancelling, setIsCancelling] = useState(false);
   const [cancelError, setCancelError] = useState('');
+
+  // Reschedule Modal State (RS01 & RS02)
+  const [rescheduleBooking, setRescheduleBooking] = useState(null);
+  const [rescheduleDate, setRescheduleDate] = useState('');
+  const [rescheduleTime, setRescheduleTime] = useState('');
+  const [rescheduleSlots, setRescheduleSlots] = useState([]);
+  const [rescheduleLoadingSlots, setRescheduleLoadingSlots] = useState(false);
+  const [isRescheduling, setIsRescheduling] = useState(false);
+  const [rescheduleError, setRescheduleError] = useState('');
 
   // Detail Modal State
   const [detailBooking, setDetailBooking] = useState(null);
@@ -89,7 +99,56 @@ export const BookingsPage = () => {
     setTimeout(() => setToastMessage(null), 4000);
   };
 
-  // Open Cancel Modal
+  // Open Reschedule Modal (RS01 & RS02)
+  const loadRescheduleSlots = async (spaId, dateStr) => {
+    setRescheduleLoadingSlots(true);
+    try {
+      const data = await spaService.getSpaSlots(spaId, dateStr);
+      setRescheduleSlots(Array.isArray(data?.slots) ? data.slots : []);
+    } catch {
+      setRescheduleSlots([]);
+    } finally {
+      setRescheduleLoadingSlots(false);
+    }
+  };
+
+  const handleOpenRescheduleModal = (booking) => {
+    setRescheduleBooking(booking);
+    setRescheduleDate(booking.bookingDate);
+    setRescheduleTime('');
+    setRescheduleError('');
+    loadRescheduleSlots(booking.spaId, booking.bookingDate);
+  };
+
+  const handleConfirmReschedule = async () => {
+    if (!rescheduleBooking) return;
+    if (!rescheduleDate || !rescheduleTime) {
+      setRescheduleError('Vui lòng chọn ngày và khung giờ mới.');
+      return;
+    }
+    setIsRescheduling(true);
+    setRescheduleError('');
+    try {
+      const updated = await spaService.rescheduleSpaBooking(rescheduleBooking.id, {
+        bookingDate: rescheduleDate,
+        bookingTime: rescheduleTime,
+      });
+      setRescheduleBooking(null);
+      showToast(
+        `Đã đổi lịch #${updated.id} sang ${updated.bookingTime} ngày ${updated.bookingDate} thành công!`
+      );
+      await fetchBookings();
+    } catch (err) {
+      setRescheduleError(err.message || 'Không thể đổi lịch hẹn');
+      if (err?.code === 'SLOT_FULL') {
+        loadRescheduleSlots(rescheduleBooking.spaId, rescheduleDate);
+      }
+    } finally {
+      setIsRescheduling(false);
+    }
+  };
+
+  // Open Cancel Modal (CN01 & CN02)
   const handleOpenCancelModal = (booking) => {
     const check = spaService.checkBookingCancelable(booking);
     if (!check.canCancel) {
@@ -99,12 +158,19 @@ export const BookingsPage = () => {
     setCancelModalBooking(booking);
     setCancelReason('Bận việc đột xuất không thể đưa bé qua');
     setCustomReason('');
+    setConfirmLateFee(false);
     setCancelError('');
   };
 
-  // Confirm Cancel
+  // Confirm Cancel (CN01 & CN02)
   const handleConfirmCancel = async () => {
     if (!cancelModalBooking) return;
+    const policy = spaService.checkBookingCancelable(cancelModalBooking);
+    if (policy.isLateCancel && !confirmLateFee) {
+      setCancelError('Vui lòng xác nhận đồng ý với chính sách phí hủy sát giờ trước khi tiếp tục.');
+      return;
+    }
+
     setIsCancelling(true);
     setCancelError('');
 
@@ -114,7 +180,9 @@ export const BookingsPage = () => {
         : cancelReason;
 
     try {
-      await spaService.cancelSpaBooking(cancelModalBooking.id, finalReason);
+      await spaService.cancelSpaBooking(cancelModalBooking.id, finalReason, {
+        confirmLateFee: policy.isLateCancel ? confirmLateFee : false,
+      });
       setCancelModalBooking(null);
       showToast(`Đã hủy thành công lịch hẹn #${cancelModalBooking.id}!`);
       await fetchBookings();
@@ -241,7 +309,7 @@ export const BookingsPage = () => {
         </div>
       )}
 
-      {/* Cancellation Policy Banner (chính sách chỉ cho hủy trong khoảng 3h) */}
+      {/* Cancellation Policy Banner (CN01/CN02: 24h free cancel vs late cancel fee) */}
       <div className="p-4 sm:p-5 rounded-2xl bg-gradient-to-r from-orange-50 via-amber-50 to-orange-100/50 dark:from-orange-950/30 dark:via-amber-950/20 dark:to-slate-900 border border-orange-200/80 dark:border-orange-800/40 shadow-xs flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
         <div className="flex items-start gap-3">
           <div className="w-10 h-10 rounded-2xl bg-orange-500 text-white flex items-center justify-center shrink-0 shadow-md shadow-orange-500/30">
@@ -249,13 +317,13 @@ export const BookingsPage = () => {
           </div>
           <div className="space-y-1">
             <h4 className="text-xs sm:text-sm font-bold text-orange-900 dark:text-orange-300 flex items-center gap-2">
-              <span>Chính sách hủy lịch hẹn của Petosory</span>
+              <span>Chính sách đổi & hủy lịch hẹn của Petosory</span>
               <span className="text-[10px] uppercase px-2 py-0.5 rounded-full bg-orange-200 dark:bg-orange-900 text-orange-800 dark:text-orange-200 font-extrabold">
-                Thời hạn 3 Giờ
+                Miễn phí trước 24h
               </span>
             </h4>
             <p className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed max-w-3xl">
-              Quý khách chỉ có thể <strong>hủy lịch hẹn trực tuyến trong vòng 3 giờ</strong> kể từ thời điểm đặt lịch. Quá 3 giờ, hệ thống sẽ chốt danh sách phục vụ cho Spa để chuẩn bị nhân sự và đồ dùng, do đó quý khách sẽ <strong>không thể hủy trực tuyến</strong> nữa. Trường hợp có việc khẩn cấp, vui lòng liên hệ trực tiếp hotline của Spa để được hỗ trợ.
+              Quý khách được <strong>đổi lịch sang khung giờ còn trống</strong> hoặc <strong>hủy miễn phí (0₫) trước giờ hẹn ít nhất 24 giờ</strong>. Với lịch hẹn hủy sát giờ (dưới 24 giờ), hệ thống áp dụng <strong>phí hủy trễ 20%</strong> và hiển thị rõ trước khi bạn xác nhận.
             </p>
           </div>
         </div>
@@ -341,6 +409,7 @@ export const BookingsPage = () => {
             return (
               <div
                 key={booking.id}
+                data-testid={`booking-card-${booking.id}`}
                 className={`bg-white dark:bg-[#111928] rounded-2xl border transition-all hover:shadow-md ${
                   isRejectedBySpa
                     ? 'border-rose-300 dark:border-rose-900/80 bg-rose-50/15 dark:bg-rose-950/20 shadow-xs'
@@ -414,9 +483,24 @@ export const BookingsPage = () => {
                     </div>
 
                     {booking.note && (
-                      <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-700/60 text-[11px] text-slate-600 dark:text-slate-300">
-                        <span className="font-bold text-slate-700 dark:text-slate-200">Ghi chú cho Spa: </span>
+                      <div
+                        data-testid={`booking-note-${booking.id}`}
+                        className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-700/60 text-[11px] text-slate-600 dark:text-slate-300 break-words"
+                      >
+                        <span className="font-bold text-slate-700 dark:text-slate-200">Ghi chú: </span>
                         <span>{booking.note}</span>
+                      </div>
+                    )}
+
+                    {Array.isArray(booking.history) && booking.history.length > 1 && (
+                      <div
+                        data-testid={`booking-history-${booking.id}`}
+                        className="p-2 rounded-xl bg-sky-50/80 dark:bg-sky-950/30 border border-sky-200/70 dark:border-sky-800/50 text-[10.5px] text-sky-900 dark:text-sky-200 space-y-0.5"
+                      >
+                        <span className="font-bold block">Lịch sử cập nhật:</span>
+                        {booking.history.map((h, i) => (
+                          <p key={i}>• {h.summary}</p>
+                        ))}
                       </div>
                     )}
                   </div>
@@ -427,7 +511,7 @@ export const BookingsPage = () => {
                       <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
                         Thời gian hẹn gặp
                       </span>
-                      <div className="mt-1 flex items-center gap-2">
+                      <div className="mt-1 flex items-center gap-2" data-testid={`booking-slot-${booking.id}`}>
                         <div className="p-2.5 rounded-xl bg-orange-500/10 text-orange-600 dark:text-orange-400 font-black text-sm sm:text-base flex items-center gap-1.5">
                           <Clock className="w-4 h-4" />
                           <span>{booking.bookingTime}</span>
@@ -475,102 +559,42 @@ export const BookingsPage = () => {
                       Hủy & Thao tác
                     </span>
 
-                    {/* PENDING: Chờ Spa duyệt & check 3-hour policy */}
-                    {isPending && (
-                      <div className="space-y-3">
-                        <div className="p-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 text-[11px] text-amber-900 dark:text-amber-200 font-medium leading-snug">
-                          <span className="font-bold flex items-center gap-1 text-amber-700 dark:text-amber-400">
-                            <Clock className="w-3.5 h-3.5 animate-pulse" /> Đang chờ Chủ Spa xác nhận
+                    {/* ACTIVE (PENDING or CONFIRMED): Reschedule (RS01/RS02) + Cancel (CN01/CN02) */}
+                    {(isPending || isConfirmed) && (
+                      <div className="space-y-2.5">
+                        <div
+                          className={`p-2.5 rounded-xl border text-[11px] font-medium leading-snug ${
+                            cancelCheck.isLateCancel
+                              ? 'bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800/60 text-amber-900 dark:text-amber-200'
+                              : 'bg-emerald-50 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800/50 text-emerald-800 dark:text-emerald-200'
+                          }`}
+                        >
+                          <span className="font-bold flex items-center gap-1">
+                            <Clock className="w-3.5 h-3.5 shrink-0" />
+                            {cancelCheck.isLateCancel ? 'Sát giờ hẹn (< 24h)' : 'Hủy / Đổi miễn phí'}
                           </span>
-                          <span className="block mt-1">
-                            {cancelCheck.canCancel ? (
-                              <>
-                                Còn <strong>{cancelCheck.remainingText}</strong> trong thời hạn 3 giờ để bạn hủy lịch nếu đổi ý.
-                              </>
-                            ) : (
-                              'Đã quá 3 giờ kể từ khi đặt lịch.'
-                            )}
-                          </span>
+                          <span className="block mt-0.5 text-[10.5px]">{cancelCheck.message}</span>
                         </div>
-
-                        {cancelCheck.canCancel ? (
-                          <button
-                            type="button"
-                            onClick={() => handleOpenCancelModal(booking)}
-                            className="w-full py-2 px-3 rounded-xl border border-rose-300 dark:border-rose-800 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 font-bold text-xs transition-colors flex items-center justify-center gap-1.5 cursor-pointer shadow-xs active:scale-95"
-                          >
-                            <XCircle className="w-3.5 h-3.5" />
-                            <span>Hủy lịch hẹn</span>
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            disabled
-                            title="Đã quá thời hạn 3 giờ kể từ khi đặt lịch"
-                            className="w-full py-2 px-3 rounded-xl bg-slate-100 dark:bg-slate-800/60 text-slate-400 border border-slate-200 dark:border-slate-700/60 font-semibold text-xs cursor-not-allowed flex items-center justify-center gap-1.5"
-                          >
-                            <XCircle className="w-3.5 h-3.5 opacity-50" />
-                            <span>Không thể hủy (&gt; 3h)</span>
-                          </button>
-                        )}
 
                         <button
                           type="button"
-                          onClick={() => setDetailBooking(booking)}
-                          className="w-full py-1.5 px-3 rounded-xl text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors flex items-center justify-center gap-1 cursor-pointer"
+                          data-testid={`reschedule-btn-${booking.id}`}
+                          onClick={() => handleOpenRescheduleModal(booking)}
+                          className="w-full py-2 px-3 rounded-xl border border-sky-300 dark:border-sky-700 text-sky-700 dark:text-sky-300 hover:bg-sky-50 dark:hover:bg-sky-950/40 font-bold text-xs transition-colors flex items-center justify-center gap-1.5 cursor-pointer shadow-xs active:scale-95"
                         >
-                          <span>Xem chi tiết</span>
-                          <ArrowRight className="w-3 h-3" />
+                          <Calendar className="w-3.5 h-3.5" />
+                          <span>Đổi lịch hẹn</span>
                         </button>
-                      </div>
-                    )}
 
-                    {/* CONFIRMED: check 3-hour policy */}
-                    {isConfirmed && (
-                      <div className="space-y-3">
-                        {cancelCheck.canCancel ? (
-                          <div className="space-y-2">
-                            <div className="p-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 text-[11px] text-amber-800 dark:text-amber-300 font-medium leading-snug">
-                              <span className="font-bold flex items-center gap-1 text-amber-700 dark:text-amber-400">
-                                <Clock className="w-3.5 h-3.5" /> Có thể hủy trực tuyến
-                              </span>
-                              <span className="block mt-0.5">
-                                Còn <strong>{cancelCheck.remainingText}</strong> trong thời hạn 3 giờ cho phép hủy.
-                              </span>
-                            </div>
-
-                            <button
-                              type="button"
-                              onClick={() => handleOpenCancelModal(booking)}
-                              className="w-full py-2 px-3 rounded-xl border border-rose-300 dark:border-rose-800 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 font-bold text-xs transition-colors flex items-center justify-center gap-1.5 cursor-pointer shadow-xs active:scale-95"
-                            >
-                              <XCircle className="w-3.5 h-3.5" />
-                              <span>Hủy lịch hẹn</span>
-                            </button>
-                          </div>
-                        ) : (
-                          <div className="space-y-2">
-                            <div className="p-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px] text-slate-600 dark:text-slate-400 leading-snug">
-                              <span className="font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1">
-                                <ShieldCheck className="w-3.5 h-3.5 text-slate-500" />
-                                Hết thời hạn hủy (&gt; 3h)
-                              </span>
-                              <p className="mt-0.5 text-[10px]">
-                                Đã quá 3 giờ kể từ khi đặt. Vui lòng gọi Hotline Spa <strong>{booking.spaPhone || '1900 6868'}</strong> nếu cần hỗ trợ đổi lịch.
-                              </p>
-                            </div>
-
-                            <button
-                              type="button"
-                              disabled
-                              title="Đã quá thời hạn 3 giờ kể từ khi đặt lịch"
-                              className="w-full py-2 px-3 rounded-xl bg-slate-100 dark:bg-slate-800/60 text-slate-400 border border-slate-200 dark:border-slate-700/60 font-semibold text-xs cursor-not-allowed flex items-center justify-center gap-1.5"
-                            >
-                              <XCircle className="w-3.5 h-3.5 opacity-50" />
-                              <span>Không thể hủy (&gt; 3h)</span>
-                            </button>
-                          </div>
-                        )}
+                        <button
+                          type="button"
+                          data-testid={`cancel-btn-${booking.id}`}
+                          onClick={() => handleOpenCancelModal(booking)}
+                          className="w-full py-2 px-3 rounded-xl border border-rose-300 dark:border-rose-800 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 font-bold text-xs transition-colors flex items-center justify-center gap-1.5 cursor-pointer shadow-xs active:scale-95"
+                        >
+                          <XCircle className="w-3.5 h-3.5" />
+                          <span>Hủy lịch hẹn</span>
+                        </button>
 
                         <button
                           type="button"
@@ -623,11 +647,26 @@ export const BookingsPage = () => {
                         </div>
                       ) : (
                         <div className="space-y-2">
-                          <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700/60 text-[11px] text-slate-700 dark:text-slate-300">
+                          <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700/60 text-[11px] text-slate-700 dark:text-slate-300 space-y-1">
                             <p className="font-bold text-slate-600 dark:text-slate-400">
                               Bạn đã hủy lúc:
                             </p>
                             <p className="text-[10px]">{formatDateTime(booking.cancelledAt)}</p>
+                            {booking.isLateCancel && booking.lateFee > 0 ? (
+                              <p
+                                data-testid={`late-fee-badge-${booking.id}`}
+                                className="text-[10.5px] font-bold text-rose-600 dark:text-rose-400"
+                              >
+                                Phí hủy sát giờ: {formatCurrency(booking.lateFee)}
+                              </p>
+                            ) : booking.refundPolicy ? (
+                              <p
+                                data-testid={`free-cancel-badge-${booking.id}`}
+                                className="text-[10.5px] font-semibold text-emerald-600 dark:text-emerald-400"
+                              >
+                                Miễn phí hủy (0₫)
+                              </p>
+                            ) : null}
                             {booking.cancelReason && (
                               <p className="mt-1 text-[10px] italic">
                                 "{booking.cancelReason}"
@@ -668,7 +707,127 @@ export const BookingsPage = () => {
         </div>
       )}
 
-      {/* CANCEL BOOKING MODAL */}
+      {/* RESCHEDULE BOOKING MODAL (RS01 & RS02) */}
+      {rescheduleBooking && (
+        <Modal
+          isOpen={Boolean(rescheduleBooking)}
+          onClose={() => setRescheduleBooking(null)}
+          title={`Đổi lịch hẹn #${rescheduleBooking.id}`}
+          maxWidth="max-w-lg"
+        >
+          <div className="space-y-4">
+            <div className="p-3 rounded-xl bg-sky-50 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-800 text-xs text-sky-900 dark:text-sky-200">
+              <p className="font-bold">{rescheduleBooking.spaName}</p>
+              <p className="mt-0.5 text-[11px]">
+                Lịch hiện tại: <strong>{rescheduleBooking.bookingTime}</strong> ngày{' '}
+                <strong>{rescheduleBooking.bookingDate}</strong>
+              </p>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
+                Chọn ngày mới:
+              </label>
+              <input
+                type="date"
+                data-testid="reschedule-date-input"
+                value={rescheduleDate}
+                onChange={(e) => {
+                  const nextDate = e.target.value;
+                  setRescheduleDate(nextDate);
+                  setRescheduleTime('');
+                  setRescheduleError('');
+                  loadRescheduleSlots(rescheduleBooking.spaId, nextDate);
+                }}
+                className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-2.5 text-xs font-semibold"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
+                Chọn khung giờ mới:
+              </label>
+              {rescheduleLoadingSlots ? (
+                <p className="text-xs text-slate-400 py-2">Đang tải khung giờ...</p>
+              ) : (
+                <div className="grid grid-cols-3 sm:grid-cols-5 gap-1.5">
+                  {rescheduleSlots.map((slot) => {
+                    const isPicked = rescheduleTime === slot.time;
+                    const isCurrentSlot =
+                      rescheduleDate === rescheduleBooking.bookingDate &&
+                      slot.time === rescheduleBooking.bookingTime;
+                    return (
+                      <button
+                        key={slot.time}
+                        type="button"
+                        data-testid={`reschedule-slot-${slot.time}`}
+                        data-slot-booked={slot.isBooked ? 'true' : 'false'}
+                        disabled={slot.isPast || isCurrentSlot}
+                        onClick={() => {
+                          setRescheduleTime(slot.time);
+                          setRescheduleError('');
+                        }}
+                        className={`py-2 px-1.5 rounded-xl border text-[11px] font-bold flex flex-col items-center transition-all ${
+                          slot.isPast || isCurrentSlot
+                            ? 'bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed'
+                            : isPicked
+                            ? 'bg-sky-600 text-white border-sky-600 cursor-pointer'
+                            : slot.isBooked
+                            ? 'bg-rose-50 text-rose-500 border-rose-200 hover:border-rose-400 cursor-pointer'
+                            : 'bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-sky-400 cursor-pointer'
+                        }`}
+                      >
+                        <span>{slot.time}</span>
+                        <span className="text-[9px] font-semibold">
+                          {isCurrentSlot
+                            ? 'Hiện tại'
+                            : slot.isPast
+                            ? 'Đã qua'
+                            : slot.isBooked
+                            ? 'Đã kín'
+                            : 'Còn chỗ'}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {rescheduleError && (
+              <div
+                role="alert"
+                data-testid="reschedule-error"
+                className="p-2.5 rounded-xl bg-rose-100 text-rose-800 text-xs font-semibold"
+              >
+                {rescheduleError}
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-3 pt-2">
+              <Button
+                variant="outline"
+                size="md"
+                onClick={() => setRescheduleBooking(null)}
+                disabled={isRescheduling}
+              >
+                Hủy
+              </Button>
+              <Button
+                variant="primary"
+                size="md"
+                data-testid="confirm-reschedule-btn"
+                onClick={handleConfirmReschedule}
+                loading={isRescheduling}
+              >
+                Xác nhận đổi lịch
+              </Button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {/* CANCEL BOOKING MODAL (CN01 & CN02) */}
       {cancelModalBooking && (
         <Modal
           isOpen={Boolean(cancelModalBooking)}
@@ -686,19 +845,49 @@ export const BookingsPage = () => {
                 <p>
                   Lịch hẹn tại <strong>{cancelModalBooking.spaName}</strong> vào lúc{' '}
                   <strong>{cancelModalBooking.bookingTime}</strong> ngày{' '}
-                  <strong>{cancelModalBooking.bookingDate}</strong> sẽ bị hủy và không thể khôi phục lại.
+                  <strong>{cancelModalBooking.bookingDate}</strong> sẽ bị hủy và khung giờ sẽ được mở lại.
                 </p>
               </div>
             </div>
 
-            {/* Time remaining indicator */}
+            {/* Cancellation Fee / Refund Policy Box (CN01 vs CN02) */}
             {(() => {
               const check = spaService.checkBookingCancelable(cancelModalBooking);
-              return (
-                <div className="p-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/50 text-xs text-emerald-800 dark:text-emerald-300 flex items-center justify-between">
+              return check.isLateCancel ? (
+                <div
+                  data-testid="cancel-policy-late-warning"
+                  className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border-2 border-amber-400 text-xs text-amber-900 dark:text-amber-200 space-y-2"
+                >
+                  <div className="flex items-center gap-2 font-extrabold text-amber-800 dark:text-amber-300">
+                    <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                    <span>Cảnh báo hủy lịch sát giờ (&lt; 24 giờ)!</span>
+                  </div>
+                  <p>
+                    Do lịch hẹn chỉ còn chưa đầy 24 giờ nữa, việc hủy sát giờ sẽ áp dụng{' '}
+                    <strong>phí hủy trễ 20%: {formatCurrency(check.lateFee)}</strong> theo quy định của cơ sở.
+                  </p>
+                  <label className="flex items-center gap-2 pt-1 font-bold cursor-pointer">
+                    <input
+                      type="checkbox"
+                      data-testid="confirm-late-fee-checkbox"
+                      checked={confirmLateFee}
+                      onChange={(e) => {
+                        setConfirmLateFee(e.target.checked);
+                        setCancelError('');
+                      }}
+                      className="rounded accent-amber-600"
+                    />
+                    <span>Tôi đã đọc và đồng ý áp dụng phí hủy sát giờ ({formatCurrency(check.lateFee)})</span>
+                  </label>
+                </div>
+              ) : (
+                <div
+                  data-testid="cancel-policy-free"
+                  className="p-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/50 text-xs text-emerald-800 dark:text-emerald-300 flex items-center justify-between"
+                >
                   <span className="flex items-center gap-1.5">
-                    <Clock className="w-4 h-4 text-emerald-600" />
-                    <span>Thời hạn hủy lịch:</span>
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                    <span>Chính sách hủy:</span>
                   </span>
                   <strong className="font-bold">{check.message}</strong>
                 </div>
@@ -750,7 +939,11 @@ export const BookingsPage = () => {
             </div>
 
             {cancelError && (
-              <div className="p-2.5 rounded-xl bg-rose-100 text-rose-800 text-xs font-semibold">
+              <div
+                role="alert"
+                data-testid="cancel-error"
+                className="p-2.5 rounded-xl bg-rose-100 text-rose-800 text-xs font-semibold"
+              >
                 {cancelError}
               </div>
             )}
@@ -767,6 +960,7 @@ export const BookingsPage = () => {
               <Button
                 variant="danger"
                 size="md"
+                data-testid="confirm-cancel-booking-btn"
                 onClick={handleConfirmCancel}
                 loading={isCancelling}
               >

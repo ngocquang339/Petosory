@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { useNavigate, Link } from 'react-router-dom';
+import React, { useEffect, useState, useRef, useMemo } from 'react';
+import { useNavigate, Link, useSearchParams } from 'react-router-dom';
 import {
   CreditCard,
   Truck,
@@ -10,36 +10,274 @@ import {
   Banknote,
   QrCode,
   Wallet,
+  Lock,
+  LogIn,
+  UserPlus,
+  Loader2,
+  AlertTriangle,
+  WifiOff,
+  MapPin,
+  RefreshCw,
 } from 'lucide-react';
 import { useCart } from '../hooks/useCart';
 import { useAuth } from '../hooks/useAuth';
+import { authService } from '../services/authService';
 import { orderService } from '../services/orderService';
-import { COIN_VALUE_VND, spendStreakCoins } from '../services/streakService';
+import {
+  COIN_VALUE_VND,
+  spendStreakCoins,
+  validateUserVoucher,
+  markUserVoucherUsed,
+} from '../services/streakService';
+import { SHIPPING_REGIONS, calculateRegionShippingFee } from '../utils/constants';
 import { formatCurrency } from '../utils/helpers';
 import { validateCheckoutForm } from '../utils/validators';
 import Button from '../components/common/Button';
 import Input from '../components/common/Input';
+import Modal from '../components/common/Modal';
+
+const COMPLETED_CHECKOUT_KEY = 'petosory_last_completed_checkout';
+
+const generateIdempotencyKey = () =>
+  `idem-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 
 export const CheckoutPage = () => {
   const navigate = useNavigate();
-  const { items, subtotal, shippingFee, promoDiscount, coinsDiscount, finalTotal, clearCart } = useCart();
-  const { user } = useAuth();
+  const [searchParams] = useSearchParams();
+  const isBuyNowMode = searchParams.get('mode') === 'buynow';
+
+  const {
+    selectedItems,
+    buyNowItem,
+    clearBuyNow,
+    removeItemsByIds,
+    updateItemPrices,
+    promoDiscount,
+    promoCode,
+    coinsDiscount,
+  } = useCart();
+  const { user, isAuthenticated, loading: authLoading, logout } = useAuth();
+
+  // Active items to purchase (TC03: Buy Now isolated from cart; TC06: only selected cart items)
+  const checkoutItems = useMemo(
+    () => (isBuyNowMode ? (buyNowItem ? [buyNowItem] : []) : selectedItems),
+    [isBuyNowMode, buyNowItem, selectedItems]
+  );
 
   const [formData, setFormData] = useState({
-    fullName: user?.fullName || 'Nguyễn Thị Hương',
-    phone: user?.phone || '0912 345 678',
-    address: user?.address || 'Số 15, Ngõ 91 Nguyễn Chí Thanh, P. Láng Hạ, Q. Đống Đa, Hà Nội',
+    fullName: user?.fullName || '',
+    phone: user?.phone || '',
+    address: user?.address || '',
     note: 'Giao giờ hành chính, gọi trước khi giao',
   });
 
+  // TC16: Dynamic shipping region
+  const [shippingRegion, setShippingRegion] = useState('hanoi_inner');
   const [paymentMethod, setPaymentMethod] = useState('COD');
   const [errors, setErrors] = useState({});
   const [submitting, setSubmitting] = useState(false);
+  const [googleLoading, setGoogleLoading] = useState(false);
+  const [authError, setAuthError] = useState('');
 
-  if (items.length === 0) {
+  // Structured checkout alerts (TC11, TC12, TC13, TC18, TC24, TC29)
+  const [checkoutError, setCheckoutError] = useState(null); // { code, message, requireRelogin }
+  const [priceChangePrompt, setPriceChangePrompt] = useState(null); // { message, changedItems }
+
+  // TC20, TC21, TC22: Online Payment Gateway Modal state
+  const [pendingPaymentOrder, setPendingPaymentOrder] = useState(null);
+  const [paymentBusy, setPaymentBusy] = useState(false);
+  const [paymentError, setPaymentError] = useState('');
+
+  // TC23 & TC10: Stable idempotency key per checkout attempt & synchronous double-click lock
+  const idempotencyKeyRef = useRef(generateIdempotencyKey());
+  const submitLockRef = useRef(false);
+  const justSubmittedRef = useRef(false);
+
+  // TC25: Prevent re-entering submitted Checkout via browser Back button (runs on mount only)
+  useEffect(() => {
+    if (justSubmittedRef.current) return;
+    try {
+      const completedId = sessionStorage.getItem(COMPLETED_CHECKOUT_KEY);
+      if (completedId && checkoutItems.length === 0) {
+        sessionStorage.removeItem(COMPLETED_CHECKOUT_KEY);
+        navigate(`/orders/${completedId}`, { replace: true });
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  useEffect(() => {
+    if (user) {
+      setFormData((prev) => ({
+        ...prev,
+        fullName: prev.fullName || user.fullName || '',
+        phone: prev.phone || user.phone || '',
+        address: prev.address || user.address || '',
+      }));
+    }
+  }, [user]);
+
+  const subtotal = useMemo(
+    () => checkoutItems.reduce((sum, item) => sum + item.price * item.quantity, 0),
+    [checkoutItems]
+  );
+
+  const activePromoDiscount = isBuyNowMode ? 0 : promoDiscount;
+  const activePromoCode = isBuyNowMode ? '' : promoCode;
+  const activeCoinsDiscount = isBuyNowMode ? 0 : coinsDiscount;
+
+  const shippingFee = calculateRegionShippingFee(shippingRegion, subtotal);
+  const effectiveCoinsDiscount = Math.min(
+    activeCoinsDiscount,
+    Math.max(0, subtotal + shippingFee - activePromoDiscount)
+  );
+  const finalTotal = Math.max(
+    0,
+    subtotal + shippingFee - activePromoDiscount - effectiveCoinsDiscount
+  );
+
+  const handleGateGoogleLogin = async () => {
+    setAuthError('');
+    setGoogleLoading(true);
+    try {
+      const target = isBuyNowMode ? '/checkout?mode=buynow' : '/checkout';
+      sessionStorage.setItem('petosory_post_auth_redirect', target);
+      await authService.signInWithGoogleOAuth();
+    } catch (err) {
+      setAuthError(err.message || 'Không thể kết nối Google lúc này.');
+      setGoogleLoading(false);
+    }
+  };
+
+  const finalizePostOrderSuccess = (createdOrder) => {
+    justSubmittedRef.current = true;
+    if (effectiveCoinsDiscount > 0) {
+      spendStreakCoins(user, Math.ceil(effectiveCoinsDiscount / COIN_VALUE_VND));
+    }
+    if (activePromoCode) {
+      markUserVoucherUsed(user, activePromoCode, createdOrder?.id || null);
+    }
+    if (isBuyNowMode) {
+      clearBuyNow();
+    } else {
+      // TC06: Remove ONLY purchased items, leaving unchecked items in cart!
+      removeItemsByIds(checkoutItems.map((i) => i.id));
+    }
+    try {
+      sessionStorage.setItem(COMPLETED_CHECKOUT_KEY, createdOrder.id);
+    } catch {
+      // ignore
+    }
+    // TC25: replace: true prevents Back button from returning to submitted checkout form
+    navigate(`/orders/${createdOrder.id}?new=true`, { replace: true });
+  };
+
+  if (authLoading) {
+    return (
+      <div className="max-w-xl mx-auto px-4 py-24 text-center">
+        <Loader2 className="w-7 h-7 animate-spin text-orange-500 mx-auto" />
+      </div>
+    );
+  }
+
+  // Block Guest direct access to /checkout — require login or registration first
+  if (!isAuthenticated) {
+    return (
+      <div className="max-w-lg mx-auto px-4 py-16">
+        <div className="bg-white dark:bg-slate-800 p-8 rounded-3xl border border-slate-100 dark:border-slate-700 shadow-xl text-center space-y-5">
+          <div className="w-14 h-14 rounded-2xl bg-orange-100 dark:bg-orange-500/20 text-orange-600 dark:text-orange-400 flex items-center justify-center mx-auto">
+            <Lock className="w-7 h-7" aria-hidden="true" />
+          </div>
+
+          <div className="space-y-1.5">
+            <h1 className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white">
+              Đăng nhập để thanh toán đơn hàng
+            </h1>
+            <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 leading-relaxed">
+              Vui lòng đăng nhập hoặc đăng ký tài khoản để gắn đơn hàng vào hồ sơ của bạn, theo dõi
+              vận đơn và sử dụng <strong>Pet Xu / Voucher cá nhân</strong>. Giỏ hàng hiện tại vẫn được giữ nguyên.
+            </p>
+          </div>
+
+          {authError && <p className="text-xs text-rose-500 font-semibold">{authError}</p>}
+
+          <div className="space-y-3 pt-1">
+            <button
+              type="button"
+              disabled={googleLoading}
+              onClick={handleGateGoogleLogin}
+              className="w-full min-h-[48px] py-3 px-4 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white hover:bg-slate-50 dark:bg-slate-700/70 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 text-xs sm:text-sm font-bold flex items-center justify-center gap-2.5 transition-all cursor-pointer disabled:opacity-70"
+            >
+              {googleLoading ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin text-orange-500" />
+                  <span>Đang chuyển tới Google...</span>
+                </>
+              ) : (
+                <>
+                  <svg className="w-5 h-5 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                    <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" />
+                    <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" />
+                    <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z" />
+                    <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z" />
+                  </svg>
+                  <span>Đăng nhập nhanh bằng Google</span>
+                </>
+              )}
+            </button>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <Button
+                type="button"
+                variant="primary"
+                size="md"
+                icon={LogIn}
+                onClick={() =>
+                  navigate('/login', {
+                    state: {
+                      from: isBuyNowMode ? '/checkout?mode=buynow' : '/checkout',
+                      reason: 'checkout',
+                    },
+                  })
+                }
+              >
+                Đăng nhập
+              </Button>
+              <Button
+                type="button"
+                variant="secondary"
+                size="md"
+                icon={UserPlus}
+                onClick={() =>
+                  navigate('/register', {
+                    state: {
+                      from: isBuyNowMode ? '/checkout?mode=buynow' : '/checkout',
+                      reason: 'checkout',
+                    },
+                  })
+                }
+              >
+                Đăng ký mới
+              </Button>
+            </div>
+          </div>
+
+          <Link
+            to="/cart"
+            className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-500 hover:text-orange-600 pt-2"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" /> Quay lại giỏ hàng
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
+  if (checkoutItems.length === 0 && !pendingPaymentOrder) {
     return (
       <div className="max-w-xl mx-auto px-4 py-20 text-center space-y-4">
-        <h2 className="text-xl font-bold">Giỏ hàng của bạn đang trống!</h2>
+        <h2 className="text-xl font-bold">Không có sản phẩm nào để thanh toán!</h2>
         <Link to="/shop">
           <Button variant="primary" size="md">
             Quay lại mua sắm
@@ -54,52 +292,291 @@ export const CheckoutPage = () => {
     if (errors[field]) {
       setErrors((prev) => ({ ...prev, [field]: null }));
     }
+    if (checkoutError) setCheckoutError(null);
   };
 
-  const handleSubmitOrder = async (e) => {
-    e.preventDefault();
+  const executeOrderCreation = async ({ confirmPriceChange = false } = {}) => {
+    // TC23: Synchronous double-click / spam-click guard
+    if (submitLockRef.current) return;
+
     const validation = validateCheckoutForm(formData);
     if (!validation.isValid) {
       setErrors(validation.errors);
       return;
     }
 
+    // TC24: Explicit offline check — never auto-retry on reconnect
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      setCheckoutError({
+        code: 'NETWORK_OFFLINE',
+        message: 'Mất kết nối mạng! Không thể gửi đơn hàng. Khi có mạng lại, vui lòng tự bấm Đặt hàng lại.',
+      });
+      return;
+    }
+
+    // Guard against expired (outdated) or already-used personal user vouchers right before Checkout submit
+    if (activePromoCode) {
+      const userVchCheck = validateUserVoucher(user, activePromoCode);
+      if (userVchCheck.found && !userVchCheck.valid) {
+        setCheckoutError({
+          code: userVchCheck.code,
+          message: userVchCheck.message,
+        });
+        return;
+      }
+    }
+
+    submitLockRef.current = true;
     setSubmitting(true);
+    setCheckoutError(null);
+
     try {
       const createdOrder = await orderService.createOrder({
-        items,
+        items: checkoutItems,
         receiver: formData,
         paymentMethod,
-        discountAmount: promoDiscount + (coinsDiscount || 0),
+        shippingRegion,
+        voucherCode: activePromoCode,
+        coinsDiscount: effectiveCoinsDiscount,
+        discountAmount: activePromoDiscount + effectiveCoinsDiscount,
         shippingFee,
+        customerId: user?.id || null,
+        customerEmail: user?.email || null,
+        idempotencyKey: idempotencyKeyRef.current,
+        confirmPriceChange,
       });
 
-      if (coinsDiscount > 0) {
-        spendStreakCoins(user, Math.ceil(coinsDiscount / COIN_VALUE_VND));
-      }
+      setPriceChangePrompt(null);
 
-      clearCart();
-      navigate(`/orders/${createdOrder.id}?new=true`);
+      // TC20/21/22: Online payment opens interactive gateway modal before completion
+      if (paymentMethod !== 'COD' && createdOrder.status === 'PENDING_PAYMENT') {
+        setPendingPaymentOrder(createdOrder);
+        setPaymentError('');
+      } else {
+        finalizePostOrderSuccess(createdOrder);
+      }
     } catch (err) {
-      alert(err.message || 'Lỗi khi tạo đơn hàng');
+      const code = err?.code || 'ERROR';
+      const data = err?.data || {};
+
+      // TC13: Price changed between Checkout load and Submit
+      if (code === 'PRICE_CHANGED' && Array.isArray(data.changedItems)) {
+        const nextPriceMap = {};
+        data.changedItems.forEach((ci) => {
+          nextPriceMap[ci.id] = ci.newPrice;
+        });
+        updateItemPrices(nextPriceMap);
+        setPriceChangePrompt({
+          message: err.message,
+          changedItems: data.changedItems,
+        });
+        // Rotate idempotency key so confirmed resubmit creates a fresh transaction
+        idempotencyKeyRef.current = generateIdempotencyKey();
+      } else if (code === 'TOKEN_EXPIRED' || code === 'TOKEN_INVALID' || code === 'ACCOUNT_BANNED') {
+        // TC29: Preserve cart & prompt re-login on expired session or banned account
+        setCheckoutError({
+          code,
+          message: err.message,
+          requireRelogin: true,
+        });
+      } else {
+        if (data.errors) setErrors(data.errors);
+        setCheckoutError({
+          code,
+          message: err.message || 'Không thể tạo đơn hàng lúc này',
+        });
+      }
     } finally {
       setSubmitting(false);
+      submitLockRef.current = false;
+    }
+  };
+
+  const handleSubmitOrder = (e) => {
+    e.preventDefault();
+    executeOrderCreation({ confirmPriceChange: false });
+  };
+
+  // TC20: Online Payment Webhook Success
+  const handlePaymentSuccess = async () => {
+    if (!pendingPaymentOrder) return;
+    setPaymentBusy(true);
+    setPaymentError('');
+    try {
+      const res = await orderService.sendPaymentWebhook({
+        orderId: pendingPaymentOrder.id,
+        status: 'SUCCESS',
+        gateway: pendingPaymentOrder.paymentMethod,
+      });
+      const paidOrder = res?.order || pendingPaymentOrder;
+      setPendingPaymentOrder(null);
+      finalizePostOrderSuccess(paidOrder);
+    } catch (err) {
+      setPaymentError(err.message || 'Lỗi xác nhận thanh toán');
+    } finally {
+      setPaymentBusy(false);
+    }
+  };
+
+  // TC22: Online Payment Failure (allows retry or switching to COD without losing order)
+  const handlePaymentFailure = async () => {
+    if (!pendingPaymentOrder) return;
+    setPaymentBusy(true);
+    try {
+      const res = await orderService.sendPaymentWebhook({
+        orderId: pendingPaymentOrder.id,
+        status: 'FAILED',
+        gateway: pendingPaymentOrder.paymentMethod,
+        failureReason: 'Thẻ không đủ số dư hoặc sai mã OTP',
+      });
+      if (res?.order) setPendingPaymentOrder(res.order);
+      setPaymentError(
+        res?.message || 'Thanh toán thất bại (Thẻ không đủ số dư / Sai OTP). Bạn có thể thử lại hoặc chuyển sang COD.'
+      );
+    } catch (err) {
+      setPaymentError(err.message || 'Thanh toán thất bại');
+    } finally {
+      setPaymentBusy(false);
+    }
+  };
+
+  // TC22: Switch failed online payment order to COD without losing order data
+  const handleSwitchFailedToCod = async () => {
+    if (!pendingPaymentOrder) return;
+    setPaymentBusy(true);
+    try {
+      const updated = await orderService.switchOrderToCod(pendingPaymentOrder.id);
+      setPendingPaymentOrder(null);
+      finalizePostOrderSuccess(updated);
+    } catch (err) {
+      setPaymentError(err.message || 'Không thể chuyển sang COD');
+    } finally {
+      setPaymentBusy(false);
+    }
+  };
+
+  // TC21: Cancel / Abandon Online Payment -> releases reserved stock cleanly
+  const handlePaymentCancel = async () => {
+    if (!pendingPaymentOrder) return;
+    setPaymentBusy(true);
+    try {
+      await orderService.sendPaymentWebhook({
+        orderId: pendingPaymentOrder.id,
+        status: 'CANCELLED',
+        gateway: pendingPaymentOrder.paymentMethod,
+      });
+      setPendingPaymentOrder(null);
+      idempotencyKeyRef.current = generateIdempotencyKey();
+      setCheckoutError({
+        code: 'PAYMENT_CANCELLED',
+        message: 'Bạn đã hủy giao dịch thanh toán online. Hệ thống đã hủy giữ chỗ và hoàn trả lại tồn kho.',
+      });
+    } catch (err) {
+      setPaymentError(err.message || 'Không thể hủy giao dịch');
+    } finally {
+      setPaymentBusy(false);
     }
   };
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
       {/* Breadcrumb */}
       <nav className="flex items-center gap-2 text-xs text-slate-500">
         <Link to="/cart" className="hover:text-orange-600 flex items-center gap-1">
           <ArrowLeft className="w-3.5 h-3.5" /> Quay lại giỏ hàng
         </Link>
         <ChevronRight className="w-3.5 h-3.5" />
-        <span className="text-slate-800 dark:text-white font-medium">Thanh toán & Đặt hàng</span>
+        <span className="text-slate-800 dark:text-white font-medium">
+          {isBuyNowMode ? 'Mua ngay & Thanh toán' : 'Thanh toán & Đặt hàng'}
+        </span>
       </nav>
 
-      <form onSubmit={handleSubmitOrder} className="grid grid-cols-1 lg:grid-cols-12 gap-8">
-        {/* Left: Receiver Information & Payment Method (Use case: Enter Receiver Information) */}
+      {/* TC13: Price Changed Confirmation Banner */}
+      {priceChangePrompt && (
+        <div
+          role="alert"
+          data-testid="price-changed-alert"
+          className="p-4 rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-700 text-xs text-amber-900 dark:text-amber-200 space-y-3"
+        >
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+            <div className="space-y-1">
+              <p className="text-sm font-black">Giá sản phẩm vừa thay đổi!</p>
+              <p>{priceChangePrompt.message}</p>
+              <ul className="list-disc pl-5 space-y-0.5 pt-1 font-semibold">
+                {priceChangePrompt.changedItems.map((ci) => (
+                  <li key={ci.id}>
+                    {ci.name}: <span className="line-through opacity-70">{formatCurrency(ci.oldPrice)}</span> →{' '}
+                    <span className="text-orange-700 dark:text-amber-300 font-black">
+                      {formatCurrency(ci.newPrice)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-2 pl-7">
+            <Button
+              type="button"
+              variant="primary"
+              size="sm"
+              data-testid="confirm-new-price-btn"
+              loading={submitting}
+              onClick={() => executeOrderCreation({ confirmPriceChange: true })}
+            >
+              Xác nhận giá mới &amp; Đặt hàng ({formatCurrency(finalTotal)})
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setPriceChangePrompt(null)}
+            >
+              Hủy
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {/* General / Stock / Offline / Auth-Ban Alert Banner */}
+      {checkoutError && (
+        <div
+          role="alert"
+          data-testid="checkout-error-alert"
+          className="p-4 rounded-2xl bg-rose-50 dark:bg-rose-950/40 border border-rose-300 dark:border-rose-800 text-xs sm:text-sm text-rose-800 dark:text-rose-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+        >
+          <div className="flex items-start gap-2.5 font-semibold">
+            {checkoutError.code === 'NETWORK_OFFLINE' || checkoutError.code === 'NETWORK_ERROR' ? (
+              <WifiOff className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
+            ) : (
+              <AlertTriangle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
+            )}
+            <span>{checkoutError.message}</span>
+          </div>
+
+          {checkoutError.requireRelogin && (
+            <Button
+              type="button"
+              variant="primary"
+              size="sm"
+              data-testid="relogin-btn"
+              onClick={async () => {
+                await logout();
+                navigate('/login', { state: { from: '/checkout', reason: 'checkout' } });
+              }}
+            >
+              Đăng nhập lại
+            </Button>
+          )}
+        </div>
+      )}
+
+      <form
+        noValidate
+        onSubmit={handleSubmitOrder}
+        className="grid grid-cols-1 lg:grid-cols-12 gap-8"
+      >
+        {/* Left: Receiver Information & Payment Method */}
         <div className="lg:col-span-7 space-y-6">
           {/* Receiver Information Card */}
           <div className="bg-white dark:bg-slate-800 p-6 rounded-2xl border border-slate-100 dark:border-slate-700 shadow-xs space-y-4">
@@ -114,6 +591,8 @@ export const CheckoutPage = () => {
               <Input
                 label="Họ và tên người nhận"
                 required
+                maxLength={100}
+                data-testid="checkout-fullname"
                 value={formData.fullName}
                 onChange={(e) => handleChange('fullName', e.target.value)}
                 error={errors.fullName}
@@ -123,15 +602,40 @@ export const CheckoutPage = () => {
               <Input
                 label="Số điện thoại liên lạc"
                 required
+                maxLength={20}
+                data-testid="checkout-phone"
                 value={formData.phone}
                 onChange={(e) => handleChange('phone', e.target.value)}
                 error={errors.phone}
                 placeholder="VD: 0912 345 678"
               />
 
+              {/* TC16: Region selector recalculating shipping fee live */}
+              <div>
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5 flex items-center gap-1.5">
+                  <MapPin className="w-3.5 h-3.5 text-orange-500" />
+                  <span>Khu vực giao hàng (tính phí vận chuyển):</span>
+                </label>
+                <select
+                  data-testid="shipping-region-select"
+                  value={shippingRegion}
+                  onChange={(e) => setShippingRegion(e.target.value)}
+                  className="w-full text-xs font-semibold p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-orange-500 cursor-pointer"
+                >
+                  {SHIPPING_REGIONS.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.label} — {formatCurrency(r.fee)}
+                      {r.freeThreshold ? ` (Miễn phí từ ${formatCurrency(r.freeThreshold)})` : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
               <Input
                 label="Địa chỉ giao hàng chi tiết"
                 required
+                maxLength={300}
+                data-testid="checkout-address"
                 value={formData.address}
                 onChange={(e) => handleChange('address', e.target.value)}
                 error={errors.address}
@@ -139,16 +643,26 @@ export const CheckoutPage = () => {
               />
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
-                  Ghi chú giao hàng (Tùy chọn):
-                </label>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
+                    Ghi chú giao hàng (Tùy chọn, tối đa 500 ký tự):
+                  </label>
+                  <span className="text-[11px] text-slate-400 tabular-nums">
+                    {formData.note.length}/500
+                  </span>
+                </div>
                 <textarea
                   rows={2}
+                  maxLength={500}
+                  data-testid="checkout-note"
                   value={formData.note}
                   onChange={(e) => handleChange('note', e.target.value)}
                   placeholder="VD: Giao trước 17h, gọi trước khi đến..."
                   className="w-full text-xs p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-orange-500"
                 />
+                {errors.note && (
+                  <p className="text-xs text-rose-500 font-medium mt-1">{errors.note}</p>
+                )}
               </div>
             </div>
           </div>
@@ -191,6 +705,7 @@ export const CheckoutPage = () => {
                 return (
                   <label
                     key={m.id}
+                    data-testid={`payment-option-${m.id}`}
                     className={`flex items-start gap-3 p-3.5 rounded-xl border cursor-pointer transition-all ${
                       isSelected
                         ? 'border-orange-500 bg-orange-50/50 dark:bg-orange-950/20 ring-1 ring-orange-500'
@@ -221,17 +736,26 @@ export const CheckoutPage = () => {
           </div>
         </div>
 
-        {/* Right: Order Summary (Submit Order use case) */}
+        {/* Right: Order Summary */}
         <div className="lg:col-span-5 space-y-6">
           <div className="bg-white dark:bg-slate-800 p-6 rounded-2xl border border-slate-100 dark:border-slate-700 shadow-xs space-y-4 sticky top-24">
             <h4 className="text-base font-bold text-slate-900 dark:text-white">
-              Đơn hàng của bạn ({items.length} món)
+              {isBuyNowMode
+                ? `Đơn Mua ngay (${checkoutItems.length} sản phẩm)`
+                : `Đơn hàng của bạn (${checkoutItems.length} món)`}
             </h4>
 
             {/* Items mini list */}
-            <div className="divide-y divide-slate-100 dark:divide-slate-700 max-h-60 overflow-y-auto pr-1">
-              {items.map((item) => (
-                <div key={item.id} className="py-2.5 flex items-center gap-3">
+            <div
+              data-testid="checkout-items-list"
+              className="divide-y divide-slate-100 dark:divide-slate-700 max-h-60 overflow-y-auto pr-1"
+            >
+              {checkoutItems.map((item) => (
+                <div
+                  key={item.id}
+                  data-testid={`checkout-item-${item.id}`}
+                  className="py-2.5 flex items-center gap-3"
+                >
                   <img
                     src={item.image}
                     alt={item.name}
@@ -245,7 +769,7 @@ export const CheckoutPage = () => {
                       SL: {item.quantity} x {formatCurrency(item.price)}
                     </p>
                   </div>
-                  <span className="text-xs font-bold text-slate-800 dark:text-white">
+                  <span className="text-xs font-bold text-slate-800 dark:text-white tabular-nums">
                     {formatCurrency(item.price * item.quantity)}
                   </span>
                 </div>
@@ -256,43 +780,56 @@ export const CheckoutPage = () => {
             <div className="border-t border-slate-100 dark:border-slate-700 pt-3 space-y-2 text-xs">
               <div className="flex justify-between text-slate-500">
                 <span>Tiền hàng:</span>
-                <span className="font-semibold text-slate-800 dark:text-white">
+                <span
+                  data-testid="checkout-subtotal"
+                  className="font-semibold text-slate-800 dark:text-white tabular-nums"
+                >
                   {formatCurrency(subtotal)}
                 </span>
               </div>
               <div className="flex justify-between text-slate-500">
-                <span>Phí vận chuyển toàn quốc:</span>
-                <span className="font-semibold text-slate-800 dark:text-white">
+                <span>Phí vận chuyển:</span>
+                <span
+                  data-testid="checkout-shipping"
+                  className="font-semibold text-slate-800 dark:text-white tabular-nums"
+                >
                   {shippingFee === 0 ? 'Miễn phí' : formatCurrency(shippingFee)}
                 </span>
               </div>
-              {promoDiscount > 0 && (
+              {activePromoDiscount > 0 && (
                 <div className="flex justify-between text-emerald-600 font-semibold">
-                  <span>Giảm giá voucher:</span>
-                  <span>-{formatCurrency(promoDiscount)}</span>
+                  <span>Giảm giá voucher ({activePromoCode}):</span>
+                  <span data-testid="checkout-discount">-{formatCurrency(activePromoDiscount)}</span>
                 </div>
               )}
-              {coinsDiscount > 0 && (
+              {effectiveCoinsDiscount > 0 && (
                 <div className="flex justify-between text-amber-600 dark:text-amber-400 font-semibold">
                   <span>Giảm từ Pet Xu:</span>
-                  <span>-{formatCurrency(coinsDiscount)}</span>
+                  <span>-{formatCurrency(effectiveCoinsDiscount)}</span>
                 </div>
               )}
               <div className="border-t border-slate-100 dark:border-slate-700 pt-3 flex justify-between items-baseline">
-                <span className="text-sm font-bold text-slate-900 dark:text-white">Tổng thanh toán:</span>
-                <span className="text-2xl font-black text-orange-600">
+                <span className="text-sm font-bold text-slate-900 dark:text-white">
+                  Tổng thanh toán:
+                </span>
+                <span
+                  data-testid="checkout-total"
+                  className="text-2xl font-black text-orange-600 tabular-nums"
+                >
                   {formatCurrency(finalTotal)}
                 </span>
               </div>
             </div>
 
-            {/* Submit button (Use case: Submit Order) */}
+            {/* Submit button */}
             <Button
               type="submit"
               variant="primary"
               size="lg"
+              data-testid="submit-order-btn"
               className="w-full text-base font-bold shadow-md shadow-orange-500/25"
               loading={submitting}
+              disabled={submitting}
             >
               Đặt hàng ngay ({formatCurrency(finalTotal)})
             </Button>
@@ -303,7 +840,95 @@ export const CheckoutPage = () => {
           </div>
         </div>
       </form>
+
+      {/* TC20, TC21, TC22: Interactive Online Payment Gateway Modal */}
+      <Modal
+        isOpen={Boolean(pendingPaymentOrder)}
+        onClose={handlePaymentCancel}
+        title={`Cổng thanh toán ${pendingPaymentOrder?.paymentMethod || 'Online'}`}
+        size="sm"
+      >
+        {pendingPaymentOrder && (
+          <div data-testid="payment-gateway-modal" className="space-y-4">
+            <div className="p-4 rounded-2xl bg-sky-50 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-800 text-center space-y-1">
+              <p className="text-xs font-bold text-sky-700 dark:text-sky-300">
+                Mã đơn hàng #{pendingPaymentOrder.id} • Đang giữ chỗ tồn kho (15 phút)
+              </p>
+              <p className="text-2xl font-black text-slate-900 dark:text-white tabular-nums">
+                {formatCurrency(pendingPaymentOrder.totalAmount)}
+              </p>
+            </div>
+
+            {paymentError && (
+              <div
+                role="alert"
+                data-testid="payment-failed-alert"
+                className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-xs font-bold text-rose-700 dark:text-rose-300 space-y-2"
+              >
+                <p>{paymentError}</p>
+                <div className="flex flex-wrap gap-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={paymentBusy}
+                    data-testid="pay-retry-btn"
+                    onClick={handlePaymentSuccess}
+                    className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" /> Thử thanh toán lại
+                  </button>
+                  <button
+                    type="button"
+                    disabled={paymentBusy}
+                    data-testid="pay-switch-cod-btn"
+                    onClick={handleSwitchFailedToCod}
+                    className="px-3 py-1.5 rounded-lg bg-orange-500 text-white text-xs font-bold cursor-pointer"
+                  >
+                    Đổi sang COD (Giữ nguyên đơn)
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div className="space-y-2.5">
+              <Button
+                type="button"
+                variant="primary"
+                size="md"
+                className="w-full bg-emerald-600 hover:bg-emerald-700"
+                data-testid="pay-success-btn"
+                loading={paymentBusy}
+                onClick={handlePaymentSuccess}
+              >
+                Xác nhận Thanh toán Thành công (Webhook)
+              </Button>
+
+              <Button
+                type="button"
+                variant="outline"
+                size="md"
+                className="w-full text-rose-600 border-rose-200 hover:bg-rose-50"
+                data-testid="pay-fail-btn"
+                disabled={paymentBusy}
+                onClick={handlePaymentFailure}
+              >
+                Giả lập Thanh toán Thất bại (Sai OTP / Hết số dư)
+              </Button>
+
+              <button
+                type="button"
+                disabled={paymentBusy}
+                data-testid="pay-cancel-btn"
+                onClick={handlePaymentCancel}
+                className="w-full py-2 text-xs font-bold text-slate-500 hover:text-rose-600 cursor-pointer"
+              >
+                Hủy giao dịch &amp; Hoàn lại tồn kho
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
     </div>
   );
 };
+
 export default CheckoutPage;

@@ -3,7 +3,79 @@ import { supabase, isSupabaseConfigured } from './supabaseClient';
 
 const STORAGE_PREFIX = 'petosory_login_streak_v3_';
 const LEGACY_V2_PREFIX = 'petosory_login_streak_v2_';
+const STREAK_CONFIG_KEY = 'petosory_streak_reward_config_v1';
 export const COIN_VALUE_VND = 10;
+export const DEFAULT_VOUCHER_TTL_DAYS = 14;
+
+export const computeVoucherExpiryIso = (fromDate = new Date(), ttlDays = DEFAULT_VOUCHER_TTL_DAYS) => {
+  const baseMs = fromDate instanceof Date ? fromDate.getTime() : new Date(fromDate).getTime();
+  const safeBase = Number.isNaN(baseMs) ? Date.now() : baseMs;
+  return new Date(safeBase + ttlDays * 24 * 60 * 60 * 1000).toISOString();
+};
+
+export const formatVoucherDateVi = (isoOrYmd) => {
+  if (!isoOrYmd) return '';
+  const d = new Date(isoOrYmd);
+  if (Number.isNaN(d.getTime())) return String(isoOrYmd);
+  return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(
+    2,
+    '0'
+  )}/${d.getFullYear()}`;
+};
+
+export const normalizeAndExpireVouchers = (rawVouchers = [], nowMs = Date.now()) => {
+  if (!Array.isArray(rawVouchers) || rawVouchers.length === 0) {
+    return { vouchers: [], changed: false };
+  }
+  let changed = false;
+  const normalized = rawVouchers.map((v, idx) => {
+    const earnedIso = (() => {
+      if (v.earnedAt && String(v.earnedAt).includes('T')) return v.earnedAt;
+      if (v.earnedAt && /^\d{4}-\d{2}-\d{2}$/.test(String(v.earnedAt))) {
+        return new Date(`${v.earnedAt}T00:00:00+07:00`).toISOString();
+      }
+      return new Date().toISOString();
+    })();
+
+    const expiresIso = v.expiresAt || v.expires_at || computeVoucherExpiryIso(earnedIso);
+    const expMs = new Date(expiresIso).getTime();
+    let status = v.status || 'active';
+    if (!['active', 'used', 'outdated'].includes(status)) {
+      status = 'active';
+    }
+
+    if (status === 'active' && !Number.isNaN(expMs) && expMs <= nowMs) {
+      status = 'outdated';
+      changed = true;
+    }
+
+    const id = v.id || `uvch-${v.code || 'code'}-${idx}-${earnedIso.slice(0, 10)}`;
+    if (!v.id || !v.expiresAt || v.status !== status) {
+      changed = true;
+    }
+
+    return {
+      ...v,
+      id,
+      code: String(v.code || '').trim().toUpperCase(),
+      earnedAt: earnedIso,
+      expiresAt: expiresIso,
+      status,
+      usedAt: v.usedAt || v.used_at || null,
+      usedOrderId: v.usedOrderId || v.used_order_id || null,
+    };
+  });
+
+  // Sort: active first (soonest expiry first), then used, then outdated
+  const rank = { active: 0, used: 1, outdated: 2 };
+  normalized.sort((a, b) => {
+    const diff = (rank[a.status] ?? 9) - (rank[b.status] ?? 9);
+    if (diff !== 0) return diff;
+    return new Date(b.earnedAt).getTime() - new Date(a.earnedAt).getTime();
+  });
+
+  return { vouchers: normalized, changed };
+};
 
 /**
  * Flame visual evolution tiers based on consecutive login streak milestones
@@ -237,9 +309,93 @@ const formatCompactXu = (coins) => {
   return `+${coins} Xu`;
 };
 
+const DEFAULT_WEEKLY_TIER_CONFIG = WEEKLY_TIER_CONFIG;
+
+const getActiveTierConfig = () => {
+  const saved = storage.get(STREAK_CONFIG_KEY, null);
+  if (!saved || !saved.tiers) return DEFAULT_WEEKLY_TIER_CONFIG;
+  return {
+    1: { ...DEFAULT_WEEKLY_TIER_CONFIG[1], ...(saved.tiers[1] || {}) },
+    2: { ...DEFAULT_WEEKLY_TIER_CONFIG[2], ...(saved.tiers[2] || {}) },
+    3: { ...DEFAULT_WEEKLY_TIER_CONFIG[3], ...(saved.tiers[3] || {}) },
+  };
+};
+
+export const getStreakRewardConfig = () => {
+  const saved = storage.get(STREAK_CONFIG_KEY, null);
+  return {
+    coinValueVnd: Number(saved?.coinValueVnd) > 0 ? Number(saved.coinValueVnd) : COIN_VALUE_VND,
+    tiers: getActiveTierConfig(),
+    updatedAt: saved?.updatedAt || null,
+  };
+};
+
+export const saveStreakRewardConfig = ({ coinValueVnd = COIN_VALUE_VND, tiers }) => {
+  const safeCoinValue = Math.max(1, Math.min(1000, Math.floor(Number(coinValueVnd) || COIN_VALUE_VND)));
+  const active = getActiveTierConfig();
+  const nextTiers = {};
+
+  for (const tierKey of [1, 2, 3]) {
+    const incoming = tiers?.[tierKey] || active[tierKey];
+    const coinsByDay = (incoming.coinsByDay || active[tierKey].coinsByDay).map((c) =>
+      Math.max(1, Math.min(5000, Math.floor(Number(c) || 10)))
+    );
+    const vouchersByDay = {};
+    for (const dayKey of [3, 5, 7]) {
+      const baseV = active[tierKey].vouchersByDay[dayKey];
+      const incV = incoming.vouchersByDay?.[dayKey] || baseV;
+      const discount = Math.max(5000, Math.min(500000, Math.floor(Number(incV.discount) || baseV.discount)));
+      const code =
+        String(incV.code || baseV.code)
+          .trim()
+          .toUpperCase()
+          .replace(/[^A-Z0-9_-]/g, '') || baseV.code;
+      const kLabel = `${Math.round(discount / 1000)}K`;
+      vouchersByDay[dayKey] = {
+        ...baseV,
+        code,
+        discount,
+        title:
+          dayKey === 7
+            ? `Siêu Voucher ${discount.toLocaleString('vi-VN')}₫`
+            : `Voucher Giảm ${discount.toLocaleString('vi-VN')}₫`,
+        shortLabel: dayKey === 7 ? `VIP ${kLabel}` : `Mã ${kLabel}`,
+      };
+    }
+
+    nextTiers[tierKey] = {
+      ...DEFAULT_WEEKLY_TIER_CONFIG[tierKey],
+      coinsByDay,
+      vouchersByDay,
+    };
+  }
+
+  const payload = {
+    coinValueVnd: safeCoinValue,
+    tiers: nextTiers,
+    updatedAt: new Date().toLocaleString('vi-VN'),
+  };
+  storage.set(STREAK_CONFIG_KEY, payload);
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('petosory:streak-config-updated', { detail: payload }));
+    window.dispatchEvent(new CustomEvent('petosory:streak-updated', { detail: { configChanged: true } }));
+  }
+  return payload;
+};
+
+export const resetStreakRewardConfig = () => {
+  storage.remove(STREAK_CONFIG_KEY);
+  const defaults = getStreakRewardConfig();
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('petosory:streak-config-updated', { detail: defaults }));
+    window.dispatchEvent(new CustomEvent('petosory:streak-updated', { detail: { configChanged: true } }));
+  }
+  return defaults;
+};
+
 export const getRewardsForWeek = (weekNumber = 1) => {
   const tierKey = weekNumber >= 3 ? 3 : weekNumber === 2 ? 2 : 1;
-  const cfg = WEEKLY_TIER_CONFIG[tierKey];
+  const cfg = getActiveTierConfig()[tierKey];
 
   return cfg.coinsByDay.map((coins, idx) => {
     const day = idx + 1;
@@ -269,7 +425,7 @@ export const getRewardsForWeek = (weekNumber = 1) => {
 
 export const getWeekMeta = (weekNumber = 1) => {
   const tierKey = weekNumber >= 3 ? 3 : weekNumber === 2 ? 2 : 1;
-  const cfg = WEEKLY_TIER_CONFIG[tierKey];
+  const cfg = getActiveTierConfig()[tierKey];
   return {
     weekNumber,
     weekTier: cfg.weekTier,
@@ -344,11 +500,81 @@ const mapDbRowToRaw = (row) => ({
   lastCheckInDate: row.last_check_in_date || null,
 });
 
+const syncUserVouchersToTable = async (userOrKey, vouchers = []) => {
+  const userKey = resolveStreakUserKey(userOrKey);
+  if (!isSupabaseConfigured || !userKey || userKey === 'guest' || !Array.isArray(vouchers) || vouchers.length === 0) {
+    return;
+  }
+  const userObj = typeof userOrKey === 'object' && userOrKey ? userOrKey : null;
+  const userEmail = userObj?.email
+    ? String(userObj.email).trim().toLowerCase()
+    : userKey.includes('@')
+    ? userKey
+    : null;
+
+  const rows = vouchers.map((v) => ({
+    id: v.id,
+    user_key: userKey,
+    user_id: userObj?.id ? String(userObj.id) : null,
+    user_email: userEmail,
+    code: v.code,
+    title: v.title || `Voucher ${v.code}`,
+    description: v.desc || v.description || '',
+    discount: Number(v.discount) || 0,
+    status: v.status || 'active',
+    earned_at: v.earnedAt || new Date().toISOString(),
+    expires_at: v.expiresAt || computeVoucherExpiryIso(),
+    used_at: v.usedAt || null,
+    used_order_id: v.usedOrderId || null,
+    day_unlocked: v.dayUnlocked || null,
+    week_unlocked: v.weekUnlocked || null,
+    updated_at: new Date().toISOString(),
+  }));
+
+  try {
+    const { error } = await supabase.from('user_vouchers').upsert(rows, { onConflict: 'id' });
+    if (error && !String(error.message || '').includes('does not exist')) {
+      console.warn('[UserVouchers] Supabase upsert warning:', error.message);
+    }
+  } catch (err) {
+    console.warn('[UserVouchers] Supabase sync skipped:', err?.message || err);
+  }
+};
+
+const fetchUserVouchersFromTable = async (userKey) => {
+  if (!isSupabaseConfigured || !userKey || userKey === 'guest') return null;
+  try {
+    const { data, error } = await supabase
+      .from('user_vouchers')
+      .select('*')
+      .eq('user_key', userKey);
+    if (error || !Array.isArray(data) || data.length === 0) return null;
+    return data.map((row) => ({
+      id: row.id,
+      code: row.code,
+      title: row.title,
+      desc: row.description || '',
+      discount: Number(row.discount) || 0,
+      status: row.status || 'active',
+      earnedAt: row.earned_at,
+      expiresAt: row.expires_at,
+      usedAt: row.used_at || null,
+      usedOrderId: row.used_order_id || null,
+      dayUnlocked: row.day_unlocked || 3,
+      weekUnlocked: row.week_unlocked || 1,
+      quantity: 1,
+    }));
+  } catch {
+    return null;
+  }
+};
+
 const pushStreakToCloud = async (userOrKey, rawState) => {
   const userKey = resolveStreakUserKey(userOrKey);
   if (!isSupabaseConfigured || !userKey || userKey === 'guest') return;
 
   const userObj = typeof userOrKey === 'object' && userOrKey ? userOrKey : null;
+  const { vouchers: normalizedVouchers } = normalizeAndExpireVouchers(rawState.vouchers || []);
   try {
     const { error } = await supabase.from('user_streaks').upsert(
       {
@@ -362,7 +588,7 @@ const pushStreakToCloud = async (userOrKey, rawState) => {
         current_streak: rawState.currentStreak || 0,
         total_check_ins: rawState.totalCheckIns || 0,
         coins: rawState.coins || 0,
-        vouchers: Array.isArray(rawState.vouchers) ? rawState.vouchers : [],
+        vouchers: normalizedVouchers,
         last_check_in_date: rawState.lastCheckInDate || null,
         updated_at: new Date().toISOString(),
       },
@@ -371,6 +597,7 @@ const pushStreakToCloud = async (userOrKey, rawState) => {
     if (error) {
       console.warn('Supabase user_streaks upsert warning:', error.message);
     }
+    await syncUserVouchersToTable(userOrKey, normalizedVouchers);
   } catch (err) {
     console.warn('Supabase user_streaks sync skipped:', err?.message || err);
   }
@@ -401,9 +628,16 @@ export const syncStreakFromCloud = async (userOrKey) => {
 
     const storageKey = getStorageKey(userKey);
     const localRaw = storage.get(storageKey, null);
+    const tableVouchers = await fetchUserVouchersFromTable(userKey);
 
     if (data) {
       const cloudRaw = mapDbRowToRaw(data);
+      if (Array.isArray(tableVouchers) && tableVouchers.length > 0) {
+        cloudRaw.vouchers = tableVouchers;
+      }
+      const { vouchers: expiredChecked, changed } = normalizeAndExpireVouchers(cloudRaw.vouchers);
+      cloudRaw.vouchers = expiredChecked;
+
       const localNewer =
         localRaw &&
         ((localRaw.lastCheckInDate || '') > (cloudRaw.lastCheckInDate || '') ||
@@ -416,13 +650,16 @@ export const syncStreakFromCloud = async (userOrKey) => {
       }
 
       storage.set(storageKey, cloudRaw);
+      if (changed) {
+        await pushStreakToCloud(userOrKey, cloudRaw);
+      }
       const synced = getStreakState(userKey);
       notifyStreakUpdated(userKey, synced);
       return synced;
     }
 
     // No row in cloud yet: back up existing local progress if user already checked in
-    if (localRaw && (localRaw.totalCheckIns > 0 || localRaw.coins > 0)) {
+    if (localRaw && (localRaw.totalCheckIns > 0 || localRaw.coins > 0 || (localRaw.vouchers || []).length > 0)) {
       await pushStreakToCloud(userOrKey, localRaw);
     }
   } catch (err) {
@@ -489,6 +726,18 @@ export const getStreakState = (userOrKey) => {
   const flameTier = getFlameTier(effectiveStreak);
   const nextFlameMilestone = getNextFlameMilestone(effectiveStreak);
 
+  // Auto-normalize & mark any past-due vouchers as 'outdated'
+  const { vouchers: checkedVouchers, changed: vouchersChanged } = normalizeAndExpireVouchers(
+    Array.isArray(raw.vouchers) ? raw.vouchers : []
+  );
+  if (vouchersChanged && raw !== DEFAULT_RAW_STATE) {
+    const persisted = { ...raw, vouchers: checkedVouchers };
+    storage.set(key, persisted);
+    if (userKey && userKey !== 'guest') {
+      pushStreakToCloud(userOrKey, persisted);
+    }
+  }
+
   return {
     currentStreak: effectiveStreak,
     weekNumber,
@@ -498,7 +747,7 @@ export const getStreakState = (userOrKey) => {
     nextDayIndex,
     totalCheckIns: raw.totalCheckIns || 0,
     coins: raw.coins || 0,
-    vouchers: Array.isArray(raw.vouchers) ? raw.vouchers : [],
+    vouchers: checkedVouchers,
     lastCheckInDate: raw.lastCheckInDate || null,
     claimedToday,
     streakBroken,
@@ -536,24 +785,24 @@ const applyClaim = (userId, { forceNextDay = false, overrideStreak = null } = {}
   const weekRewards = getRewardsForWeek(weekNumber);
   const reward = weekRewards.find((r) => r.day === dayInCycle) || weekRewards[0];
 
-  const updatedVouchers = Array.isArray(raw.vouchers) ? [...raw.vouchers] : [];
+  const { vouchers: existingNormalized } = normalizeAndExpireVouchers(
+    Array.isArray(raw.vouchers) ? raw.vouchers : []
+  );
+  const updatedVouchers = [...existingNormalized];
   if (reward.voucher) {
-    const existingIdx = updatedVouchers.findIndex((v) => v.code === reward.voucher.code);
-    if (existingIdx === -1) {
-      updatedVouchers.unshift({
-        ...reward.voucher,
-        earnedAt: today,
-        dayUnlocked: dayInCycle,
-        weekUnlocked: weekNumber,
-        quantity: 1,
-      });
-    } else {
-      updatedVouchers[existingIdx] = {
-        ...updatedVouchers[existingIdx],
-        earnedAt: today,
-        quantity: (updatedVouchers[existingIdx].quantity || 1) + 1,
-      };
-    }
+    const nowIso = new Date().toISOString();
+    updatedVouchers.unshift({
+      ...reward.voucher,
+      id: `uvch-${reward.voucher.code}-${Date.now()}`,
+      earnedAt: nowIso,
+      expiresAt: computeVoucherExpiryIso(nowIso, DEFAULT_VOUCHER_TTL_DAYS),
+      status: 'active',
+      usedAt: null,
+      usedOrderId: null,
+      dayUnlocked: dayInCycle,
+      weekUnlocked: weekNumber,
+      quantity: 1,
+    });
   }
 
   const nextRaw = {
@@ -611,8 +860,9 @@ export const spendStreakCoins = (userOrKey, amountToSpend) => {
 
 export const findStreakVoucherByCode = (code) => {
   const clean = (code || '').trim().toUpperCase();
+  const activeTiers = getActiveTierConfig();
   for (const tierKey of [1, 2, 3]) {
-    const vouchers = WEEKLY_TIER_CONFIG[tierKey].vouchersByDay;
+    const vouchers = activeTiers[tierKey].vouchersByDay;
     for (const dayKey of Object.keys(vouchers)) {
       if (vouchers[dayKey].code === clean) {
         return vouchers[dayKey];
@@ -622,13 +872,99 @@ export const findStreakVoucherByCode = (code) => {
   return null;
 };
 
+/**
+ * Validate a personal user voucher (checks ownership, active vs used vs outdated status & expiresAt)
+ */
+export const validateUserVoucher = (userOrKey, code) => {
+  const clean = String(code || '').trim().toUpperCase();
+  if (!clean) return { found: false };
+
+  const state = getStreakState(userOrKey);
+  const matching = (state.vouchers || []).filter((v) => v.code === clean);
+  if (matching.length > 0) {
+    const activeMatch = matching.find((v) => v.status === 'active');
+    if (activeMatch) {
+      return {
+        found: true,
+        valid: true,
+        voucher: activeMatch,
+        message: `Áp dụng ${activeMatch.title} (${activeMatch.code}) thành công!`,
+      };
+    }
+    const outdatedMatch = matching.find((v) => v.status === 'outdated');
+    if (outdatedMatch) {
+      return {
+        found: true,
+        valid: false,
+        code: 'VOUCHER_OUTDATED',
+        message: `Voucher ${clean} đã hết hạn (HSD: ${formatVoucherDateVi(outdatedMatch.expiresAt)}) và không thể sử dụng.`,
+      };
+    }
+    return {
+      found: true,
+      valid: false,
+      code: 'VOUCHER_USED',
+      message: `Voucher ${clean} đã được sử dụng trước đó.`,
+    };
+  }
+
+  // Known streak code but user hasn't unlocked it yet
+  const catalogMatch = findStreakVoucherByCode(clean);
+  if (catalogMatch) {
+    return {
+      found: true,
+      valid: false,
+      code: 'VOUCHER_NOT_OWNED',
+      message: `Bạn chưa mở khóa voucher ${clean} trong ví ưu đãi cá nhân.`,
+    };
+  }
+
+  return { found: false };
+};
+
+/**
+ * Mark an active user voucher as 'used' after successful checkout & sync to Supabase
+ */
+export const markUserVoucherUsed = (userOrKey, code, orderId = null) => {
+  const clean = String(code || '').trim().toUpperCase();
+  if (!clean) return false;
+  const userKey = resolveStreakUserKey(userOrKey);
+  const key = getStorageKey(userKey);
+  const raw = storage.get(key, DEFAULT_RAW_STATE) || DEFAULT_RAW_STATE;
+  const { vouchers } = normalizeAndExpireVouchers(raw.vouchers || []);
+
+  const targetIdx = vouchers.findIndex((v) => v.code === clean && v.status === 'active');
+  if (targetIdx === -1) return false;
+
+  vouchers[targetIdx] = {
+    ...vouchers[targetIdx],
+    status: 'used',
+    usedAt: new Date().toISOString(),
+    usedOrderId: orderId || null,
+  };
+
+  const nextRaw = { ...raw, vouchers };
+  storage.set(key, nextRaw);
+  const computed = getStreakState(userOrKey);
+  notifyStreakUpdated(userKey, computed);
+  pushStreakToCloud(userOrKey, nextRaw);
+  return true;
+};
+
 export const streakService = {
   FLAME_TIERS,
   STREAK_REWARDS,
   COIN_VALUE_VND,
+  DEFAULT_VOUCHER_TTL_DAYS,
+  computeVoucherExpiryIso,
+  formatVoucherDateVi,
+  normalizeAndExpireVouchers,
   resolveStreakUserKey,
   getFlameTier,
   getNextFlameMilestone,
+  getStreakRewardConfig,
+  saveStreakRewardConfig,
+  resetStreakRewardConfig,
   getRewardsForWeek,
   getWeekMeta,
   getStreakState,
@@ -639,6 +975,8 @@ export const streakService = {
   resetStreakDemo,
   spendStreakCoins,
   findStreakVoucherByCode,
+  validateUserVoucher,
+  markUserVoucherUsed,
 };
 
 export default streakService;

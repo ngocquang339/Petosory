@@ -4,15 +4,34 @@ export const ROLES = {
   GUEST: 'guest',
   CUSTOMER: 'customer',
   SPA_OWNER: 'spa_owner',
+  SHOP_OWNER: 'shop_owner',
   ADMIN: 'admin',
 };
 
 export const ORDER_STATUS = {
+  PENDING_PAYMENT: { label: 'Chờ thanh toán', color: 'bg-amber-100 text-amber-800 border-amber-300' },
   PENDING: { label: 'Chờ xác nhận', color: 'bg-yellow-100 text-yellow-800 border-yellow-300' },
   PROCESSING: { label: 'Đang chuẩn bị hàng', color: 'bg-blue-100 text-blue-800 border-blue-300' },
   SHIPPING: { label: 'Đang giao hàng', color: 'bg-purple-100 text-purple-800 border-purple-300' },
   DELIVERED: { label: 'Đã giao thành công', color: 'bg-emerald-100 text-emerald-800 border-emerald-300' },
+  RETURN_REQUESTED: { label: 'Đang đổi / trả hàng', color: 'bg-amber-100 text-amber-800 border-amber-300' },
+  RETURNED: { label: 'Đã đổi / trả xong', color: 'bg-indigo-100 text-indigo-800 border-indigo-300' },
+  REFUNDED: { label: 'Đã hoàn tiền', color: 'bg-teal-100 text-teal-800 border-teal-300' },
   CANCELLED: { label: 'Đã hủy', color: 'bg-red-100 text-red-800 border-red-300' },
+};
+
+export const SHIPPING_REGIONS = [
+  { id: 'hanoi_inner', label: 'Nội thành Hà Nội', fee: 25000, freeThreshold: 500000 },
+  { id: 'hanoi_outer', label: 'Ngoại thành Hà Nội', fee: 35000, freeThreshold: 700000 },
+  { id: 'other_province', label: 'Ngoại tỉnh (TP.HCM, Đà Nẵng, tỉnh khác)', fee: 45000, freeThreshold: null },
+  { id: 'remote', label: 'Vùng xa / Miền núi / Hải đảo', fee: 60000, freeThreshold: null },
+];
+
+export const calculateRegionShippingFee = (regionId, subtotal) => {
+  const region = SHIPPING_REGIONS.find((r) => r.id === regionId) || SHIPPING_REGIONS[0];
+  if (!subtotal || subtotal <= 0) return 0;
+  if (region.freeThreshold !== null && subtotal >= region.freeThreshold) return 0;
+  return region.fee;
 };
 
 export const CITIES = [
@@ -237,6 +256,8 @@ export const INITIAL_BLOGS = [
 export const INITIAL_ORDERS = [
   {
     id: 'ORD-8921',
+    shopName: 'Petosory Flagship Store',
+    customerEmail: 'customer@petosory.vn',
     orderDate: '29/10/2026 14:30',
     status: 'SHIPPING',
     totalAmount: 434000,
@@ -275,6 +296,8 @@ export const INITIAL_ORDERS = [
   },
   {
     id: 'ORD-8704',
+    shopName: 'Paws & Whiskers Cầu Giấy',
+    customerEmail: 'customer@petosory.vn',
     orderDate: '20/10/2026 10:15',
     status: 'DELIVERED',
     totalAmount: 675000,
@@ -311,7 +334,57 @@ export const INITIAL_ORDERS = [
     ],
   },
   {
+    id: 'ORD-8650',
+    shopName: 'Meow House Tây Hồ',
+    customerEmail: 'minh.tran@gmail.com',
+    orderDate: '18/10/2026 16:40',
+    status: 'DELIVERED',
+    totalAmount: 315000,
+    shippingFee: 25000,
+    discountAmount: 0,
+    receiver: {
+      fullName: 'Trần Quang Minh',
+      phone: '0966 882 314',
+      address: 'Tòa nhà Sun Grand City, 69B Thụy Khuê, Q. Tây Hồ, Hà Nội',
+      note: 'Gửi lễ tân sảnh B',
+    },
+    paymentMethod: 'VNPAY',
+    paymentStatus: 'Đã thanh toán Online',
+    disputeInfo: {
+      status: 'OPEN',
+      reason: 'Sản phẩm bị móp méo / rách bao bì khi giao',
+      detail: 'Bao cát vệ sinh Cature bị rách góc và đổ ra ngoài khoảng 1/3 gói khi shipper giao tới lễ tân. Mong sàn hỗ trợ hoàn tiền 1 gói.',
+      requestedAmount: 135000,
+      customerName: 'Trần Quang Minh',
+      openedAt: '19/10/2026 09:20',
+    },
+    timeline: [
+      { status: 'Đặt hàng thành công', time: '18/10/2026 16:40', done: true },
+      { status: 'Cửa hàng đã xác nhận', time: '18/10/2026 17:00', done: true },
+      { status: 'Đã giao thành công', time: '19/10/2026 08:45', done: true },
+      { status: 'Khách mở khiếu nại: Sản phẩm bị móp méo / rách bao bì khi giao', time: '19/10/2026 09:20', done: true },
+    ],
+    items: [
+      {
+        id: 'prod-7',
+        name: 'Cát vệ sinh đậu nành Cature Tofu hút mùi siêu nhanh 6L',
+        price: 135000,
+        quantity: 2,
+        image: 'https://images.unsplash.com/photo-1514888286974-6c03e2ca1dba?w=600&auto=format&fit=crop&q=80',
+      },
+      {
+        id: 'prod-2',
+        name: 'Pate Me-O vị cá hồi thơm ngon cho mèo',
+        price: 22000,
+        quantity: 1,
+        image: 'https://images.unsplash.com/photo-1548767797-d8c844163c4c?w=600&auto=format&fit=crop&q=80',
+      },
+    ],
+  },
+  {
     id: 'ORD-8512',
+    shopName: 'Petosory Flagship Store',
+    customerEmail: 'customer@petosory.vn',
     orderDate: '12/10/2026 18:20',
     status: 'PENDING',
     totalAmount: 170000,
@@ -357,6 +430,7 @@ export const INITIAL_USER = {
       breed: 'Mèo Anh Lông Ngắn',
       age: '1.5 tuổi',
       weight: '4.2 kg',
+      weightKg: 4.2,
       gender: 'Cái',
       avatar: 'https://images.unsplash.com/photo-1514888286974-6c03e2ca1dba?w=200&auto=format&fit=crop&q=80',
     },
@@ -367,8 +441,20 @@ export const INITIAL_USER = {
       breed: 'Corgi Pembroke',
       age: '8 tháng',
       weight: '8.5 kg',
+      weightKg: 8.5,
       gender: 'Đực',
       avatar: 'https://images.unsplash.com/photo-1543466835-00a7907e9de1?w=200&auto=format&fit=crop&q=80',
+    },
+    {
+      id: 'pet-3',
+      name: 'Rex',
+      type: 'dog',
+      breed: 'Golden Retriever',
+      age: '2 tuổi',
+      weight: '18 kg',
+      weightKg: 18,
+      gender: 'Đực',
+      avatar: 'https://images.unsplash.com/photo-1587300003388-59208cc962cb?w=200&auto=format&fit=crop&q=80',
     },
   ],
 };

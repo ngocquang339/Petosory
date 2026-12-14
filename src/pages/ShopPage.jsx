@@ -11,6 +11,7 @@ export const ShopPage = () => {
   const initialSearch = searchParams.get('search') || '';
 
   const [products, setProducts] = useState([]);
+  const [categories, setCategories] = useState(() => productService.getCategoriesSync());
   const [loading, setLoading] = useState(true);
   const [selectedCategory, setSelectedCategory] = useState(initialCategory);
   const [selectedPetType, setSelectedPetType] = useState('all');
@@ -46,6 +47,17 @@ export const ShopPage = () => {
   useEffect(() => {
     fetchProducts();
   }, [selectedCategory, selectedPetType, sortBy, searchQuery, maxPrice]);
+
+  useEffect(() => {
+    const syncCategories = () => setCategories(productService.getCategoriesSync());
+    const syncProducts = () => fetchProducts();
+    window.addEventListener('petosory:categories-updated', syncCategories);
+    window.addEventListener('petosory:products-updated', syncProducts);
+    return () => {
+      window.removeEventListener('petosory:categories-updated', syncCategories);
+      window.removeEventListener('petosory:products-updated', syncProducts);
+    };
+  }, []);
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
@@ -91,7 +103,7 @@ export const ShopPage = () => {
               <Filter className="w-4 h-4 text-orange-500" /> Danh mục sản phẩm
             </h4>
             <div className="space-y-1.5">
-              {PRODUCT_CATEGORIES.map((cat) => (
+              {categories.map((cat) => (
                 <button
                   key={cat.id}
                   type="button"

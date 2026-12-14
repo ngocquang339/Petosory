@@ -76,6 +76,69 @@ const SPAS_DATA_VERSION = 'hanoi_real_v1';
 const OSM_CACHE_KEY = 'petosory_osm_hanoi_places_v1';
 const OSM_CACHE_TTL_MS = 12 * 60 * 60 * 1000;
 
+const SAMPLE_PENDING_SPAS = [
+  {
+    id: 'spa-pending-1',
+    name: 'Happy Paws Spa & Grooming Mỹ Đình',
+    category: 'spa',
+    address: 'Số 24 Lê Đức Thọ, P. Mỹ Đình 2, Q. Nam Từ Liêm, Hà Nội',
+    city: 'hanoi',
+    district: 'Nam Từ Liêm',
+    phone: '0936 772 889',
+    ownerName: 'Lê Hoàng Nam',
+    ownerEmail: 'hoangnam.spa@gmail.com',
+    businessLicense: 'GPKD-0109823412-HN',
+    lat: 21.0289,
+    lng: 105.7785,
+    rating: 0,
+    reviewCount: 0,
+    openTime: '08:30 - 21:00',
+    isOpen: true,
+    isRealPlace: true,
+    verified: false,
+    approvalStatus: 'PENDING',
+    submittedAt: '13/12/2026 14:15',
+    image: 'https://images.unsplash.com/photo-1516734212186-a967f81ad0d7?w=600&auto=format&fit=crop&q=80',
+    services: [
+      { name: 'Tắm sục Ozon & Dưỡng lông Organic', price: 190000, duration: '60 phút' },
+      { name: 'Cắt tỉa tạo kiểu Poodle / Pomeranian', price: 290000, duration: '90 phút' },
+    ],
+  },
+  {
+    id: 'spa-pending-2',
+    name: 'Mèo Béo Pet Clinic & Spa Long Biên',
+    category: 'vet',
+    address: 'Số 118 Nguyễn Văn Cừ, P. Bồ Đề, Q. Long Biên, Hà Nội',
+    city: 'hanoi',
+    district: 'Long Biên',
+    phone: '0918 554 201',
+    ownerName: 'BS. Phạm Minh Anh',
+    ownerEmail: 'minhanh.vet@gmail.com',
+    businessLicense: 'CCHN-TY-2026-0418',
+    lat: 21.0456,
+    lng: 105.8742,
+    rating: 0,
+    reviewCount: 0,
+    openTime: '08:00 - 20:00',
+    isOpen: true,
+    isRealPlace: true,
+    verified: false,
+    approvalStatus: 'PENDING',
+    submittedAt: '13/12/2026 18:40',
+    image: 'https://images.unsplash.com/photo-1628009368231-7bb7cfcb0def?w=600&auto=format&fit=crop&q=80',
+    services: [
+      { name: 'Khám nội tổng quát & Siêu âm thú cưng', price: 200000, duration: '40 phút' },
+      { name: 'Tắm trị liệu nấm da & Vệ sinh tai', price: 220000, duration: '60 phút' },
+    ],
+  },
+];
+
+const notifySpasUpdated = () => {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('petosory:spas-updated'));
+  }
+};
+
 const initSpasStorage = () => {
   const currentVersion = storage.get(SPAS_DATA_VERSION_KEY);
   let spas = storage.get('spas');
@@ -85,16 +148,38 @@ const initSpasStorage = () => {
     const customOwnerSpas = Array.isArray(spas)
       ? spas.filter((s) => s?.id && !OLD_MOCK_SPA_IDS.has(s.id) && !s.id.startsWith('real-'))
       : [];
-    const nextSpas = [...INITIAL_SPAS, ...customOwnerSpas];
+    const approvedDefaults = INITIAL_SPAS.map((s) => ({
+      ...s,
+      approvalStatus: s.approvalStatus || 'APPROVED',
+    }));
+    const nextSpas = [...SAMPLE_PENDING_SPAS, ...approvedDefaults, ...customOwnerSpas];
     storage.set('spas', nextSpas);
     storage.set(SPAS_DATA_VERSION_KEY, SPAS_DATA_VERSION);
+    storage.set('spas_admin_pending_seeded', true);
     return nextSpas;
   }
 
+  let changed = false;
   const existingIds = new Set(spas.map((s) => s.id));
-  const missingSeeds = INITIAL_SPAS.filter((seed) => !existingIds.has(seed.id));
+  const missingSeeds = INITIAL_SPAS.filter((seed) => !existingIds.has(seed.id)).map((s) => ({
+    ...s,
+    approvalStatus: 'APPROVED',
+  }));
   if (missingSeeds.length > 0) {
     spas = [...spas, ...missingSeeds];
+    changed = true;
+  }
+
+  if (!storage.get('spas_admin_pending_seeded')) {
+    const newPending = SAMPLE_PENDING_SPAS.filter((s) => !existingIds.has(s.id));
+    if (newPending.length > 0) {
+      spas = [...newPending, ...spas];
+      changed = true;
+    }
+    storage.set('spas_admin_pending_seeded', true);
+  }
+
+  if (changed) {
     storage.set('spas', spas);
   }
   return spas;
@@ -155,8 +240,8 @@ export const fetchLiveOsmHanoiPlaces = async () => {
           phone: e.tags.phone || e.tags['contact:phone'] || 'Liên hệ trực tiếp',
           lat: Number(e.lat),
           lng: Number(e.lon),
-          rating: 4.8,
-          reviewCount: 45,
+          rating: 0,
+          reviewCount: 0,
           openTime: e.tags.opening_hours || '08:00 - 20:30',
           isOpen: true,
           isRealPlace: true,
@@ -187,7 +272,69 @@ export const fetchLiveOsmHanoiPlaces = async () => {
   return [];
 };
 
-export const CANCEL_WINDOW_HOURS = 3;
+export const CANCEL_WINDOW_HOURS = 24;
+
+export const parseServiceDurationMinutes = (durationStr = '60 phút') => {
+  const s = String(durationStr || '').toLowerCase();
+  const num = parseInt(s, 10);
+  if (s.includes('đêm')) return 60;
+  if (s.includes('giờ')) return (Number.isFinite(num) ? num : 1) * 60;
+  return Number.isFinite(num) && num > 0 ? num : 60;
+};
+
+export const calculateBookingEstimate = (service, pets = []) => {
+  const basePrice = Number(service?.price) || 180000;
+  const baseDuration = parseServiceDurationMinutes(service?.duration || '60 phút');
+  const list = Array.isArray(pets) && pets.length > 0 ? pets : [{ type: 'cat', weightKg: 4 }];
+
+  let totalPrice = 0;
+  let totalDuration = 0;
+  const breakdown = list.map((pet) => {
+    const w = Number(pet.weightKg ?? parseFloat(String(pet.weight || '4'))) || 4;
+    let multiplier = 1.0;
+    let extraMin = 0;
+    if (w > 15) {
+      multiplier = 1.35;
+      extraMin = 30;
+    } else if (w > 5) {
+      multiplier = 1.15;
+      extraMin = 15;
+    }
+    const petPrice = Math.round((basePrice * multiplier) / 1000) * 1000;
+    const petDuration = baseDuration + extraMin;
+    totalPrice += petPrice;
+    totalDuration += petDuration;
+    return {
+      petId: pet.id || null,
+      petName: pet.name || 'Thú cưng',
+      petType: pet.type || 'cat',
+      weightKg: w,
+      price: petPrice,
+      durationMinutes: petDuration,
+    };
+  });
+
+  return { price: totalPrice, estimatedDurationMinutes: totalDuration, breakdown };
+};
+
+const getBookingAuthHeaders = () => {
+  const token = storage.get('auth_token');
+  const user = storage.get('current_user');
+  const headers = { 'Content-Type': 'application/json' };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  if (user?.email) headers['x-user-email'] = user.email;
+  if (user?.id) headers['x-user-id'] = user.id;
+  return headers;
+};
+
+const createApiError = (resStatus, data, fallbackMsg) => {
+  const err = new Error(data?.message || fallbackMsg || 'Lỗi xử lý yêu cầu đặt lịch');
+  err.status = resStatus;
+  err.code = data?.code || 'API_ERROR';
+  err.errors = data?.errors || null;
+  err.details = data || null;
+  return err;
+};
 
 const initSpaBookingsStorage = () => {
   let bookings = storage.get('spa_bookings');
@@ -258,7 +405,9 @@ const initSpaBookingsStorage = () => {
 };
 
 export const spaService = {
-  async getSpas({ city = 'all', search = '' } = {}) {
+  async getSpas({ city = 'all', search = '', includePending = false } = {}) {
+    let spas = initSpasStorage();
+
     if (isSupabaseConfigured) {
       try {
         let query = supabase.from('spas').select('*');
@@ -267,85 +416,76 @@ export const spaService = {
         }
         const { data, error } = await query;
         if (!error && Array.isArray(data) && data.length > 0) {
-          // Loại bỏ các bản ghi mock cũ trên Supabase, giữ các cơ sở chủ Spa tự đăng ký + gộp 20 địa điểm thật tại Hà Nội
+          const localById = new Map(spas.map((s) => [s.id, s]));
           const customCloudSpas = data
             .filter((row) => row?.id && !OLD_MOCK_SPA_IDS.has(row.id) && !row.id.startsWith('real-'))
-            .map((row) => ({
-              id: row.id,
-              name: row.name,
-              address: row.address,
-              city: row.city || 'hanoi',
-              phone: row.phone,
-              lat: Number(row.lat),
-              lng: Number(row.lng),
-              rating: Number(row.rating || 5.0),
-              reviewCount: row.review_count || 0,
-              openTime: row.open_time || '08:00 - 20:30',
-              isRealPlace: true,
-              image:
-                row.image_url ||
-                'https://images.unsplash.com/photo-1548767797-d8c844163c4c?w=600&auto=format&fit=crop&q=80',
-              services: [
-                { name: 'Tắm spa sục ozon & sấy tạo kiểu', price: 180000, duration: '60 phút' },
-                { name: 'Cắt tỉa tạo kiểu lông Poodle chuẩn Hàn Quốc', price: 250000, duration: '90 phút' },
-              ],
-            }));
-
-          const mergedSpas = [...INITIAL_SPAS, ...customCloudSpas];
-          storage.set('spas', mergedSpas);
-          storage.set(SPAS_DATA_VERSION_KEY, SPAS_DATA_VERSION);
-          if (search.trim()) {
-            const q = search.toLowerCase();
-            return mergedSpas.filter(
-              (s) =>
-                s.name.toLowerCase().includes(q) ||
-                s.address.toLowerCase().includes(q)
-            );
-          }
-          return mergedSpas;
-        } else if (!error && Array.isArray(data) && data.length === 0) {
-          // Auto-seed default spas to Supabase
-          const localInitial = initSpasStorage();
-          for (const s of localInitial) {
-            await supabase.from('spas').insert({
-              id: s.id,
-              name: s.name,
-              address: s.address,
-              city: s.city || 'hanoi',
-              phone: s.phone,
-              lat: s.lat,
-              lng: s.lng,
-              rating: s.rating,
-              review_count: s.reviewCount || 0,
-              open_time: s.openTime || '08:00 - 20:30',
-              image_url: s.image,
+            .map((row) => {
+              const localMatch = localById.get(row.id);
+              return {
+                ...(localMatch || {}),
+                id: row.id,
+                name: row.name,
+                address: row.address,
+                city: row.city || 'hanoi',
+                phone: row.phone,
+                lat: Number(row.lat),
+                lng: Number(row.lng),
+                rating: Number(row.rating) || 0,
+                reviewCount: Number(row.review_count) || 0,
+                openTime: row.open_time || '08:00 - 20:30',
+                isRealPlace: true,
+                approvalStatus:
+                  localMatch?.approvalStatus || row.approval_status || 'APPROVED',
+                image:
+                  row.image_url ||
+                  localMatch?.image ||
+                  'https://images.unsplash.com/photo-1548767797-d8c844163c4c?w=600&auto=format&fit=crop&q=80',
+                services:
+                  localMatch?.services?.length
+                    ? localMatch.services
+                    : [
+                        { name: 'Tắm spa sục ozon & sấy tạo kiểu', price: 180000, duration: '60 phút' },
+                        { name: 'Cắt tỉa tạo kiểu lông Poodle chuẩn Hàn Quốc', price: 250000, duration: '90 phút' },
+                      ],
+              };
             });
-          }
-          return localInitial;
+
+          const byId = new Map();
+          spas.forEach((s) => byId.set(s.id, s));
+          customCloudSpas.forEach((s) => byId.set(s.id, s));
+          spas = Array.from(byId.values());
+          storage.set('spas', spas);
+          storage.set(SPAS_DATA_VERSION_KEY, SPAS_DATA_VERSION);
         }
       } catch (err) {
         console.warn('Supabase getSpas error:', err);
       }
     }
 
-    await delay(100);
-    let spas = initSpasStorage();
+    let result = [...spas];
+
+    if (!includePending) {
+      result = result.filter(
+        (s) => !s.approvalStatus || s.approvalStatus === 'APPROVED'
+      );
+    }
 
     if (city && city !== 'all') {
-      spas = spas.filter((s) => s.city === city);
+      result = result.filter((s) => s.city === city);
     }
 
     if (search.trim()) {
       const q = search.toLowerCase();
-      spas = spas.filter(
+      result = result.filter(
         (s) =>
-          s.name.toLowerCase().includes(q) ||
-          s.address.toLowerCase().includes(q) ||
-          s.services.some((srv) => srv.name.toLowerCase().includes(q))
+          String(s.name || '').toLowerCase().includes(q) ||
+          String(s.address || '').toLowerCase().includes(q) ||
+          (Array.isArray(s.services) &&
+            s.services.some((srv) => String(srv.name || '').toLowerCase().includes(q)))
       );
     }
 
-    return spas;
+    return result;
   },
 
   async getSpaById(id) {
@@ -365,8 +505,8 @@ export const spaService = {
             phone: data.phone,
             lat: Number(data.lat),
             lng: Number(data.lng),
-            rating: Number(data.rating || 5.0),
-            reviewCount: data.review_count || 0,
+            rating: Number(data.rating) || 0,
+            reviewCount: Number(data.review_count) || 0,
             openTime: data.open_time || '08:00 - 20:30',
             image:
               data.image_url ||
@@ -391,35 +531,88 @@ export const spaService = {
 
   async saveSpa(spaData) {
     const spas = initSpasStorage();
+    const isNew = !spaData.id;
     let id = spaData.id;
     if (!id) {
       id = 'spa-' + Date.now().toString().slice(-5);
     }
+    const existing = spas.find((s) => s.id === id);
 
     const newSpa = {
+      ...(existing || {}),
       id,
       name: spaData.name || 'Cơ sở Spa mới',
+      category: spaData.category === 'vet' ? 'vet' : existing?.category || 'spa',
       address: spaData.address || '',
       city: spaData.city || 'hanoi',
-      district: spaData.district || 'Đống Đa',
+      district: spaData.district || existing?.district || 'Đống Đa',
       phone: spaData.phone || '',
+      tag: spaData.tag ?? existing?.tag ?? '',
+      description: spaData.description ?? existing?.description ?? '',
+      ownerName: spaData.ownerName || existing?.ownerName || 'Chủ Spa Petosory',
+      ownerEmail: spaData.ownerEmail || existing?.ownerEmail || 'owner@petosory.vn',
       lat: Number(spaData.lat) || 21.0182,
       lng: Number(spaData.lng) || 105.8245,
-      rating: Number(spaData.rating) || 5.0,
-      reviewCount: Number(spaData.reviewCount) || 0,
+      rating: Number(spaData.rating ?? existing?.rating) || 0,
+      reviewCount: Number(spaData.reviewCount ?? existing?.reviewCount) || 0,
       openTime: spaData.openTime || '08:00 - 20:30',
-      isOpen: true,
+      isOpen: spaData.isOpen !== undefined ? Boolean(spaData.isOpen) : existing?.isOpen !== false,
+      approvalStatus:
+        spaData.approvalStatus ||
+        existing?.approvalStatus ||
+        (isNew ? 'APPROVED' : 'APPROVED'),
+      verified: true,
+      submittedAt: existing?.submittedAt || new Date().toLocaleString('vi-VN'),
       image:
         spaData.image ||
+        (Array.isArray(spaData.gallery) && spaData.gallery[0]) ||
+        existing?.image ||
         'https://images.unsplash.com/photo-1548767797-d8c844163c4c?w=600&auto=format&fit=crop&q=80',
+      gallery:
+        Array.isArray(spaData.gallery) && spaData.gallery.length > 0
+          ? spaData.gallery.filter(Boolean)
+          : existing?.gallery?.length
+          ? existing.gallery
+          : [
+              spaData.image ||
+                existing?.image ||
+                'https://images.unsplash.com/photo-1548767797-d8c844163c4c?w=600&auto=format&fit=crop&q=80',
+            ],
       services:
         spaData.services && spaData.services.length > 0
           ? spaData.services
           : [
-              { name: 'Tắm spa sục ozon & sấy tạo kiểu', price: 180000, duration: '60 phút' },
-              { name: 'Cắt tỉa tạo kiểu lông Poodle chuẩn Hàn Quốc', price: 250000, duration: '90 phút' },
+              { name: 'Tắm spa sục ozon & sấy tạo kiểu', price: 180000, duration: '60 phút', featured: true },
+              { name: 'Cắt tỉa tạo kiểu lông Poodle chuẩn Hàn Quốc', price: 250000, duration: '90 phút', featured: true },
             ],
     };
+
+    // Sync directly to authoritative Backend API (/api/spas) so Map & Customer Detail Modal update immediately
+    let syncedSpa = newSpa;
+    try {
+      const apiUrl = isNew ? '/api/spas' : `/api/spas/${encodeURIComponent(id)}`;
+      const res = await fetch(apiUrl, {
+        method: isNew ? 'POST' : 'PATCH',
+        headers: getBookingAuthHeaders(),
+        body: JSON.stringify(newSpa),
+      });
+      if (res.ok) {
+        const apiData = await res.json();
+        syncedSpa = { ...newSpa, ...apiData };
+      } else if (!isNew && res.status === 404) {
+        const createRes = await fetch('/api/spas', {
+          method: 'POST',
+          headers: getBookingAuthHeaders(),
+          body: JSON.stringify(newSpa),
+        });
+        if (createRes.ok) {
+          const apiData = await createRes.json();
+          syncedSpa = { ...newSpa, ...apiData };
+        }
+      }
+    } catch (err) {
+      console.warn('Backend saveSpa sync skipped:', err?.message || err);
+    }
 
     if (isSupabaseConfigured) {
       try {
@@ -443,41 +636,175 @@ export const spaService = {
       }
     }
 
-    const index = spas.findIndex((s) => s.id === id);
+    const index = spas.findIndex((s) => s.id === syncedSpa.id);
     if (index !== -1) {
-      spas[index] = newSpa;
+      spas[index] = syncedSpa;
     } else {
-      spas.unshift(newSpa);
+      spas.unshift(syncedSpa);
     }
     storage.set('spas', spas);
-    return newSpa;
+    notifySpasUpdated();
+    return syncedSpa;
   },
 
-  async bookSpaService(booking) {
-    const newBooking = {
-      id: 'BK-' + Date.now().toString().slice(-6),
-      ...booking,
-      createdAt: new Date().toISOString(),
-      status: 'PENDING',
+  async getSpaReviews(spaId) {
+    const res = await fetch(`/api/spas/${encodeURIComponent(spaId)}/reviews`);
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw createApiError(res.status, data, 'Không thể tải danh sách đánh giá');
+    return data;
+  },
+
+  async addSpaReview(spaId, { rating, comment, petName = '' }) {
+    const res = await fetch(`/api/spas/${encodeURIComponent(spaId)}/reviews`, {
+      method: 'POST',
+      headers: getBookingAuthHeaders(),
+      body: JSON.stringify({ rating, comment, petName }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw createApiError(res.status, data, 'Không thể gửi đánh giá lúc này');
+    notifySpasUpdated();
+    return data;
+  },
+
+  /**
+   * Admin Moderation: Approve a pending/rejected Spa facility so it goes live on Hanoi Map
+   */
+  async approveSpa(spaId) {
+    const spas = initSpasStorage();
+    const idx = spas.findIndex((s) => s.id === spaId);
+    if (idx === -1) throw new Error('Không tìm thấy cơ sở Spa cần phê duyệt');
+
+    const updated = {
+      ...spas[idx],
+      approvalStatus: 'APPROVED',
+      verified: true,
+      rejectionReason: null,
+      reviewedAt: new Date().toLocaleString('vi-VN'),
     };
+    spas[idx] = updated;
+    storage.set('spas', spas);
 
     if (isSupabaseConfigured) {
       try {
-        const { error } = await supabase
-          .from('spa_bookings')
-          .insert(mapBookingToDb(newBooking));
-        if (error) {
-          console.warn('Supabase insert warning:', error);
-        }
+        await supabase.from('spas').upsert({
+          id: updated.id,
+          name: updated.name,
+          address: updated.address,
+          city: updated.city || 'hanoi',
+          phone: updated.phone || '',
+          lat: Number(updated.lat) || 21.0285,
+          lng: Number(updated.lng) || 105.8542,
+          rating: Number(updated.rating) || 0,
+          review_count: Number(updated.reviewCount) || 0,
+          open_time: updated.openTime || '08:00 - 20:30',
+          image_url: updated.image,
+        });
       } catch (err) {
-        console.warn('Supabase book error:', err);
+        console.warn('Supabase approveSpa sync skipped:', err?.message || err);
       }
     }
 
+    notifySpasUpdated();
+    return updated;
+  },
+
+  /**
+   * Admin Moderation: Reject a new Spa registration or suspend an existing Spa with reason
+   */
+  async rejectSpa(spaId, reason) {
+    const cleanReason = String(reason || '').trim();
+    if (!cleanReason) {
+      throw new Error('Vui lòng nhập lý do từ chối hoặc tạm ẩn cơ sở Spa');
+    }
+
+    const spas = initSpasStorage();
+    const idx = spas.findIndex((s) => s.id === spaId);
+    if (idx === -1) throw new Error('Không tìm thấy cơ sở Spa');
+
+    const updated = {
+      ...spas[idx],
+      approvalStatus: 'REJECTED',
+      verified: false,
+      rejectionReason: cleanReason,
+      reviewedAt: new Date().toLocaleString('vi-VN'),
+    };
+    spas[idx] = updated;
+    storage.set('spas', spas);
+    notifySpasUpdated();
+    return updated;
+  },
+
+  async getSpaSlots(spaId, date) {
+    const res = await fetch(
+      `/api/spas/${encodeURIComponent(spaId)}/slots?date=${encodeURIComponent(date)}`
+    );
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw createApiError(res.status, data, 'Không thể tải khung giờ trống');
+    return data;
+  },
+
+  async bookSpaService(booking, options = {}) {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      const offlineErr = new Error(
+        'Mất kết nối mạng. Không thể gửi yêu cầu đặt lịch — vui lòng kiểm tra lại kết nối và thử gửi lại thủ công.'
+      );
+      offlineErr.code = 'NETWORK_OFFLINE';
+      throw offlineErr;
+    }
+
+    const headers = getBookingAuthHeaders();
+    if (options.idempotencyKey) {
+      headers['Idempotency-Key'] = options.idempotencyKey;
+    }
+
+    let res;
+    try {
+      res = await fetch('/api/bookings', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(booking),
+      });
+    } catch {
+      const netErr = new Error(
+        'Không thể kết nối tới máy chủ đặt lịch (mất mạng hoặc kết nối bị gián đoạn). Vui lòng kiểm tra mạng và bấm gửi lại thủ công.'
+      );
+      netErr.code = 'NETWORK_ERROR';
+      throw netErr;
+    }
+
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw createApiError(res.status, data, 'Không thể đặt lịch hẹn');
+    }
+
     const bookings = initSpaBookingsStorage();
-    bookings.unshift(newBooking);
+    const existingIdx = bookings.findIndex((b) => b.id === data.id);
+    if (existingIdx !== -1) {
+      bookings[existingIdx] = data;
+    } else {
+      bookings.unshift(data);
+    }
     storage.set('spa_bookings', bookings);
-    return newBooking;
+    return data;
+  },
+
+  async rescheduleSpaBooking(bookingId, { bookingDate, bookingTime }) {
+    const res = await fetch(`/api/bookings/${encodeURIComponent(bookingId)}/reschedule`, {
+      method: 'PATCH',
+      headers: getBookingAuthHeaders(),
+      body: JSON.stringify({ bookingDate, bookingTime }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw createApiError(res.status, data, 'Không thể đổi lịch hẹn');
+    }
+    const bookings = initSpaBookingsStorage();
+    const idx = bookings.findIndex((b) => b.id === bookingId);
+    if (idx !== -1) {
+      bookings[idx] = data;
+      storage.set('spa_bookings', bookings);
+    }
+    return data;
   },
 
   async confirmSpaBooking(bookingId) {
@@ -541,6 +868,25 @@ export const spaService = {
   },
 
   async getSpaBookings(status = 'ALL') {
+    const token = storage.get('auth_token');
+    if (token) {
+      try {
+        const res = await fetch('/api/bookings', {
+          headers: getBookingAuthHeaders(),
+        });
+        if (res.ok) {
+          const apiList = await res.json();
+          if (Array.isArray(apiList)) {
+            storage.set('spa_bookings', apiList);
+            if (!status || status === 'ALL') return apiList;
+            return apiList.filter((b) => b.status === status);
+          }
+        }
+      } catch (err) {
+        console.warn('Booking API fetch fallback:', err);
+      }
+    }
+
     if (isSupabaseConfigured) {
       try {
         let query = supabase
@@ -610,65 +956,60 @@ export const spaService = {
     if (booking.status === 'CANCELLED') {
       return { canCancel: false, message: 'Lịch hẹn này đã bị hủy trước đó' };
     }
-    const createdTime = new Date(booking.createdAt).getTime();
-    const diffMs = Date.now() - createdTime;
-    const diffHours = diffMs / (1000 * 60 * 60);
-    const maxMs = CANCEL_WINDOW_HOURS * 60 * 60 * 1000;
-    const remainingMs = maxMs - diffMs;
+    const apptTime = new Date(`${booking.bookingDate}T${booking.bookingTime || '09:00'}:00`);
+    const hoursUntil = (apptTime.getTime() - Date.now()) / (1000 * 60 * 60);
+    const isLateCancel = Number.isFinite(hoursUntil) ? hoursUntil < CANCEL_WINDOW_HOURS : false;
+    const lateFee = isLateCancel ? Math.round(((Number(booking.price) || 0) * 0.2) / 1000) * 1000 : 0;
 
-    if (diffHours > CANCEL_WINDOW_HOURS || remainingMs <= 0) {
+    if (isLateCancel) {
       return {
-        canCancel: false,
-        hoursPassed: Number(diffHours.toFixed(1)),
-        remainingMinutes: 0,
-        message: 'Đã quá thời hạn 3 giờ cho phép hủy trực tuyến (> 3h kể từ lúc đặt hẹn).',
+        canCancel: true,
+        isLateCancel: true,
+        hoursUntil: Number(hoursUntil.toFixed(1)),
+        lateFee,
+        remainingText: `${Math.max(0, Math.round(hoursUntil))} giờ tới lịch hẹn`,
+        message: `Hủy sát giờ (< ${CANCEL_WINDOW_HOURS}h trước lịch hẹn) — Phí hủy trễ 20% (${lateFee.toLocaleString('vi-VN')}₫)`,
       };
     }
 
-    const remainingMinutes = Math.ceil(remainingMs / (1000 * 60));
-    const remHours = Math.floor(remainingMinutes / 60);
-    const remMins = remainingMinutes % 60;
-    const remainingText = remHours > 0 ? `${remHours}h ${remMins}m` : `${remMins} phút`;
-
     return {
       canCancel: true,
-      hoursPassed: Number(diffHours.toFixed(1)),
-      remainingMinutes,
-      remainingText,
-      message: `Còn ${remainingText} để hủy lịch trực tuyến`,
+      isLateCancel: false,
+      hoursUntil: Number(hoursUntil.toFixed(1)),
+      lateFee: 0,
+      remainingText: `${Math.floor(hoursUntil)} giờ tới lịch hẹn`,
+      message: `Hủy đúng hạn (trước ${CANCEL_WINDOW_HOURS}h) — Miễn phí hủy 0₫`,
     };
   },
 
-  async cancelSpaBooking(bookingId, cancelReason = 'Khách hàng hủy trực tuyến') {
+  async cancelSpaBooking(bookingId, cancelReason = 'Khách hàng hủy trực tuyến', options = {}) {
+    const token = storage.get('auth_token');
+    if (token) {
+      const res = await fetch(`/api/bookings/${encodeURIComponent(bookingId)}/cancel`, {
+        method: 'POST',
+        headers: getBookingAuthHeaders(),
+        body: JSON.stringify({
+          reason: cancelReason,
+          confirmLateFee: Boolean(options.confirmLateFee),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw createApiError(res.status, data, 'Không thể hủy lịch hẹn');
+      }
+      const bookings = initSpaBookingsStorage();
+      const idx = bookings.findIndex((b) => b.id === bookingId);
+      if (idx !== -1) {
+        bookings[idx] = data;
+        storage.set('spa_bookings', bookings);
+      }
+      return data;
+    }
+
     const bookings = initSpaBookingsStorage();
     const index = bookings.findIndex((b) => b.id === bookingId);
-    let targetBooking = index !== -1 ? bookings[index] : null;
-
-    if (targetBooking) {
-      const { canCancel, message } = this.checkBookingCancelable(targetBooking);
-      if (!canCancel) {
-        throw new Error(message || 'Không thể hủy lịch hẹn này');
-      }
-    }
-
-    if (isSupabaseConfigured) {
-      try {
-        await supabase
-          .from('spa_bookings')
-          .update({
-            status: 'CANCELLED',
-            cancelled_at: new Date().toISOString(),
-            cancel_reason: cancelReason,
-            cancelled_by: 'CUSTOMER',
-            rejected_by_spa: false,
-          })
-          .eq('id', bookingId);
-      } catch (err) {
-        console.warn('Supabase customer cancel error:', err);
-      }
-    }
-
     if (index !== -1) {
+      const policy = this.checkBookingCancelable(bookings[index]);
       const updatedBooking = {
         ...bookings[index],
         status: 'CANCELLED',
@@ -676,6 +1017,9 @@ export const spaService = {
         cancelReason,
         cancelledBy: 'CUSTOMER',
         rejectedBySpa: false,
+        isLateCancel: policy.isLateCancel,
+        lateFee: policy.lateFee,
+        refundPolicy: policy.message,
       };
       bookings[index] = updatedBooking;
       storage.set('spa_bookings', bookings);

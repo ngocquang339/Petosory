@@ -20,10 +20,12 @@ import {
   List,
   Map as MapIcon,
   Route,
+  Info,
 } from 'lucide-react';
 import Map from './Map';
 import DirectionsPanel from './DirectionsPanel';
 import BookingModal from '../spa/BookingModal';
+import SpaDetailModal from '../spa/SpaDetailModal';
 import { INITIAL_SPAS } from '../../utils/constants';
 import { calculateDistanceNum } from '../../utils/helpers';
 import {
@@ -48,6 +50,7 @@ const DISTRICT_COORDINATES = {
   'Cầu Giấy, Hà Nội': { lat: 21.0362, lng: 105.7906 },
   'Tây Hồ, Hà Nội': { lat: 21.0713, lng: 105.8230 },
   'Hai Bà Trưng, Hà Nội': { lat: 21.0065, lng: 105.8524 },
+  'Sóc Sơn, Hà Nội': { lat: 21.2580, lng: 105.8490 },
 };
 
 // Demo walking path around Đống Đa / Ba Đình so desktop users can observe real-time GPS updates
@@ -68,7 +71,8 @@ const getZoomForRadius = (radiusKm) => {
   if (radiusKm <= 2) return 14.5;
   if (radiusKm <= 3) return 14;
   if (radiusKm <= 5) return 13;
-  return 12;
+  if (radiusKm <= 10) return 12;
+  return 11;
 };
 
 const formatTimeNow = () =>
@@ -79,11 +83,15 @@ const formatTimeNow = () =>
   });
 
 export const PetMapHeroView = ({ embedded = false }) => {
-  // Filters matching SRS: District, Allowed Radius, Service & Type (Spa vs Vet)
+  // Filters matching SRS & FL01-FL05: District, Radius, Service, Type, Status, Rating & Sort
   const [selectedDistrict, setSelectedDistrict] = useState('Đống Đa, Hà Nội');
-  const [selectedRadius, setSelectedRadius] = useState(3); // in km (default 3km covers real Đống Đa & Ba Đình places)
+  const [selectedRadius, setSelectedRadius] = useState(3); // in km
   const [selectedService, setSelectedService] = useState('Tất cả dịch vụ');
   const [typeFilter, setTypeFilter] = useState('all'); // 'all' | 'spa' | 'vet'
+  const [openOnly, setOpenOnly] = useState(false);
+  const [hasSlotsTodayOnly, setHasSlotsTodayOnly] = useState(false);
+  const [minRating, setMinRating] = useState(0); // 0 | 4.0 | 4.5
+  const [sortBy, setSortBy] = useState('distance'); // 'distance' | 'rating'
   const [mobileView, setMobileView] = useState('map'); // 'map' | 'list' on mobile (< md)
   const [showShopBanner, setShowShopBanner] = useState(true);
 
@@ -105,6 +113,7 @@ export const PetMapHeroView = ({ embedded = false }) => {
   const [spas, setSpas] = useState(initialHanoiSpas);
   const [selectedSpa, setSelectedSpa] = useState(initialHanoiSpas[0]);
   const [bookingSpa, setBookingSpa] = useState(null);
+  const [detailSpa, setDetailSpa] = useState(null);
 
   // Out-of-Hanoi warning state when GPS or search falls outside Hà Nội
   const [outOfHanoiAlert, setOutOfHanoiAlert] = useState(null);
@@ -230,10 +239,25 @@ export const PetMapHeroView = ({ embedded = false }) => {
     };
   }, []);
 
-  // Load latest real Hanoi spas from Database Cloud, Local Storage & live OpenStreetMap Overpass
+  // Load latest real Hanoi spas from Backend API (authoritative open/slot status), fallback to local/OSM
   useEffect(() => {
     let cancelled = false;
     const loadSpas = async () => {
+      try {
+        const res = await fetch('/api/spas');
+        if (res.ok) {
+          const payload = await res.json();
+          const apiList = (payload?.items || []).filter((s) => isInsideHanoi(s.lat, s.lng));
+          if (!cancelled && apiList.length > 0) {
+            setSpas(apiList);
+            setSelectedSpa((prev) => prev || apiList[0]);
+            return;
+          }
+        }
+      } catch {
+        // fallback below
+      }
+
       try {
         const data = await spaService.getSpas();
         const hanoiOnly = (data || []).filter((s) => isInsideHanoi(s.lat, s.lng));
@@ -244,7 +268,6 @@ export const PetMapHeroView = ({ embedded = false }) => {
           }
         }
 
-        // Bổ sung thêm các địa điểm Pet Shop / Thú y có thật từ OpenStreetMap (không chặn tải ban đầu)
         const osmPlaces = await fetchLiveOsmHanoiPlaces();
         if (!cancelled && osmPlaces && osmPlaces.length > 0) {
           setSpas((prev) => {
@@ -267,8 +290,29 @@ export const PetMapHeroView = ({ embedded = false }) => {
       }
     };
     loadSpas();
+
+    // SC03: Auto-restore pending booking draft if user just returned from /login
+    try {
+      const rawDraft = sessionStorage.getItem('petosory_pending_booking_draft');
+      if (rawDraft) {
+        const draft = JSON.parse(rawDraft);
+        if (draft?.spa?.id) {
+          setBookingSpa(draft.spa);
+          setSelectedSpa(draft.spa);
+        }
+      }
+    } catch {
+      // ignore storage error
+    }
+
+    const handleSpasUpdated = () => {
+      loadSpas();
+    };
+    window.addEventListener('petosory:spas-updated', handleSpasUpdated);
+
     return () => {
       cancelled = true;
+      window.removeEventListener('petosory:spas-updated', handleSpasUpdated);
     };
   }, []);
 
@@ -298,8 +342,14 @@ export const PetMapHeroView = ({ embedded = false }) => {
     };
 
     verifyInitialArea();
+    const handleSpasUpdated = () => {
+      loadSpas();
+    };
+    window.addEventListener('petosory:spas-updated', handleSpasUpdated);
+
     return () => {
       cancelled = true;
+      window.removeEventListener('petosory:spas-updated', handleSpasUpdated);
     };
   }, []);
 
@@ -414,16 +464,19 @@ export const PetMapHeroView = ({ embedded = false }) => {
           return;
         }
 
-        let errorMsg = 'Không thể lấy được vị trí GPS hiện tại.';
+        let errorMsg = 'Không thể lấy được vị trí GPS hiện tại. Hệ thống đang dùng vị trí mặc định Đống Đa, Hà Nội — bạn có thể chọn quận hoặc nhập địa chỉ thủ công.';
         if (error.code === 1) {
           errorMsg =
-            'Quyền vị trí đang bị từ chối. Hãy cấp quyền GPS hoặc nhấn "Mô phỏng di chuyển" để xem cập nhật thời gian thực!';
+            'Quyền vị trí GPS bị từ chối. Hệ thống đã chuyển về khu vực mặc định Đống Đa, Hà Nội — bạn có thể chọn quận hoặc nhập địa chỉ thủ công!';
         } else if (error.code === 2) {
-          errorMsg = 'Thiết bị không xác định được tọa độ GPS. Bạn có thể thử nút "Mô phỏng di chuyển".';
+          errorMsg = 'Thiết bị không xác định được tọa độ GPS. Đang dùng vị trí mặc định Hà Nội — bạn có thể chọn khu vực thủ công.';
         } else if (error.code === 3) {
-          errorMsg = 'Quá thời gian chờ tín hiệu GPS. Vui lòng thử lại hoặc dùng "Mô phỏng di chuyển".';
+          errorMsg = 'Quá thời gian chờ tín hiệu GPS. Đang dùng vị trí mặc định Hà Nội — bạn có thể chọn khu vực thủ công.';
         }
-        showNotice({ type: 'error', message: errorMsg }, 6000);
+        setUserCoords(HANOI_DEFAULT_COORDS);
+        setMapTargetCoords([HANOI_DEFAULT_COORDS.lat, HANOI_DEFAULT_COORDS.lng]);
+        setSelectedDistrict('Đống Đa, Hà Nội');
+        showNotice({ type: 'error', message: errorMsg, testId: 'gps-fallback-notice' }, 0);
       }
     );
   };
@@ -966,52 +1019,126 @@ export const PetMapHeroView = ({ embedded = false }) => {
     return { all: spasWithinRadius.length, spa: spaCount, vet: vetCount };
   }, [spasWithinRadius]);
 
-  // Filter spas by allowed radius, facility type (Spa vs Vet), and service
+  const hasActiveFilters =
+    selectedRadius !== 3 ||
+    typeFilter !== 'all' ||
+    selectedService !== 'Tất cả dịch vụ' ||
+    openOnly ||
+    hasSlotsTodayOnly ||
+    minRating > 0 ||
+    sortBy !== 'distance' ||
+    searchQuery.trim().length > 0;
+
+  const handleResetFilters = () => {
+    setSelectedRadius(3);
+    setTypeFilter('all');
+    setSelectedService('Tất cả dịch vụ');
+    setOpenOnly(false);
+    setHasSlotsTodayOnly(false);
+    setMinRating(0);
+    setSortBy('distance');
+    setSearchQuery('');
+    setIsSearchOpen(false);
+    setMapTargetCoords([userCoords.lat, userCoords.lng]);
+    setMapZoom(getZoomForRadius(3));
+  };
+
+  // MP05: Update search center when user drags/pans map and clicks "Tìm khu vực này"
+  const handleSearchThisArea = (centerLatLng) => {
+    if (!centerLatLng?.lat || !centerLatLng?.lng) return;
+    stopRealtimeTracking();
+    stopSimulation();
+    setUserCoords({ lat: centerLatLng.lat, lng: centerLatLng.lng });
+    setShowUserPin(true);
+    showNotice(
+      {
+        type: 'info',
+        message: `Đã cập nhật danh sách Spa & Thú y theo vùng bản đồ mới [${centerLatLng.lat.toFixed(4)}, ${centerLatLng.lng.toFixed(4)}].`,
+      },
+      3500
+    );
+  };
+
+  // Filter & sort spas by radius, facility type, open/slot status, rating, service keyword & sort criteria (FL01-FL05)
   const filteredSpas = useMemo(() => {
-    return spasWithDistance.filter((spa) => {
-      const q = searchQuery.toLowerCase().trim();
-      const hasSpaMatch = q && spas.some((s) => s.name.toLowerCase().includes(q));
-
-      // If user searched a specific facility name, keep exact matches visible
-      if (hasSpaMatch) {
-        const matchName = spa.name.toLowerCase().includes(q);
-        const matchService = spa.services?.some((s) => s.name.toLowerCase().includes(q));
-        if (matchName || matchService) {
-          return true;
-        }
-      }
-
-      // Allowed Radius filter
+    const q = searchQuery.toLowerCase().trim();
+    const list = spasWithDistance.filter((spa) => {
+      // FL01: Allowed Radius filter
       if (spa.distanceNum !== undefined && spa.distanceNum > selectedRadius) {
         return false;
       }
 
-      // Facility Type filter (Pet Spa vs Phòng khám Thú y)
+      // FL02: Facility Type filter (Pet Spa vs Phòng khám Thú y)
       const isVet = isVetLocation(spa);
       if (typeFilter === 'vet' && !isVet) return false;
       if (typeFilter === 'spa' && isVet) return false;
 
-      // Service filter
+      // FL03: Open now & Available slots today filters
+      if (openOnly && (spa.isOpen === false || spa.acceptingBookings === false)) {
+        return false;
+      }
+      if (hasSlotsTodayOnly && (spa.hasSlotsToday === false || spa.isOpen === false)) {
+        return false;
+      }
+
+      // FL05: Minimum rating filter
+      if (minRating > 0 && Number(spa.rating || 0) < minRating) {
+        return false;
+      }
+
+      // FL04: Keyword filter matching name, address, district OR service name
+      if (q) {
+        const matchName = String(spa.name || '').toLowerCase().includes(q);
+        const matchAddr = String(spa.address || '').toLowerCase().includes(q);
+        const matchDistrict = String(spa.district || '').toLowerCase().includes(q);
+        const matchService = (spa.services || []).some((s) =>
+          String(s.name || '').toLowerCase().includes(q)
+        );
+        if (!matchName && !matchAddr && !matchDistrict && !matchService) {
+          return false;
+        }
+      }
+
+      // Service preset dropdown filter
       if (selectedService === 'Tắm & Cắt tỉa') {
-        return spa.services.some(
+        return (spa.services || []).some(
           (s) =>
             s.name.toLowerCase().includes('tắm') ||
             s.name.toLowerCase().includes('tỉa') ||
+            s.name.toLowerCase().includes('cạo lông') ||
             s.name.toLowerCase().includes('grooming')
         );
       }
       if (selectedService === 'Khám thú y') {
         return (
           isVet ||
-          spa.services.some((s) => s.name.toLowerCase().includes('khám'))
+          (spa.services || []).some((s) => s.name.toLowerCase().includes('khám'))
         );
       }
       if (selectedService === 'Khách sạn thú cưng') {
-        return spa.services.some((s) => s.name.toLowerCase().includes('khách sạn'));
+        return (spa.services || []).some((s) => s.name.toLowerCase().includes('khách sạn'));
       }
       return true;
     });
-  }, [spasWithDistance, selectedRadius, selectedService, typeFilter, searchQuery, spas]);
+
+    // FL04: Sort by distance or rating
+    if (sortBy === 'rating') {
+      return [...list].sort(
+        (a, b) => Number(b.rating || 0) - Number(a.rating || 0) || (a.distanceNum || 0) - (b.distanceNum || 0)
+      );
+    }
+    return [...list].sort((a, b) => (a.distanceNum || 0) - (b.distanceNum || 0));
+  }, [
+    spasWithDistance,
+    selectedRadius,
+    selectedService,
+    typeFilter,
+    openOnly,
+    hasSlotsTodayOnly,
+    minRating,
+    searchQuery,
+    sortBy,
+  ]);
 
   const handleRefreshArea = () => {
     setMapTargetCoords([userCoords.lat, userCoords.lng]);
@@ -1148,13 +1275,14 @@ export const PetMapHeroView = ({ embedded = false }) => {
                 <Search className="w-4 h-4 text-slate-400 dark:text-slate-500 absolute left-3 pointer-events-none" />
                 <input
                   type="text"
+                  data-testid="map-search-input"
                   value={searchQuery}
                   onChange={(e) => {
                     setSearchQuery(e.target.value);
                     setIsSearchOpen(true);
                   }}
                   onFocus={() => setIsSearchOpen(true)}
-                  placeholder="Nhập tên Spa (Petosory, Paws...) hoặc địa chỉ..."
+                  placeholder="Tìm tên tiệm, dịch vụ (tắm vệ sinh, tiêm phòng, cạo lông)..."
                   className="w-full bg-slate-100 hover:bg-slate-200/80 focus:bg-white dark:bg-[#162136] dark:hover:bg-[#1a2742] dark:focus:bg-[#111927] text-slate-900 dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-500 text-xs font-medium py-2.5 pl-9 pr-8 rounded-xl border border-slate-300 dark:border-slate-700/60 focus:outline-none focus:border-orange-500 focus:ring-1 focus:ring-orange-500 transition-all shadow-xs"
                 />
                 {searchQuery && (
@@ -1209,9 +1337,13 @@ export const PetMapHeroView = ({ embedded = false }) => {
                             <p className="text-xs font-bold text-slate-900 dark:text-white truncate group-hover:text-orange-600 dark:group-hover:text-orange-400">
                               {spa.name}
                             </p>
-                            <span className="text-[10px] text-amber-500 font-bold shrink-0">
-                              ★ {spa.rating}
-                            </span>
+                            {Number(spa.rating) > 0 ? (
+                              <span className="text-[10px] text-amber-500 font-bold shrink-0">
+                                ★ {spa.rating}
+                              </span>
+                            ) : (
+                              <span className="text-[10px] text-slate-400 shrink-0">Mới</span>
+                            )}
                           </div>
                           <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
                             {spa.address}
@@ -1244,6 +1376,7 @@ export const PetMapHeroView = ({ embedded = false }) => {
             {/* Dropdown 1: Vị trí */}
             <div className="relative">
               <select
+                data-testid="district-select"
                 value={selectedDistrict}
                 onChange={(e) => handleDistrictChange(e.target.value)}
                 className="w-full appearance-none bg-slate-100 hover:bg-slate-200/80 text-slate-800 border-slate-300 dark:bg-[#162136] dark:hover:bg-[#1a2742] dark:text-slate-200 dark:border-slate-700/60 text-[11px] font-semibold py-2 pl-2.5 pr-6 rounded-xl border focus:outline-none focus:border-orange-500 cursor-pointer truncate transition-colors"
@@ -1253,13 +1386,15 @@ export const PetMapHeroView = ({ embedded = false }) => {
                 <option value="Cầu Giấy, Hà Nội">Vị trí: Cầu Giấy, Hà Nội</option>
                 <option value="Tây Hồ, Hà Nội">Vị trí: Tây Hồ, Hà Nội</option>
                 <option value="Hai Bà Trưng, Hà Nội">Vị trí: Hai Bà Trưng, Hà Nội</option>
+                <option value="Sóc Sơn, Hà Nội">Vị trí: Sóc Sơn, Hà Nội</option>
               </select>
               <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" />
             </div>
 
-            {/* Dropdown 2: Bán kính cho phép */}
+            {/* Dropdown 2: Bán kính cho phép (FL01) */}
             <div className="relative">
               <select
+                data-testid="radius-select"
                 value={selectedRadius}
                 onChange={(e) => handleRadiusChange(Number(e.target.value))}
                 className="w-full appearance-none bg-slate-100 hover:bg-slate-200/80 text-slate-800 border-slate-300 dark:bg-[#162136] dark:hover:bg-[#1a2742] dark:text-slate-200 dark:border-slate-700/60 text-[11px] font-semibold py-2 pl-2.5 pr-6 rounded-xl border focus:outline-none focus:border-orange-500 cursor-pointer truncate transition-colors"
@@ -1270,30 +1405,31 @@ export const PetMapHeroView = ({ embedded = false }) => {
                 <option value={3}>Phạm vi: 3km</option>
                 <option value={5}>Phạm vi: 5km</option>
                 <option value={10}>Phạm vi: 10km</option>
+                <option value={20}>Phạm vi: 20km</option>
               </select>
               <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" />
             </div>
 
-            {/* Dropdown 3: Dịch vụ */}
+            {/* Dropdown 3: Sắp xếp (FL04) */}
             <div className="relative">
               <select
-                value={selectedService}
-                onChange={(e) => setSelectedService(e.target.value)}
+                data-testid="sort-select"
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value)}
                 className="w-full appearance-none bg-slate-100 hover:bg-slate-200/80 text-slate-800 border-slate-300 dark:bg-[#162136] dark:hover:bg-[#1a2742] dark:text-slate-200 dark:border-slate-700/60 text-[11px] font-semibold py-2 pl-2.5 pr-6 rounded-xl border focus:outline-none focus:border-orange-500 cursor-pointer truncate transition-colors"
               >
-                <option value="Tất cả dịch vụ">Dịch vụ: Tất cả</option>
-                <option value="Tắm & Cắt tỉa">Dịch vụ: Tắm & Cắt tỉa</option>
-                <option value="Khám thú y">Dịch vụ: Khám thú y</option>
-                <option value="Khách sạn thú cưng">Dịch vụ: Khách sạn</option>
+                <option value="distance">Sắp xếp: Gần nhất</option>
+                <option value="rating">Sắp xếp: Đánh giá cao</option>
               </select>
               <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" />
             </div>
           </div>
 
-          {/* Quick Category Pills: All / Pet Spa / Vet Clinics in Allowed Range */}
+          {/* Quick Category Pills: All / Pet Spa / Vet Clinics (FL02) */}
           <div className="flex items-center gap-1.5 pt-0.5">
             <button
               type="button"
+              data-testid="filter-type-all"
               onClick={() => setTypeFilter('all')}
               className={`flex-1 py-1.5 px-2 rounded-xl text-[11px] font-bold transition-all cursor-pointer border ${
                 typeFilter === 'all'
@@ -1305,6 +1441,7 @@ export const PetMapHeroView = ({ embedded = false }) => {
             </button>
             <button
               type="button"
+              data-testid="filter-type-spa"
               onClick={() => setTypeFilter('spa')}
               className={`flex-1 py-1.5 px-2 rounded-xl text-[11px] font-bold transition-all cursor-pointer border flex items-center justify-center gap-1 ${
                 typeFilter === 'spa'
@@ -1317,6 +1454,7 @@ export const PetMapHeroView = ({ embedded = false }) => {
             </button>
             <button
               type="button"
+              data-testid="filter-type-vet"
               onClick={() => setTypeFilter('vet')}
               className={`flex-1 py-1.5 px-2 rounded-xl text-[11px] font-bold transition-all cursor-pointer border flex items-center justify-center gap-1 ${
                 typeFilter === 'vet'
@@ -1328,52 +1466,108 @@ export const PetMapHeroView = ({ embedded = false }) => {
               <span>Thú y ({countsInRadius.vet})</span>
             </button>
           </div>
+
+          {/* Advanced Status & Rating Filter Chips (FL03 & FL05) */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              data-testid="filter-open-now"
+              onClick={() => setOpenOnly((prev) => !prev)}
+              className={`px-2.5 py-1 rounded-full text-[10.5px] font-bold border transition-all cursor-pointer ${
+                openOnly
+                  ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
+                  : 'bg-slate-100 dark:bg-[#162136] text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-emerald-400'
+              }`}
+            >
+              ● Đang mở cửa
+            </button>
+            <button
+              type="button"
+              data-testid="filter-slots-today"
+              onClick={() => setHasSlotsTodayOnly((prev) => !prev)}
+              className={`px-2.5 py-1 rounded-full text-[10.5px] font-bold border transition-all cursor-pointer ${
+                hasSlotsTodayOnly
+                  ? 'bg-sky-600 text-white border-sky-600 shadow-xs'
+                  : 'bg-slate-100 dark:bg-[#162136] text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-sky-400'
+              }`}
+            >
+              🕒 Có slot trống hôm nay
+            </button>
+            <button
+              type="button"
+              data-testid="filter-min-rating"
+              onClick={() => setMinRating((prev) => (prev >= 4.0 ? 0 : 4.0))}
+              className={`px-2.5 py-1 rounded-full text-[10.5px] font-bold border transition-all cursor-pointer ${
+                minRating >= 4.0
+                  ? 'bg-amber-500 text-white border-amber-500 shadow-xs'
+                  : 'bg-slate-100 dark:bg-[#162136] text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-amber-400'
+              }`}
+            >
+              ★ ≥ 4.0 sao
+            </button>
+            {hasActiveFilters && (
+              <button
+                type="button"
+                data-testid="reset-filters-btn"
+                onClick={handleResetFilters}
+                className="px-2.5 py-1 rounded-full text-[10.5px] font-bold text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 hover:bg-rose-100 transition-all cursor-pointer"
+              >
+                ✕ Xóa bộ lọc
+              </button>
+            )}
+          </div>
         </div>
 
         {/* List of Spa Cards (Scrollable) */}
         <div className="flex-1 overflow-y-auto p-4 space-y-3 scrollbar-thin">
           {filteredSpas.length === 0 ? (
-            <div className="text-center py-10 px-4 text-slate-500 dark:text-slate-400 text-xs space-y-3 bg-slate-50 dark:bg-[#111827]/60 rounded-2xl border border-slate-200 dark:border-slate-800">
+            <div
+              data-testid="map-empty-state"
+              className="text-center py-10 px-4 text-slate-500 dark:text-slate-400 text-xs space-y-3 bg-slate-50 dark:bg-[#111827]/60 rounded-2xl border border-slate-200 dark:border-slate-800"
+            >
               <span className="text-3xl block">🔍</span>
-              <p className="font-medium text-slate-700 dark:text-slate-300">
+              <p className="font-bold text-slate-700 dark:text-slate-200">
+                Chưa có tiệm spa hoặc thú y nào trong phạm vi này
+              </p>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
                 {searchQuery.trim()
-                  ? `Không tìm thấy Spa nào khớp với "${searchQuery}" trong bán kính ${selectedRadius}km.`
-                  : `Không có Spa nào trong bán kính ${selectedRadius}km từ vị trí hiện tại của bạn.`}
+                  ? `Không có cơ sở nào khớp "${searchQuery}" trong bán kính ${selectedRadius}km.`
+                  : `Thử mở rộng bán kính tìm kiếm hoặc chuyển sang khu vực trung tâm Hà Nội.`}
               </p>
               <div className="flex flex-col gap-2 pt-1">
-                {searchQuery.trim() && (
+                {hasActiveFilters && (
                   <button
                     type="button"
-                    onClick={handleClearSearch}
+                    onClick={handleResetFilters}
                     className="px-3.5 py-1.5 rounded-xl bg-orange-500 text-white hover:bg-orange-600 text-[11px] font-bold transition-all cursor-pointer shadow-xs"
                   >
-                    Xóa từ khóa tìm kiếm
+                    Xóa bộ lọc hiện tại
                   </button>
                 )}
                 <button
                   type="button"
-                  onClick={() => handleRadiusChange(10)}
+                  data-testid="expand-radius-btn"
+                  onClick={() => handleRadiusChange(20)}
                   className="px-3.5 py-1.5 rounded-xl bg-orange-500/10 hover:bg-orange-500/20 text-orange-600 dark:bg-orange-500/20 dark:hover:bg-orange-500/30 dark:text-orange-400 border border-orange-500/30 text-[11px] font-bold transition-all cursor-pointer"
                 >
-                  Mở rộng bán kính lên 10km
+                  Mở rộng bán kính lên 20km
                 </button>
                 <button
                   type="button"
+                  data-testid="switch-area-btn"
                   onClick={() => {
                     stopRealtimeTracking();
                     stopSimulation();
-                    handleClearSearch();
-                    setTypeFilter('all');
-                    setSelectedService('Tất cả dịch vụ');
+                    handleResetFilters();
                     setUserCoords({ lat: 21.0182, lng: 105.8245 });
                     setMapTargetCoords([21.0182, 105.8245]);
-                    setMapZoom(getZoomForRadius(selectedRadius));
+                    setMapZoom(getZoomForRadius(3));
                     setSelectedDistrict('Đống Đa, Hà Nội');
-                    setSelectedSpa(INITIAL_SPAS[0]);
+                    setSelectedSpa(spas[0] || INITIAL_SPAS[0]);
                   }}
                   className="px-3.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-300 border border-slate-300 dark:border-slate-700 text-[11px] font-medium transition-all cursor-pointer"
                 >
-                  Quay lại Hồ Hoàng Cầu, Hà Nội
+                  Chuyển sang khu vực Đống Đa, Hà Nội
                 </button>
               </div>
             </div>
@@ -1381,10 +1575,15 @@ export const PetMapHeroView = ({ embedded = false }) => {
             filteredSpas.map((spa) => {
               const isSelected = selectedSpa?.id === spa.id;
               const isVet = isVetLocation(spa);
+              const isOpenNow = spa.isOpen !== false && spa.acceptingBookings !== false;
 
               return (
                 <div
                   key={spa.id}
+                  data-testid={`spa-card-${spa.id}`}
+                  data-spa-category={isVet ? 'vet' : 'spa'}
+                  data-spa-rating={spa.rating}
+                  data-spa-distance={spa.distanceNum?.toFixed(2) || '0'}
                   onClick={() => handleSelectSpaCard(spa)}
                   className={`relative p-3 rounded-2xl cursor-pointer transition-all duration-200 flex gap-3 ${
                     isSelected
@@ -1431,31 +1630,53 @@ export const PetMapHeroView = ({ embedded = false }) => {
                         <span className="font-semibold text-sky-600 dark:text-sky-400">
                           {spa.distanceText || 'Cách 500m'}
                         </span>
-                        <div className="flex items-center gap-0.5 text-amber-500 dark:text-amber-400 font-bold">
-                          <span>★</span>
-                          <span>{spa.rating}</span>
-                        </div>
+                        {Number(spa.rating) > 0 ? (
+                          <div className="flex items-center gap-0.5 text-amber-500 dark:text-amber-400 font-bold">
+                            <span>★</span>
+                            <span>{spa.rating}</span>
+                          </div>
+                        ) : (
+                          <span className="text-[10.5px] text-slate-400 dark:text-slate-500">
+                            Chưa có đánh giá
+                          </span>
+                        )}
                       </div>
 
-                      {/* Open status */}
-                      <p className="text-[11px] text-emerald-600 dark:text-emerald-400 font-medium mt-0.5">
-                        Đang mở cửa
+                      {/* Open status & Hours */}
+                      <p
+                        className={`text-[11px] font-medium mt-0.5 ${
+                          isOpenNow
+                            ? 'text-emerald-600 dark:text-emerald-400'
+                            : 'text-rose-500 dark:text-rose-400'
+                        }`}
+                      >
+                        {isOpenNow ? `Đang mở cửa • ${spa.openTime || '08:00 - 20:30'}` : 'Đang đóng cửa'}
+                        {isOpenNow && spa.hasSlotsToday === false ? ' • Hết slot hôm nay' : ''}
                       </p>
                     </div>
 
-                    {/* Action button & Perks */}
-                    <div className="mt-2 flex items-center justify-between gap-2">
-                      {spa.tag ? (
-                        <span className="text-[10px] text-rose-600 dark:text-rose-300 font-medium truncate flex items-center gap-1">
+                    {/* Tag line + Compact 3-button Action Row (Chi tiết / Chỉ đường / Đặt lịch) */}
+                    <div className="mt-2 space-y-1.5">
+                      {spa.tag && (
+                        <p className="text-[10px] text-rose-600 dark:text-rose-300 font-medium truncate">
                           {spa.tag}
-                        </span>
-                      ) : (
-                        <span className="text-[10px] text-slate-400 truncate">
-                          {spa.phone}
-                        </span>
+                        </p>
                       )}
 
-                      <div className="flex items-center gap-1.5 shrink-0">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <button
+                          type="button"
+                          data-testid={`detail-btn-${spa.id}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setDetailSpa(spa);
+                          }}
+                          title="Xem chi tiết cơ sở, ảnh, dịch vụ nổi bật và đánh giá khách hàng"
+                          className="px-2.5 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-[11px] font-bold transition-all active:scale-95 shrink-0 cursor-pointer inline-flex items-center gap-1 focus:outline-none focus:ring-2 focus:ring-orange-500"
+                        >
+                          <Info className="w-3 h-3 text-orange-500" />
+                          <span>Chi tiết</span>
+                        </button>
                         <button
                           type="button"
                           onClick={(e) => {
@@ -1470,6 +1691,7 @@ export const PetMapHeroView = ({ embedded = false }) => {
                         </button>
                         <button
                           type="button"
+                          data-testid={`book-btn-${spa.id}`}
                           onClick={(e) => {
                             e.stopPropagation();
                             setBookingSpa(spa);
@@ -1558,6 +1780,7 @@ export const PetMapHeroView = ({ embedded = false }) => {
           showUserPin={showUserPin}
           radiusMeters={Math.round(selectedRadius * 1000)}
           onRefreshArea={handleRefreshArea}
+          onSearchThisArea={handleSearchThisArea}
           onLocateUser={handleToggleLiveTracking}
           isLocating={isLocating}
           isLiveTracking={isLiveTracking}
@@ -1566,7 +1789,7 @@ export const PetMapHeroView = ({ embedded = false }) => {
           onToggleSimulateMove={handleToggleSimulateMove}
           lastUpdatedText={lastUpdatedText}
           gpsAccuracy={gpsAccuracy}
-          hideOverlays={Boolean(bookingSpa)}
+          hideOverlays={Boolean(bookingSpa) || Boolean(detailSpa)}
           className="w-full h-full min-h-[550px]"
         />
 
@@ -1634,6 +1857,7 @@ export const PetMapHeroView = ({ embedded = false }) => {
         {/* Floating Notification for Location Request / Status */}
         {locationNotice && !bookingSpa && !outOfHanoiAlert && (
           <div
+            data-testid={locationNotice.testId || 'location-notice'}
             className={`absolute ${
               isNavigating ? 'top-28' : 'top-16'
             } left-4 z-[1006] max-w-sm animate-scale-up pointer-events-auto`}
@@ -1677,6 +1901,32 @@ export const PetMapHeroView = ({ embedded = false }) => {
           isOpen={Boolean(bookingSpa)}
           onClose={() => setBookingSpa(null)}
           spa={bookingSpa}
+          userCoords={userCoords}
+        />
+      )}
+
+      {/* Horizontal Spa/Vet Detail Modal (with Spa Owner setup info & customer reviews) */}
+      {detailSpa && (
+        <SpaDetailModal
+          isOpen={Boolean(detailSpa)}
+          onClose={() => setDetailSpa(null)}
+          spa={detailSpa}
+          onBook={(target) => setBookingSpa(target)}
+          onGetDirections={handleGetDirections}
+          onRatingUpdated={(spaId, stats) => {
+            setSpas((prev) =>
+              prev.map((item) =>
+                item.id === spaId
+                  ? { ...item, rating: stats.rating, reviewCount: stats.reviewCount }
+                  : item
+              )
+            );
+            setSelectedSpa((prev) =>
+              prev && prev.id === spaId
+                ? { ...prev, rating: stats.rating, reviewCount: stats.reviewCount }
+                : prev
+            );
+          }}
         />
       )}
     </div>

@@ -4,6 +4,19 @@ import { supabase, isSupabaseConfigured } from './supabaseClient';
 
 const delay = (ms = 200) => new Promise((resolve) => setTimeout(resolve, ms));
 
+export const MAX_PETS = 5;
+
+export const DEFAULT_FALLBACK_PET = {
+  id: 'pet-default-dog',
+  name: 'Lucky',
+  type: 'dog',
+  breed: 'Corgi Pembroke',
+  age: '8 tháng',
+  weight: '8.5 kg',
+  gender: 'Đực',
+  avatar: 'https://images.unsplash.com/photo-1543466835-00a7907e9de1?w=200&auto=format&fit=crop&q=80',
+};
+
 const getCurrentUserFromStorage = () => {
   let user = storage.get('current_user');
   if (!user) {
@@ -50,9 +63,19 @@ export const userService = {
     return user.pets || [];
   },
 
-  async addPet(petData) {
+  async addPet(petData, { includeDefaultPetIfEmpty = false } = {}) {
     await delay(250);
     const user = getCurrentUserFromStorage();
+    const existingPets = Array.isArray(user.pets) ? user.pets : [];
+    const basePets =
+      includeDefaultPetIfEmpty && existingPets.length === 0
+        ? [{ ...DEFAULT_FALLBACK_PET }]
+        : [...existingPets];
+
+    if (basePets.length >= MAX_PETS) {
+      throw new Error(`Bạn chỉ có thể thêm tối đa ${MAX_PETS} bé thú cưng.`);
+    }
+
     const newPet = {
       id: 'pet-' + Date.now(),
       avatar:
@@ -61,7 +84,7 @@ export const userService = {
           : 'https://images.unsplash.com/photo-1543466835-00a7907e9de1?w=200&auto=format&fit=crop&q=80',
       ...petData,
     };
-    const updatedPets = [...(user.pets || []), newPet];
+    const updatedPets = [...basePets, newPet];
     const updated = { ...user, pets: updatedPets };
     storage.set('current_user', updated);
     return newPet;

@@ -29,6 +29,8 @@ import LoginPage from './pages/LoginPage';
 import RegisterPage from './pages/RegisterPage';
 import ResetPasswordPage from './pages/ResetPasswordPage';
 import OwnerDashboardPage from './pages/OwnerDashboardPage';
+import ShopDashboardPage from './pages/ShopDashboardPage';
+import AdminDashboardPage from './pages/AdminDashboardPage';
 
 // Reset window scroll to top (header) on every route/query navigation unless jumping to an explicit #hash anchor
 function ScrollToTop() {
@@ -80,6 +82,8 @@ function App() {
                     <Route path="/register" element={<RegisterPage />} />
                     <Route path="/reset-password" element={<ResetPasswordPage />} />
                     <Route path="/owner-dashboard" element={<OwnerDashboardPage />} />
+                    <Route path="/shop-dashboard" element={<ShopDashboardPage />} />
+                    <Route path="/admin" element={<AdminDashboardPage />} />
                     <Route path="*" element={<Navigate to="/" replace />} />
                   </Routes>
                 </main>

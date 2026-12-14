@@ -85,6 +85,7 @@ export const createPetPinIcon = (options = false) => {
     label = '',
     rating = '',
     showLabel = true,
+    spaId = '',
   } = opts;
 
   const primaryColor = isVet
@@ -166,9 +167,9 @@ export const createPetPinIcon = (options = false) => {
     : '';
 
   return L.divIcon({
-    className: 'custom-spa-pin',
+    className: `custom-spa-pin ${isVet ? 'petosory-vet-pin' : 'petosory-spa-pin'}`,
     html: `
-      <div style="
+      <div data-testid="pet-marker-${escapeHtml(spaId || 'item')}" data-pin-type="${isVet ? 'vet' : 'spa'}" style="
         position: relative;
         display: flex;
         flex-direction: column;
@@ -319,6 +320,108 @@ export const createRouteEtaLabelIcon = (text = '', isSelected = true) =>
     `,
     iconSize: [0, 0],
     iconAnchor: [0, 0],
+  });
+
+export const UNRELATED_HANOI_POIS = [
+  {
+    id: 'poi-cafe-hoangcau',
+    name: 'Highlands Coffee Hoàng Cầu',
+    categoryLabel: 'Quán cà phê',
+    iconEmoji: '☕',
+    address: '36 Hoàng Cầu, Ô Chợ Dừa, Đống Đa, Hà Nội',
+    lat: 21.0169,
+    lng: 105.8229,
+  },
+  {
+    id: 'poi-park-thongnhat',
+    name: 'Công viên Thống Nhất',
+    categoryLabel: 'Công viên',
+    iconEmoji: '🌳',
+    address: '354A Lê Duẩn, Đống Đa, Hà Nội',
+    lat: 21.0132,
+    lng: 105.8428,
+  },
+  {
+    id: 'poi-restaurant-langha',
+    name: 'Nhà hàng Phở Lý Quốc Sư',
+    categoryLabel: 'Nhà hàng',
+    iconEmoji: '🍜',
+    address: '87 Láng Hạ, Thành Công, Ba Đình, Hà Nội',
+    lat: 21.0195,
+    lng: 105.8145,
+  },
+  {
+    id: 'poi-cafe-thaiha',
+    name: 'Cộng Cà Phê Thái Hà',
+    categoryLabel: 'Quán cà phê',
+    iconEmoji: '☕',
+    address: '101 Thái Hà, Trung Liệt, Đống Đa, Hà Nội',
+    lat: 21.0112,
+    lng: 105.8221,
+  },
+];
+
+/**
+ * Muted, smaller non-pet POI marker placed strictly on a lower layer (zIndexOffset < 0)
+ * so Pet Spa & Vet pins remain visually dominant at all times (MP01, MP03).
+ */
+export const createUnrelatedPoiIcon = (poi) =>
+  L.divIcon({
+    className: 'unrelated-poi-pin',
+    html: `
+      <div data-testid="unrelated-poi-${escapeHtml(poi.id)}" data-pin-type="unrelated" style="
+        transform: translate(-50%, -50%);
+        width: 24px;
+        height: 24px;
+        border-radius: 50%;
+        background: rgba(100, 116, 139, 0.78);
+        border: 1.5px solid rgba(255, 255, 255, 0.85);
+        color: #ffffff;
+        font-size: 11px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        box-shadow: 0 2px 6px rgba(15, 23, 42, 0.2);
+        opacity: 0.82;
+        cursor: pointer;
+      " title="${escapeHtml(poi.name)} (${escapeHtml(poi.categoryLabel)})">${poi.iconEmoji || '📍'}</div>
+    `,
+    iconSize: [24, 24],
+    iconAnchor: [12, 12],
+  });
+
+/**
+ * Smart cluster badge for high-density areas at far zoom levels (MP06)
+ */
+export const createClusterIcon = (count = 2, spaCount = 0, vetCount = 0) =>
+  L.divIcon({
+    className: 'petosory-cluster-pin',
+    html: `
+      <div data-testid="map-cluster-marker" data-cluster-count="${count}" style="
+        transform: translate(-50%, -50%);
+        min-width: 44px;
+        height: 44px;
+        padding: 0 10px;
+        border-radius: 999px;
+        background: linear-gradient(135deg, #f97316 0%, #10b981 100%);
+        border: 3px solid #ffffff;
+        color: #ffffff;
+        font-size: 13px;
+        font-weight: 900;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        line-height: 1;
+        box-shadow: 0 6px 18px rgba(15, 23, 42, 0.35);
+        cursor: pointer;
+      ">
+        <span>${count}</span>
+        <span style="font-size:8px;font-weight:700;opacity:0.92;margin-top:2px;">${spaCount}S·${vetCount}Y</span>
+      </div>
+    `,
+    iconSize: [44, 44],
+    iconAnchor: [22, 22],
   });
 
 export const getCurrentPosition = () => {

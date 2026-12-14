@@ -1,0 +1,285 @@
+import { storage } from '../utils/storage';
+
+const VOUCHERS_KEY = 'platform_vouchers';
+
+const INITIAL_VOUCHERS = [
+  {
+    id: 'vch-petosory20',
+    code: 'PETOSORY20',
+    title: 'Giảm 20.000₫ toàn sàn Petosory',
+    type: 'fixed', // 'fixed' | 'percent'
+    value: 20000,
+    maxDiscount: 20000,
+    minOrderValue: 100000,
+    usageLimit: 500,
+    usedCount: 42,
+    expiresAt: '2026-12-31',
+    isActive: true,
+    createdAt: '01/10/2026',
+  },
+  {
+    id: 'vch-freeship',
+    code: 'FREESHIP',
+    title: 'Miễn phí vận chuyển (tối đa 25.000₫)',
+    type: 'fixed',
+    value: 25000,
+    maxDiscount: 25000,
+    minOrderValue: 0,
+    usageLimit: 1000,
+    usedCount: 118,
+    expiresAt: '2026-12-31',
+    isActive: true,
+    createdAt: '01/10/2026',
+  },
+  {
+    id: 'vch-petcare10',
+    code: 'PETCARE10',
+    title: 'Giảm 10% (tối đa 60.000₫) cho đơn từ 300K',
+    type: 'percent',
+    value: 10,
+    maxDiscount: 60000,
+    minOrderValue: 300000,
+    usageLimit: 300,
+    usedCount: 19,
+    startsAt: '2025-01-01',
+    expiresAt: '2027-12-31',
+    assignedEmail: null,
+    isActive: true,
+    createdAt: '15/11/2026',
+  },
+  {
+    id: 'vch-expired',
+    code: 'EXPIRED2025',
+    title: 'Mã ưu đãi đã hết hạn',
+    type: 'fixed',
+    value: 50000,
+    maxDiscount: 50000,
+    minOrderValue: 0,
+    usageLimit: 100,
+    usedCount: 0,
+    startsAt: '2024-01-01',
+    expiresAt: '2025-01-01',
+    assignedEmail: null,
+    isActive: true,
+    createdAt: '01/01/2024',
+  },
+  {
+    id: 'vch-future',
+    code: 'FUTURE2099',
+    title: 'Mã ưu đãi chưa đến thời gian áp dụng',
+    type: 'fixed',
+    value: 50000,
+    maxDiscount: 50000,
+    minOrderValue: 0,
+    usageLimit: 100,
+    usedCount: 0,
+    startsAt: '2099-01-01',
+    expiresAt: '2099-12-31',
+    assignedEmail: null,
+    isActive: true,
+    createdAt: '01/01/2026',
+  },
+  {
+    id: 'vch-viponly',
+    code: 'VIPONLY',
+    title: 'Mã riêng dành cho tài khoản VIP',
+    type: 'fixed',
+    value: 100000,
+    maxDiscount: 100000,
+    minOrderValue: 0,
+    usageLimit: 10,
+    usedCount: 0,
+    startsAt: '2025-01-01',
+    expiresAt: '2027-12-31',
+    assignedEmail: 'vip@petosory.vn',
+    isActive: true,
+    createdAt: '01/01/2026',
+  },
+  {
+    id: 'vch-lastone',
+    code: 'LASTONE',
+    title: 'Mã Flash Sale chỉ còn 1 lượt cuối',
+    type: 'fixed',
+    value: 30000,
+    maxDiscount: 30000,
+    minOrderValue: 50000,
+    usageLimit: 1,
+    usedCount: 0,
+    startsAt: '2025-01-01',
+    expiresAt: '2027-12-31',
+    assignedEmail: null,
+    isActive: true,
+    createdAt: '01/01/2026',
+  },
+];
+
+const initVouchersStorage = () => {
+  let list = storage.get(VOUCHERS_KEY);
+  if (!Array.isArray(list) || list.length === 0) {
+    storage.set(VOUCHERS_KEY, INITIAL_VOUCHERS);
+    list = INITIAL_VOUCHERS;
+  } else {
+    const existing = new Set(list.map((v) => v.code));
+    const missing = INITIAL_VOUCHERS.filter((v) => !existing.has(v.code));
+    if (missing.length > 0) {
+      list = [...list, ...missing];
+      storage.set(VOUCHERS_KEY, list);
+    }
+  }
+  return list;
+};
+
+const notifyVouchersUpdated = () => {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('petosory:vouchers-updated'));
+  }
+};
+
+export const promoService = {
+  getVouchersSync() {
+    return initVouchersStorage();
+  },
+
+  async getVouchers() {
+    return initVouchersStorage();
+  },
+
+  async createVoucher(input) {
+    const cleanCode = String(input.code || '')
+      .trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9_-]/g, '');
+    if (cleanCode.length < 3) {
+      throw new Error('Mã voucher phải gồm ít nhất 3 ký tự (chữ in hoa và số)');
+    }
+
+    const type = input.type === 'percent' ? 'percent' : 'fixed';
+    const value = Number(input.value);
+    if (!Number.isFinite(value) || value <= 0) {
+      throw new Error('Mức giảm phải lớn hơn 0');
+    }
+    if (type === 'percent' && value > 80) {
+      throw new Error('Mức giảm theo phần trăm không được vượt quá 80%');
+    }
+
+    const list = initVouchersStorage();
+    if (list.some((v) => v.code === cleanCode)) {
+      throw new Error(`Mã voucher "${cleanCode}" đã tồn tại trên sàn`);
+    }
+
+    const maxDiscount =
+      type === 'percent'
+        ? Math.max(10000, Number(input.maxDiscount) || 50000)
+        : value;
+    const minOrderValue = Math.max(0, Number(input.minOrderValue) || 0);
+    const usageLimit = Math.max(1, Math.floor(Number(input.usageLimit) || 100));
+
+    const newVoucher = {
+      id: 'vch-' + Date.now(),
+      code: cleanCode,
+      title:
+        String(input.title || '').trim() ||
+        (type === 'percent'
+          ? `Giảm ${value}% (tối đa ${maxDiscount.toLocaleString('vi-VN')}₫)`
+          : `Giảm ${value.toLocaleString('vi-VN')}₫ toàn sàn`),
+      type,
+      value,
+      maxDiscount,
+      minOrderValue,
+      usageLimit,
+      usedCount: 0,
+      expiresAt: input.expiresAt || '2026-12-31',
+      isActive: true,
+      createdAt: new Date().toLocaleDateString('vi-VN'),
+    };
+
+    const next = [newVoucher, ...list];
+    storage.set(VOUCHERS_KEY, next);
+    notifyVouchersUpdated();
+    return newVoucher;
+  },
+
+  async toggleVoucher(id) {
+    const list = initVouchersStorage();
+    const idx = list.findIndex((v) => v.id === id);
+    if (idx === -1) throw new Error('Không tìm thấy mã voucher');
+    list[idx] = { ...list[idx], isActive: !list[idx].isActive };
+    storage.set(VOUCHERS_KEY, list);
+    notifyVouchersUpdated();
+    return list[idx];
+  },
+
+  async deleteVoucher(id) {
+    const list = initVouchersStorage();
+    const next = list.filter((v) => v.id !== id);
+    storage.set(VOUCHERS_KEY, next);
+    notifyVouchersUpdated();
+    return next;
+  },
+
+  /**
+   * Validate and calculate discount for a platform voucher in CartContext
+   */
+  validateVoucher(code, subtotal = 0, userEmail = '') {
+    const clean = String(code || '').trim().toUpperCase();
+    const list = initVouchersStorage();
+    const voucher = list.find((v) => v.code === clean);
+    if (!voucher) return { found: false };
+
+    if (!voucher.isActive) {
+      return { found: true, valid: false, code: 'VOUCHER_INACTIVE', message: `Mã ${clean} hiện đang tạm ngưng áp dụng.` };
+    }
+    if (voucher.startsAt) {
+      const start = new Date(`${String(voucher.startsAt).slice(0, 10)}T00:00:00`);
+      if (!Number.isNaN(start.getTime()) && start.getTime() > Date.now()) {
+        return { found: true, valid: false, code: 'VOUCHER_NOT_STARTED', message: `Mã ${clean} chưa đến thời gian hiệu lực.` };
+      }
+    }
+    if (voucher.expiresAt) {
+      const exp = new Date(`${String(voucher.expiresAt).slice(0, 10)}T23:59:59`);
+      if (!Number.isNaN(exp.getTime()) && exp.getTime() < Date.now()) {
+        return { found: true, valid: false, code: 'VOUCHER_EXPIRED', message: `Mã ${clean} đã hết hạn sử dụng.` };
+      }
+    }
+    if (
+      voucher.assignedEmail &&
+      String(userEmail || '').trim().toLowerCase() !== voucher.assignedEmail.toLowerCase()
+    ) {
+      return {
+        found: true,
+        valid: false,
+        code: 'VOUCHER_FORBIDDEN',
+        message: `Mã ${clean} chỉ dành riêng cho tài khoản khác.`,
+      };
+    }
+    if (voucher.usageLimit > 0 && (voucher.usedCount || 0) >= voucher.usageLimit) {
+      return { found: true, valid: false, code: 'VOUCHER_EXHAUSTED', message: `Mã ${clean} đã hết lượt sử dụng.` };
+    }
+    if (subtotal < (voucher.minOrderValue || 0)) {
+      return {
+        found: true,
+        valid: false,
+        code: 'VOUCHER_MIN_ORDER',
+        message: `Mã ${clean} áp dụng cho đơn từ ${voucher.minOrderValue.toLocaleString('vi-VN')}₫ trở lên.`,
+      };
+    }
+
+    const discount =
+      voucher.type === 'percent'
+        ? Math.min(
+            voucher.maxDiscount || Infinity,
+            Math.round((subtotal * voucher.value) / 100)
+          )
+        : voucher.value;
+
+    return {
+      found: true,
+      valid: true,
+      voucher,
+      discount,
+      message: `Áp dụng ${voucher.title} (-${discount.toLocaleString('vi-VN')}₫) thành công!`,
+    };
+  },
+};
+
+export default promoService;
