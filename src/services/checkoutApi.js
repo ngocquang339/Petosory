@@ -125,6 +125,12 @@ export const checkoutApi = {
     });
   },
 
+  async getOrderPaymentStatus(orderId) {
+    return apiRequest(`/orders/${encodeURIComponent(orderId)}/payment-status`, {
+      method: 'GET',
+    });
+  },
+
   async switchOrderToCod(orderId) {
     return apiRequest(`/orders/${encodeURIComponent(orderId)}/switch-cod`, {
       method: 'POST',

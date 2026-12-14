@@ -20,8 +20,9 @@ export const DEFAULT_FALLBACK_PET = {
 const getCurrentUserFromStorage = () => {
   let user = storage.get('current_user');
   if (!user) {
-    storage.set('current_user', INITIAL_USER);
-    user = INITIAL_USER;
+    const cleanInitial = { ...INITIAL_USER, pets: [] };
+    storage.set('current_user', cleanInitial);
+    user = cleanInitial;
   }
   return user;
 };

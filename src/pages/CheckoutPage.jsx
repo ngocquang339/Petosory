@@ -3,7 +3,6 @@ import { useNavigate, Link, useSearchParams } from 'react-router-dom';
 import {
   CreditCard,
   Truck,
-  ShieldCheck,
   CheckCircle2,
   ChevronRight,
   ArrowLeft,
@@ -35,11 +34,37 @@ import { validateCheckoutForm } from '../utils/validators';
 import Button from '../components/common/Button';
 import Input from '../components/common/Input';
 import Modal from '../components/common/Modal';
+import VietQrPaymentBox from '../components/checkout/VietQrPaymentBox';
 
 const COMPLETED_CHECKOUT_KEY = 'petosory_last_completed_checkout';
 
 const generateIdempotencyKey = () =>
   `idem-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+
+const playPaymentSuccessChime = () => {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const notes = [523.25, 659.25, 783.99]; // C5 - E5 - G5 pleasant triad
+    notes.forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.value = freq;
+      const start = ctx.currentTime + idx * 0.1;
+      gain.gain.setValueAtTime(0.001, start);
+      gain.gain.exponentialRampToValueAtTime(0.14, start + 0.03);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.32);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + 0.35);
+    });
+  } catch {
+    // ignore if browser blocks autoplay audio
+  }
+};
 
 export const CheckoutPage = () => {
   const navigate = useNavigate();
@@ -85,8 +110,65 @@ export const CheckoutPage = () => {
 
   // TC20, TC21, TC22: Online Payment Gateway Modal state
   const [pendingPaymentOrder, setPendingPaymentOrder] = useState(null);
+  const [paymentSuccessOrder, setPaymentSuccessOrder] = useState(null);
   const [paymentBusy, setPaymentBusy] = useState(false);
   const [paymentError, setPaymentError] = useState('');
+  const [qrCountdown, setQrCountdown] = useState(900); // 15 minutes stock hold
+  const [draftOrderCode] = useState(() => `PET${String(Date.now()).slice(-6)}`);
+  const autoRedirectTimerRef = useRef(null);
+
+  const pendingOrderId = pendingPaymentOrder?.id || null;
+  useEffect(() => {
+    if (!pendingOrderId) return;
+    const timer = setInterval(() => {
+      setQrCountdown((prev) => (prev > 0 ? prev - 1 : 0));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [pendingOrderId]);
+
+  // Auto-poll Backend every 2.5s while QR Modal is open to detect real SePay / MB Bank incoming transfer
+  useEffect(() => {
+    if (!pendingOrderId) return;
+    let cancelled = false;
+    let inFlight = false;
+
+    const pollOnce = async () => {
+      if (cancelled || inFlight) return;
+      inFlight = true;
+      try {
+        const res = await orderService.checkOrderPaymentStatus(pendingOrderId);
+        if (cancelled || !res) return;
+
+        if (res.lastPaymentError) {
+          setPaymentError(res.lastPaymentError);
+        }
+
+        if (res.paid && res.order) {
+          // Immediately close QR modal, chime, show Paid Success confirmation & auto-redirect!
+          setPendingPaymentOrder(null);
+          setPaymentError('');
+          setPaymentSuccessOrder(res.order);
+          playPaymentSuccessChime();
+        }
+      } catch {
+        // Silent retry on next interval
+      } finally {
+        inFlight = false;
+      }
+    };
+
+    const pollTimer = setInterval(pollOnce, 2500);
+    return () => {
+      cancelled = true;
+      clearInterval(pollTimer);
+    };
+  }, [pendingOrderId]);
+
+  useEffect(() => {
+    return () => {
+      if (autoRedirectTimerRef.current) clearTimeout(autoRedirectTimerRef.current);
+    };
+  }, []);
 
   // TC23 & TC10: Stable idempotency key per checkout attempt & synchronous double-click lock
   const idempotencyKeyRef = useRef(generateIdempotencyKey());
@@ -172,6 +254,19 @@ export const CheckoutPage = () => {
     // TC25: replace: true prevents Back button from returning to submitted checkout form
     navigate(`/orders/${createdOrder.id}?new=true`, { replace: true });
   };
+
+  // Auto-redirect to order detail 2.4s after showing the Payment Success confirmation modal
+  useEffect(() => {
+    if (!paymentSuccessOrder) return;
+    autoRedirectTimerRef.current = setTimeout(() => {
+      const targetOrder = paymentSuccessOrder;
+      setPaymentSuccessOrder(null);
+      finalizePostOrderSuccess(targetOrder);
+    }, 2400);
+    return () => {
+      if (autoRedirectTimerRef.current) clearTimeout(autoRedirectTimerRef.current);
+    };
+  }, [paymentSuccessOrder]);
 
   if (authLoading) {
     return (
@@ -274,7 +369,7 @@ export const CheckoutPage = () => {
     );
   }
 
-  if (checkoutItems.length === 0 && !pendingPaymentOrder) {
+  if (checkoutItems.length === 0 && !pendingPaymentOrder && !paymentSuccessOrder) {
     return (
       <div className="max-w-xl mx-auto px-4 py-20 text-center space-y-4">
         <h2 className="text-xl font-bold">Không có sản phẩm nào để thanh toán!</h2>
@@ -350,6 +445,7 @@ export const CheckoutPage = () => {
 
       // TC20/21/22: Online payment opens interactive gateway modal before completion
       if (paymentMethod !== 'COD' && createdOrder.status === 'PENDING_PAYMENT') {
+        setQrCountdown(900);
         setPendingPaymentOrder(createdOrder);
         setPaymentError('');
       } else {
@@ -733,6 +829,17 @@ export const CheckoutPage = () => {
                 );
               })}
             </div>
+
+            {/* Real Dynamic VietQR Preview immediately shown when user selects VNPAY */}
+            {paymentMethod === 'VNPAY' && finalTotal > 0 && (
+              <div className="pt-2">
+                <VietQrPaymentBox
+                  amount={finalTotal}
+                  orderCode={draftOrderCode}
+                  compact
+                />
+              </div>
+            )}
           </div>
         </div>
 
@@ -846,18 +953,27 @@ export const CheckoutPage = () => {
         isOpen={Boolean(pendingPaymentOrder)}
         onClose={handlePaymentCancel}
         title={`Cổng thanh toán ${pendingPaymentOrder?.paymentMethod || 'Online'}`}
-        size="sm"
+        size="md"
       >
         {pendingPaymentOrder && (
           <div data-testid="payment-gateway-modal" className="space-y-4">
-            <div className="p-4 rounded-2xl bg-sky-50 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-800 text-center space-y-1">
-              <p className="text-xs font-bold text-sky-700 dark:text-sky-300">
-                Mã đơn hàng #{pendingPaymentOrder.id} • Đang giữ chỗ tồn kho (15 phút)
-              </p>
-              <p className="text-2xl font-black text-slate-900 dark:text-white tabular-nums">
-                {formatCurrency(pendingPaymentOrder.totalAmount)}
-              </p>
-            </div>
+            {pendingPaymentOrder.paymentMethod === 'VNPAY' ? (
+              <VietQrPaymentBox
+                amount={pendingPaymentOrder.totalAmount}
+                orderCode={pendingPaymentOrder.id}
+                countdownSeconds={qrCountdown}
+                autoChecking
+              />
+            ) : (
+              <div className="p-4 rounded-2xl bg-sky-50 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-800 text-center space-y-1">
+                <p className="text-xs font-bold text-sky-700 dark:text-sky-300">
+                  Mã đơn hàng #{pendingPaymentOrder.id} • Đang giữ chỗ tồn kho (15 phút)
+                </p>
+                <p className="text-2xl font-black text-slate-900 dark:text-white tabular-nums">
+                  {formatCurrency(pendingPaymentOrder.totalAmount)}
+                </p>
+              </div>
+            )}
 
             {paymentError && (
               <div
@@ -924,6 +1040,71 @@ export const CheckoutPage = () => {
                 Hủy giao dịch &amp; Hoàn lại tồn kho
               </button>
             </div>
+          </div>
+        )}
+      </Modal>
+
+      {/* Auto-Detected Payment Success Confirmation Modal (after QR closes automatically) */}
+      <Modal
+        isOpen={Boolean(paymentSuccessOrder)}
+        onClose={() => {
+          if (autoRedirectTimerRef.current) clearTimeout(autoRedirectTimerRef.current);
+          const targetOrder = paymentSuccessOrder;
+          setPaymentSuccessOrder(null);
+          if (targetOrder) finalizePostOrderSuccess(targetOrder);
+        }}
+        title="Thanh toán chuyển khoản thành công"
+        size="sm"
+      >
+        {paymentSuccessOrder && (
+          <div data-testid="payment-success-modal" className="text-center space-y-4 py-2">
+            <div className="w-16 h-16 rounded-full bg-emerald-100 dark:bg-emerald-950/70 border-4 border-emerald-200 dark:border-emerald-800 text-emerald-600 dark:text-emerald-400 flex items-center justify-center mx-auto animate-scale-up">
+              <CheckCircle2 className="w-9 h-9" />
+            </div>
+
+            <div className="space-y-1.5">
+              <h3 className="text-lg font-black text-slate-900 dark:text-white">
+                Đã nhận tiền chuyển khoản thành công!
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Đơn hàng của bạn đã được xác nhận thanh toán tự động và chuyển tới cửa hàng chuẩn bị giao.
+              </p>
+            </div>
+
+            <div className="p-3.5 rounded-2xl bg-emerald-50/80 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 space-y-1.5 text-xs">
+              <div className="flex justify-between">
+                <span className="text-slate-500 dark:text-slate-400">Số tiền đã thanh toán:</span>
+                <strong className="text-emerald-700 dark:text-emerald-300 font-black tabular-nums">
+                  {formatCurrency(paymentSuccessOrder.paidAmount || paymentSuccessOrder.totalAmount)}
+                </strong>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500 dark:text-slate-400">Trạng thái:</span>
+                <strong className="text-emerald-700 dark:text-emerald-300 font-bold">
+                  Đã thanh toán thành công
+                </strong>
+              </div>
+            </div>
+
+            <p className="text-[11px] text-slate-400">
+              Hệ thống đang tự động chuyển sang trang chi tiết đơn hàng...
+            </p>
+
+            <Button
+              type="button"
+              variant="primary"
+              size="md"
+              data-testid="payment-success-continue-btn"
+              className="w-full bg-emerald-600 hover:bg-emerald-700"
+              onClick={() => {
+                if (autoRedirectTimerRef.current) clearTimeout(autoRedirectTimerRef.current);
+                const targetOrder = paymentSuccessOrder;
+                setPaymentSuccessOrder(null);
+                finalizePostOrderSuccess(targetOrder);
+              }}
+            >
+              Xem chi tiết đơn hàng ngay
+            </Button>
           </div>
         )}
       </Modal>

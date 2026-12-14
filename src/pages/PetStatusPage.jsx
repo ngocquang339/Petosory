@@ -20,11 +20,16 @@ import {
   AlertTriangle,
   FileText,
   PawPrint,
+  Building2,
+  BellRing,
+  X,
 } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
+import { ROLES } from '../utils/constants';
 import AnimatedPetCharacter from '../components/pet/AnimatedPetCharacter';
 import { petStatusService } from '../services/petStatusService';
-import { DEFAULT_FALLBACK_PET, MAX_PETS } from '../services/userService';
+import { spaService } from '../services/spaService';
+import { MAX_PETS } from '../services/userService';
 import Button from '../components/common/Button';
 import Modal from '../components/common/Modal';
 import Input from '../components/common/Input';
@@ -128,6 +133,18 @@ const QUICK_TAG_GROUPS = [
       { label: 'Sốt nhẹ / nóng mũi', severity: 'alert' },
     ],
   },
+  {
+    id: 'post_visit',
+    title: 'Theo dõi hậu khám / sau dịch vụ Spa',
+    icon: Stethoscope,
+    tags: [
+      { label: 'Hồi phục tốt sau khám', severity: 'good' },
+      { label: 'Uống thuốc đều, không phản ứng phụ', severity: 'good' },
+      { label: 'Có dấu hiệu dị ứng thuốc / nổi mẩn', severity: 'alert' },
+      { label: 'Tái phát triệu chứng cũ', severity: 'alert' },
+      { label: 'Sưng đỏ / kích ứng sau Spa', severity: 'alert' },
+    ],
+  },
 ];
 
 const QUICK_NOTE_TEMPLATES = [
@@ -151,13 +168,15 @@ const formatDateTime = (iso) => {
 };
 
 export const PetStatusPage = () => {
-  const { user, addPet } = useAuth();
+  const { user, role, addPet, deletePet } = useAuth();
 
   // Add Pet centered panel state
   const [addPetOpen, setAddPetOpen] = useState(false);
   const [addingPet, setAddingPet] = useState(false);
   const [petFormError, setPetFormError] = useState('');
   const [petAddedNotice, setPetAddedNotice] = useState('');
+  const [petToRemove, setPetToRemove] = useState(null);
+  const [removingPet, setRemovingPet] = useState(false);
   const [petForm, setPetForm] = useState({
     name: '',
     type: 'dog',
@@ -169,15 +188,14 @@ export const PetStatusPage = () => {
 
   const petList = useMemo(() => {
     if (user?.pets && user.pets.length > 0) {
-      // Put dog first if available so the animated 2D puppy matches immediately
       return [...user.pets].sort((a, b) => (a.type === 'dog' ? -1 : b.type === 'dog' ? 1 : 0));
     }
-    return [DEFAULT_FALLBACK_PET];
+    return [];
   }, [user]);
 
-  const [selectedPetId, setSelectedPetId] = useState(petList[0].id);
+  const [selectedPetId, setSelectedPetId] = useState(() => petList[0]?.id || null);
   const activePet = useMemo(
-    () => petList.find((p) => p.id === selectedPetId) || petList[0],
+    () => petList.find((p) => p.id === selectedPetId) || petList[0] || null,
     [petList, selectedPetId]
   );
 
@@ -188,16 +206,51 @@ export const PetStatusPage = () => {
   const [appetiteLevel, setAppetiteLevel] = useState(5);
   const [note, setNote] = useState('');
   const [saving, setSaving] = useState(false);
-  const [savedToast, setSavedToast] = useState(false);
+  const [savedToast, setSavedToast] = useState('');
+
+  // Linked Spa booking / case for post-visit follow-up
+  const [recentBookings, setRecentBookings] = useState([]);
+  const [selectedBookingId, setSelectedBookingId] = useState('');
 
   // History logs
   const [logs, setLogs] = useState(() => petStatusService.getLogs());
   const [filterByPet, setFilterByPet] = useState(false);
 
+  // Load recent Spa bookings so pet owner can link status updates to a specific case
+  useEffect(() => {
+    let mounted = true;
+    spaService
+      .getSpaBookings()
+      .then((list) => {
+        if (!mounted || !Array.isArray(list)) return;
+        const activeList = list.filter((b) => b.status !== 'CANCELLED');
+        setRecentBookings(activeList);
+      })
+      .catch(() => {});
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  // Auto-select latest booking matching the active pet (if available)
+  useEffect(() => {
+    if (recentBookings.length === 0) return;
+    const petNameLower = String(activePet?.name || '').trim().toLowerCase();
+    const match =
+      recentBookings.find((b) => String(b.petName || '').trim().toLowerCase() === petNameLower) ||
+      recentBookings[0];
+    if (match && !selectedBookingId) {
+      setSelectedBookingId(String(match.id));
+    }
+  }, [recentBookings, activePet, selectedBookingId]);
+
   // Keep selectedPetId valid when petList updates
   useEffect(() => {
-    if (!petList.some((p) => p.id === selectedPetId)) {
-      setSelectedPetId(petList[0].id);
+    const nextId = petList[0]?.id || null;
+    if (selectedPetId && !petList.some((p) => p.id === selectedPetId)) {
+      setSelectedPetId(nextId);
+    } else if (!selectedPetId && nextId) {
+      setSelectedPetId(nextId);
     }
   }, [petList, selectedPetId]);
 
@@ -247,7 +300,10 @@ export const PetStatusPage = () => {
 
   const handleSaveStatus = (e) => {
     e.preventDefault();
+    if (!activePet) return;
     setSaving(true);
+
+    const linkedBooking = recentBookings.find((b) => String(b.id) === String(selectedBookingId)) || null;
 
     const newLog = petStatusService.addLog({
       petId: activePet.id,
@@ -258,13 +314,28 @@ export const PetStatusPage = () => {
       energyLevel,
       appetiteLevel,
       note: note.trim() || `Cập nhật nhanh: Bé ${activePet.name} đang ở trạng thái ${MOOD_OPTIONS.find((m) => m.id === selectedMood)?.label || 'bình thường'}.`,
+      ...(linkedBooking
+        ? {
+            bookingId: linkedBooking.id,
+            spaId: linkedBooking.spaId || null,
+            spaName: linkedBooking.spaName || 'Petosory Flagship Spa & Grooming',
+            serviceName: linkedBooking.serviceName || 'Chăm sóc / Thăm khám',
+            ownerName: user?.name || linkedBooking.contactName || 'Chủ nuôi',
+            ownerPhone: user?.phone || linkedBooking.contactPhone || '',
+            notifySpa: true,
+          }
+        : {}),
     });
 
     setLogs((prev) => [newLog, ...prev]);
     setNote('');
     setSaving(false);
-    setSavedToast(true);
-    setTimeout(() => setSavedToast(false), 3500);
+    setSavedToast(
+      linkedBooking
+        ? `Đã lưu tình trạng bé ${activePet.name} & gửi thông báo hậu khám tới ${linkedBooking.spaName || 'cơ sở Spa'}!`
+        : `Đã lưu nhật ký tình trạng của bé ${activePet.name} thành công!`
+    );
+    setTimeout(() => setSavedToast(''), 4000);
   };
 
   const handleDeleteLog = (logId) => {
@@ -302,16 +373,13 @@ export const PetStatusPage = () => {
     setPetFormError('');
     setAddingPet(true);
     try {
-      const created = await addPet(
-        {
-          ...petForm,
-          name: cleanName,
-          breed: petForm.breed.trim(),
-          age: petForm.age.trim(),
-          weight: petForm.weight.trim(),
-        },
-        { includeDefaultPetIfEmpty: true }
-      );
+      const created = await addPet({
+        ...petForm,
+        name: cleanName,
+        breed: petForm.breed.trim(),
+        age: petForm.age.trim(),
+        weight: petForm.weight.trim(),
+      });
       if (created?.id) {
         setSelectedPetId(created.id);
       }
@@ -325,12 +393,71 @@ export const PetStatusPage = () => {
     }
   };
 
+  const handleConfirmRemovePet = async () => {
+    if (!petToRemove) return;
+    setRemovingPet(true);
+    try {
+      const removedName = petToRemove.name;
+      const removedId = petToRemove.id;
+      await deletePet(removedId);
+      if (selectedPetId === removedId) {
+        const remaining = petList.filter((p) => p.id !== removedId);
+        setSelectedPetId(remaining[0]?.id || null);
+      }
+      setPetToRemove(null);
+      setPetAddedNotice(`Đã gỡ bé ${removedName} khỏi danh sách theo dõi.`);
+      setTimeout(() => setPetAddedNotice(''), 4000);
+    } catch (err) {
+      setPetAddedNotice(err?.message || 'Không thể gỡ bé lúc này, vui lòng thử lại.');
+      setTimeout(() => setPetAddedNotice(''), 4000);
+    } finally {
+      setRemovingPet(false);
+    }
+  };
+
   const visibleLogs = useMemo(() => {
     if (!filterByPet) return logs;
+    if (!activePet) return [];
     return logs.filter((item) => item.petId === activePet.id);
-  }, [logs, filterByPet, activePet.id]);
+  }, [logs, filterByPet, activePet]);
 
   const isNeedsCare = selectedMood === 'sad' || selectedMood === 'sick';
+
+  // Spa Owners do not maintain personal pet check-ins; they monitor customer post-visit alerts in Owner Dashboard
+  if (role === ROLES.SPA_OWNER) {
+    return (
+      <div className="bg-slate-50 dark:bg-[#090d16] min-h-[75vh] py-16 px-4">
+        <div
+          data-testid="spa-owner-pet-status-redirect"
+          className="max-w-xl mx-auto bg-white dark:bg-slate-800 rounded-3xl border border-slate-200 dark:border-slate-700 p-8 text-center shadow-xl space-y-5"
+        >
+          <div className="w-16 h-16 rounded-2xl bg-purple-50 dark:bg-purple-950/50 border border-purple-200 dark:border-purple-800 text-purple-600 dark:text-purple-400 flex items-center justify-center mx-auto">
+            <BellRing className="w-8 h-8" />
+          </div>
+          <div className="space-y-2">
+            <h1 className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white">
+              Theo dõi tình trạng thú cưng hậu khám dành cho Chủ Spa
+            </h1>
+            <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 leading-relaxed">
+              Tính năng tự cập nhật nhật ký tình trạng thú cưng chỉ dành cho <strong>Chủ nuôi (Khách hàng)</strong>. Với vai trò <strong>Chủ Spa</strong>, bạn sẽ nhận thông báo và theo dõi tình trạng hậu khám của từng ca trực tiếp trong <strong>Bảng điều khiển Chủ Spa</strong>.
+            </p>
+          </div>
+          <div className="pt-2">
+            <Link to="/owner-dashboard">
+              <Button
+                variant="primary"
+                size="md"
+                icon={Building2}
+                className="bg-purple-600 hover:bg-purple-700"
+              >
+                Mở Bảng quản lý Spa &amp; Thông báo hậu khám
+              </Button>
+            </Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="bg-slate-50 dark:bg-[#090d16] min-h-screen py-8 sm:py-10 transition-colors duration-200">
@@ -346,37 +473,54 @@ export const PetStatusPage = () => {
               Cập nhật tình trạng Boss yêu hôm nay
             </h1>
             <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 max-w-2xl">
-              Chọn nhanh biểu hiện ăn uống, vận động và ghi chú chi tiết — chú cún hoạt họa 2D sẽ phản ánh trực tiếp tâm trạng của bé ngay lập tức!
+              Chọn nhanh biểu hiện ăn uống, vận động và ghi chú chi tiết — bé cún / bé mèo hoạt họa 2D sẽ phản ánh trực tiếp tâm trạng của bé ngay lập tức!
             </p>
           </div>
 
           {/* Pet Selector Pills */}
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2.5 pt-1">
             {petList.map((pet) => {
-              const active = pet.id === activePet.id;
+              const active = pet.id === activePet?.id;
+              const canRemove = Boolean(user?.pets?.some((p) => p.id === pet.id));
               return (
-                <button
-                  key={pet.id}
-                  type="button"
-                  onClick={() => setSelectedPetId(pet.id)}
-                  className={`flex items-center gap-2 px-3.5 py-2 rounded-2xl border text-xs font-bold transition-all cursor-pointer ${
-                    active
-                      ? 'bg-orange-500 text-white border-orange-500 shadow-md shadow-orange-500/25'
-                      : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-orange-400'
-                  }`}
-                >
-                  <PawPrint className="w-3.5 h-3.5 shrink-0" />
-                  <span>{pet.name}</span>
-                  <span
-                    className={`text-[10px] px-1.5 py-0.5 rounded-full ${
+                <div key={pet.id} className="relative inline-flex group">
+                  {canRemove && (
+                    <button
+                      type="button"
+                      data-testid={`remove-pet-btn-${pet.id}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setPetToRemove(pet);
+                      }}
+                      title={`Gỡ bé ${pet.name} khỏi danh sách`}
+                      aria-label={`Gỡ bé ${pet.name} khỏi danh sách`}
+                      className="absolute -top-1.5 -left-1.5 z-10 w-5 h-5 rounded-full bg-slate-700 hover:bg-rose-600 text-white border-2 border-slate-50 dark:border-[#090d16] shadow-sm flex items-center justify-center transition-all cursor-pointer active:scale-90"
+                    >
+                      <X className="w-3 h-3 stroke-[2.5]" />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setSelectedPetId(pet.id)}
+                    className={`flex items-center gap-2 px-3.5 py-2 rounded-2xl border text-xs font-bold transition-all cursor-pointer ${
                       active
-                        ? 'bg-white/20 text-white'
-                        : 'bg-slate-100 dark:bg-slate-700 text-slate-500 dark:text-slate-300'
+                        ? 'bg-orange-500 text-white border-orange-500 shadow-md shadow-orange-500/25'
+                        : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-orange-400'
                     }`}
                   >
-                    {pet.breed || (pet.type === 'cat' ? 'Mèo' : 'Chó')}
-                  </span>
-                </button>
+                    <PawPrint className="w-3.5 h-3.5 shrink-0" />
+                    <span>{pet.name}</span>
+                    <span
+                      className={`text-[10px] px-1.5 py-0.5 rounded-full ${
+                        active
+                          ? 'bg-white/20 text-white'
+                          : 'bg-slate-100 dark:bg-slate-700 text-slate-500 dark:text-slate-300'
+                      }`}
+                    >
+                      {pet.breed || (pet.type === 'cat' ? 'Mèo' : 'Chó')}
+                    </span>
+                  </button>
+                </div>
               );
             })}
 
@@ -412,16 +556,50 @@ export const PetStatusPage = () => {
           </div>
         )}
         {savedToast && (
-          <div className="p-4 rounded-2xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-700/60 text-emerald-800 dark:text-emerald-200 flex items-center justify-between gap-3 animate-scale-up shadow-sm">
+          <div
+            data-testid="pet-status-saved-toast"
+            className="p-4 rounded-2xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-700/60 text-emerald-800 dark:text-emerald-200 flex items-center justify-between gap-3 animate-scale-up shadow-sm"
+          >
             <div className="flex items-center gap-2.5 text-xs sm:text-sm font-bold">
               <CheckCircle2 className="w-5 h-5 text-emerald-500 shrink-0" />
-              <span>
-                Đã lưu tình trạng của bé <strong>{activePet.name}</strong> vào nhật ký sức khỏe!
-              </span>
+              <span>{savedToast}</span>
             </div>
           </div>
         )}
 
+        {/* EMPTY STATE WHEN NO PETS EXIST vs FULL STATUS WORKSPACE */}
+        {!activePet ? (
+          <div
+            data-testid="pet-status-empty-state"
+            className="bg-white dark:bg-[#101827] rounded-3xl border border-dashed border-slate-300 dark:border-slate-700 p-10 sm:p-14 text-center max-w-2xl mx-auto space-y-5 shadow-xs"
+          >
+            <div className="w-16 h-16 rounded-2xl bg-orange-50 dark:bg-orange-950/50 border border-orange-200 dark:border-orange-800/60 text-orange-500 flex items-center justify-center mx-auto">
+              <PawPrint className="w-8 h-8" />
+            </div>
+            <div className="space-y-2">
+              <h2 className="text-lg sm:text-xl font-black text-slate-900 dark:text-white">
+                Chưa có bé thú cưng nào trong danh sách theo dõi
+              </h2>
+              <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 leading-relaxed max-w-lg mx-auto">
+                Hãy thêm thú cưng của bạn (Chó hoặc Mèo) để hiển thị hoạt họa 2D tương tác, cập nhật tình trạng sức khỏe hằng ngày và gửi báo cáo hậu khám tới cơ sở Spa.
+              </p>
+            </div>
+            <div className="pt-1">
+              <Button
+                type="button"
+                variant="primary"
+                size="lg"
+                icon={Plus}
+                data-testid="empty-add-pet-btn"
+                onClick={handleOpenAddPet}
+                className="font-extrabold shadow-lg shadow-orange-500/25"
+              >
+                Thêm thú cưng đầu tiên
+              </Button>
+            </div>
+          </div>
+        ) : (
+        <>
         {/* MAIN 2-COLUMN WORKSPACE */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-7 items-start">
           {/* LEFT COLUMN: ANIMATED 2D PUPPY STAGE + SMART CARE ADVICE */}
@@ -429,6 +607,7 @@ export const PetStatusPage = () => {
             <AnimatedPetCharacter
               mood={selectedMood}
               petName={activePet.name}
+              petType={activePet.type || 'dog'}
               notePreview={note}
             />
 
@@ -678,10 +857,45 @@ export const PetStatusPage = () => {
               </div>
             </div>
 
+            {/* 4. Link to recent Spa visit so Spa Owner receives follow-up alerts */}
+            <div className="p-4 rounded-2xl bg-purple-50/70 dark:bg-purple-950/25 border border-purple-200/80 dark:border-purple-800/60 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="pet-status-booking-select"
+                  className="text-xs sm:text-sm font-extrabold text-purple-900 dark:text-purple-200 flex items-center gap-1.5"
+                >
+                  <Building2 className="w-4 h-4 text-purple-600 dark:text-purple-400" />
+                  <span>Gửi báo cáo hậu khám tới cơ sở Spa / Phòng khám</span>
+                </label>
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-purple-100 dark:bg-purple-900/60 text-purple-700 dark:text-purple-300 inline-flex items-center gap-1">
+                  <BellRing className="w-3 h-3" /> Thông báo chủ Spa
+                </span>
+              </div>
+              <p className="text-[11px] text-purple-800/80 dark:text-purple-300/80">
+                Chọn ca khám/chăm sóc gần đây để cơ sở Spa theo dõi xem bé có ổn định, tái phát hay dị ứng thuốc sau khi về nhà không.
+              </p>
+              <select
+                id="pet-status-booking-select"
+                data-testid="pet-status-booking-select"
+                value={selectedBookingId}
+                onChange={(e) => setSelectedBookingId(e.target.value)}
+                className="w-full px-3 py-2.5 rounded-xl border border-purple-200 dark:border-purple-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-800 dark:text-slate-100"
+              >
+                <option value="">— Chỉ lưu nhật ký cá nhân (không gửi tới Spa) —</option>
+                {recentBookings.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    #{b.id} • Bé {b.petName} — {b.serviceName} ({b.bookingDate} • {b.spaName || 'Petosory Spa'})
+                  </option>
+                ))}
+              </select>
+            </div>
+
             {/* Submit Button */}
             <div className="pt-2 flex flex-wrap items-center justify-between gap-3">
               <p className="text-[11px] text-slate-400">
-                Bản ghi sẽ được lưu kèm mốc thời gian vào nhật ký sức khỏe của bé {activePet.name}.
+                {selectedBookingId
+                  ? `Cập nhật sẽ lưu vào nhật ký bé ${activePet.name} và thông báo trực tiếp cho Chủ Spa của ca khám #${selectedBookingId}.`
+                  : `Bản ghi sẽ được lưu kèm mốc thời gian vào nhật ký sức khỏe của bé ${activePet.name}.`}
               </p>
               <Button
                 type="submit"
@@ -689,6 +903,7 @@ export const PetStatusPage = () => {
                 size="lg"
                 loading={saving}
                 icon={CheckCircle2}
+                data-testid="pet-status-submit-btn"
                 className="font-extrabold shadow-lg shadow-orange-500/25"
               >
                 Lưu cập nhật tình trạng
@@ -759,6 +974,11 @@ export const PetStatusPage = () => {
                           <span className="text-xs font-black text-slate-900 dark:text-white">
                             Bé {log.petName}
                           </span>
+                          {log.bookingId && (
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-purple-100 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300 border border-purple-200 dark:border-purple-800">
+                              Ca #{log.bookingId} • Đã báo Spa
+                            </span>
+                          )}
                           <span
                             className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold ${moodMeta.badgeClass}`}
                           >
@@ -809,6 +1029,8 @@ export const PetStatusPage = () => {
             </div>
           )}
         </section>
+        </>
+        )}
       </div>
 
       {/* Centered Add Pet Modal Panel */}
@@ -936,6 +1158,43 @@ export const PetStatusPage = () => {
             </Button>
           </div>
         </form>
+      </Modal>
+
+      {/* CONFIRM REMOVE PET MODAL */}
+      <Modal
+        isOpen={Boolean(petToRemove)}
+        onClose={() => !removingPet && setPetToRemove(null)}
+        title="Gỡ bé khỏi danh sách theo dõi"
+        maxWidth="max-w-md"
+      >
+        {petToRemove && (
+          <div className="space-y-4">
+            <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+              Bạn có chắc muốn gỡ bé <strong className="text-slate-900 dark:text-white">{petToRemove.name}</strong> ({petToRemove.breed || (petToRemove.type === 'cat' ? 'Mèo' : 'Chó')}) khỏi danh sách thú cưng đang theo dõi không? Sau khi gỡ, bạn sẽ có thêm chỗ trống để thêm bé mới.
+            </p>
+            <div className="flex justify-end gap-2.5 pt-2 border-t border-slate-100 dark:border-slate-800">
+              <Button
+                type="button"
+                variant="outline"
+                size="md"
+                onClick={() => setPetToRemove(null)}
+                disabled={removingPet}
+              >
+                Hủy
+              </Button>
+              <Button
+                type="button"
+                variant="danger"
+                size="md"
+                data-testid="confirm-remove-pet-btn"
+                loading={removingPet}
+                onClick={handleConfirmRemovePet}
+              >
+                Gỡ bé này
+              </Button>
+            </div>
+          </div>
+        )}
       </Modal>
     </div>
   );

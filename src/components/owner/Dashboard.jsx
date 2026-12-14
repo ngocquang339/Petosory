@@ -12,11 +12,55 @@ import {
   CheckCircle2,
   XCircle,
   X,
+  BellRing,
+  HeartPulse,
+  Phone,
+  Stethoscope,
+  CheckCheck,
 } from 'lucide-react';
 import { formatCurrency } from '../../utils/helpers';
 import { spaService } from '../../services/spaService';
+import { petStatusService } from '../../services/petStatusService';
 import Modal from '../common/Modal';
 import Button from '../common/Button';
+
+const MOOD_META = {
+  happy: {
+    label: 'Ổn định / Vui vẻ',
+    badgeClass: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800',
+  },
+  playful: {
+    label: 'Khỏe mạnh / Năng động',
+    badgeClass: 'bg-sky-100 text-sky-700 dark:bg-sky-950/60 dark:text-sky-300 border-sky-200 dark:border-sky-800',
+  },
+  sleepy: {
+    label: 'Nghỉ ngơi bình thường',
+    badgeClass: 'bg-indigo-100 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800',
+  },
+  sad: {
+    label: 'Cần theo dõi (Chưa ổn)',
+    badgeClass: 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 border-amber-300 dark:border-amber-800',
+  },
+  sick: {
+    label: 'Cảnh báo / Cần tái khám',
+    badgeClass: 'bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300 border-rose-300 dark:border-rose-800',
+  },
+};
+
+const formatTimeVi = (iso) => {
+  if (!iso) return '';
+  try {
+    return new Date(iso).toLocaleString('vi-VN', {
+      hour: '2-digit',
+      minute: '2-digit',
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+    });
+  } catch {
+    return '';
+  }
+};
 
 export const Dashboard = ({ bookings = [], onConfirmBooking, onRejectBooking }) => {
   const [localBookings, setLocalBookings] = useState(bookings);
@@ -29,9 +73,49 @@ export const Dashboard = ({ bookings = [], onConfirmBooking, onRejectBooking }) 
   const [customReason, setCustomReason] = useState('');
   const [isRejecting, setIsRejecting] = useState(false);
 
+  // Pet post-visit health status & real-time Spa notifications
+  const [petNotifications, setPetNotifications] = useState(() =>
+    petStatusService.getSpaNotifications()
+  );
+  const [statusTick, setStatusTick] = useState(0);
+  const [followUpBooking, setFollowUpBooking] = useState(null);
+
   useEffect(() => {
     setLocalBookings(bookings);
   }, [bookings]);
+
+  useEffect(() => {
+    const syncStatus = () => {
+      setPetNotifications(petStatusService.getSpaNotifications());
+      setStatusTick((t) => t + 1);
+    };
+    const unsub = petStatusService.subscribeToPetStatus(syncStatus);
+    return () => unsub();
+  }, []);
+
+  const unreadNotifsCount = petNotifications.filter((n) => !n.isRead).length;
+
+  const handleOpenNotifCase = (notif) => {
+    petStatusService.markNotificationRead(notif.id);
+    setPetNotifications(petStatusService.getSpaNotifications());
+    const matchedBooking =
+      localBookings.find((b) => String(b.id) === String(notif.bookingId)) || {
+        id: notif.bookingId || 'N/A',
+        contactName: notif.ownerName,
+        contactPhone: notif.ownerPhone,
+        petName: notif.petName,
+        petType: notif.petType,
+        serviceName: notif.serviceName,
+        bookingDate: formatTimeVi(notif.createdAt),
+        bookingTime: '',
+      };
+    setFollowUpBooking(matchedBooking);
+  };
+
+  const handleMarkAllNotifsRead = () => {
+    const updated = petStatusService.markAllNotificationsRead();
+    setPetNotifications(updated);
+  };
 
   const handleConfirm = async (id) => {
     setProcessingId(id);
@@ -172,6 +256,129 @@ export const Dashboard = ({ bookings = [], onConfirmBooking, onRejectBooking }) 
         </div>
       )}
 
+      {/* POST-VISIT PET STATUS NOTIFICATIONS PANEL */}
+      <div
+        data-testid="spa-pet-status-notifications"
+        className="bg-white dark:bg-slate-800 rounded-2xl border border-purple-200/80 dark:border-purple-800/60 p-5 shadow-xs space-y-4"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <div className="w-9 h-9 rounded-xl bg-purple-100 dark:bg-purple-950/70 text-purple-600 dark:text-purple-300 flex items-center justify-center relative">
+              <BellRing className="w-4 h-4" />
+              {unreadNotifsCount > 0 && (
+                <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-rose-500 text-white text-[9px] font-black flex items-center justify-center">
+                  {unreadNotifsCount}
+                </span>
+              )}
+            </div>
+            <div>
+              <h3 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+                <span>Thông báo cập nhật tình trạng thú cưng hậu khám</span>
+                {unreadNotifsCount > 0 && (
+                  <span
+                    data-testid="spa-unread-pet-notifs-badge"
+                    className="px-2 py-0.5 rounded-full bg-rose-100 dark:bg-rose-950/70 text-rose-700 dark:text-rose-300 text-[10px] font-black"
+                  >
+                    {unreadNotifsCount} mới
+                  </span>
+                )}
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Theo dõi sức khỏe thú cưng sau khi trả về với chủ nuôi — cảnh báo sớm khi có dấu hiệu tái phát hoặc dị ứng thuốc.
+              </p>
+            </div>
+          </div>
+
+          {unreadNotifsCount > 0 && (
+            <button
+              type="button"
+              onClick={handleMarkAllNotifsRead}
+              className="px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 hover:bg-purple-50 hover:text-purple-700 inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+            >
+              <CheckCheck className="w-3.5 h-3.5" />
+              <span>Đánh dấu đã đọc tất cả</span>
+            </button>
+          )}
+        </div>
+
+        {petNotifications.length === 0 ? (
+          <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-900/50 border border-dashed border-slate-200 dark:border-slate-700 text-xs text-slate-500 dark:text-slate-400 flex items-center gap-2">
+            <HeartPulse className="w-4 h-4 text-slate-400 shrink-0" />
+            <span>
+              Chưa có cập nhật tình trạng mới từ chủ nuôi. Khi khách cập nhật tình trạng bé và chọn ca khám, thông báo sẽ hiện ngay tại đây.
+            </span>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {petNotifications.slice(0, 6).map((n) => {
+              const isAlert = n.severity === 'alert';
+              const isWatch = n.severity === 'watch';
+              const moodInfo = MOOD_META[n.mood] || MOOD_META.happy;
+
+              return (
+                <button
+                  key={n.id}
+                  type="button"
+                  data-testid={`spa-pet-notif-item-${n.bookingId || n.id}`}
+                  onClick={() => handleOpenNotifCase(n)}
+                  className={`w-full text-left p-3.5 rounded-2xl border transition-all cursor-pointer flex items-start justify-between gap-3 ${
+                    isAlert
+                      ? 'bg-rose-50/80 dark:bg-rose-950/30 border-rose-300 dark:border-rose-800 hover:border-rose-400'
+                      : isWatch
+                      ? 'bg-amber-50/70 dark:bg-amber-950/25 border-amber-300 dark:border-amber-800 hover:border-amber-400'
+                      : 'bg-slate-50/80 dark:bg-slate-900/50 border-slate-200 dark:border-slate-700 hover:border-purple-400'
+                  } ${!n.isRead ? 'ring-2 ring-purple-500/30' : 'opacity-85'}`}
+                >
+                  <div className="space-y-1.5 min-w-0">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      {!n.isRead && (
+                        <span className="w-2 h-2 rounded-full bg-rose-500 shrink-0" />
+                      )}
+                      <span className="text-xs font-black text-slate-900 dark:text-white">
+                        Bé {n.petName}
+                      </span>
+                      {n.bookingId && (
+                        <span className="font-mono text-[10px] font-bold text-purple-600 dark:text-purple-400">
+                          #{n.bookingId}
+                        </span>
+                      )}
+                      <span
+                        className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${moodInfo.badgeClass}`}
+                      >
+                        {isAlert ? '⚠️ ' : ''}
+                        {moodInfo.label}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-600 dark:text-slate-300 line-clamp-2">
+                      {n.note}
+                    </p>
+                    {n.tags && n.tags.length > 0 && (
+                      <div className="flex flex-wrap gap-1">
+                        {n.tags.slice(0, 3).map((tag) => (
+                          <span
+                            key={tag}
+                            className="text-[10px] px-1.5 py-0.5 rounded-md bg-white/80 dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700 text-slate-600 dark:text-slate-300"
+                          >
+                            {tag}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                    <p className="text-[10px] text-slate-400">
+                      Chủ nuôi: <strong>{n.ownerName}</strong>
+                      {n.ownerPhone ? ` • ${n.ownerPhone}` : ''} • {formatTimeVi(n.createdAt)}
+                    </p>
+                  </div>
+                  <span className="text-[11px] font-bold text-purple-600 dark:text-purple-400 shrink-0">
+                    Xem →
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
       {/* Bookings table */}
       <div className="bg-white dark:bg-slate-800 rounded-2xl border border-slate-100 dark:border-slate-700 p-6 shadow-xs">
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 mb-4">
@@ -297,12 +504,18 @@ export const Dashboard = ({ bookings = [], onConfirmBooking, onRejectBooking }) 
                   <th className="pb-3 font-semibold">Bé cưng</th>
                   <th className="pb-3 font-semibold">Dịch vụ</th>
                   <th className="pb-3 font-semibold">Thời gian</th>
+                  <th className="pb-3 font-semibold">Tình trạng hậu khám</th>
                   <th className="pb-3 font-semibold">Trạng thái</th>
                   <th className="pb-3 font-semibold text-right pr-2">Thao tác duyệt</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-700">
-                {localBookings.map((b) => (
+                {localBookings.map((b) => {
+                  const latestStatus = statusTick >= 0 ? petStatusService.getLatestLogForBooking(b) : null;
+                  const moodInfo = latestStatus
+                    ? MOOD_META[latestStatus.mood] || MOOD_META.happy
+                    : null;
+                  return (
                   <tr key={b.id} className="hover:bg-slate-50 dark:hover:bg-slate-700/50">
                     <td className="py-3 font-mono font-bold text-orange-600">{b.id}</td>
                     <td className="py-3">
@@ -318,6 +531,41 @@ export const Dashboard = ({ bookings = [], onConfirmBooking, onRejectBooking }) 
                     </td>
                     <td className="py-3 text-slate-600 dark:text-slate-300 font-medium">
                       {b.bookingTime} - {b.bookingDate}
+                    </td>
+                    <td className="py-3">
+                      {latestStatus ? (
+                        <div className="space-y-1">
+                          <span
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border ${moodInfo.badgeClass}`}
+                          >
+                            {latestStatus.severity === 'alert' ? (
+                              <AlertTriangle className="w-3 h-3 shrink-0" />
+                            ) : (
+                              <HeartPulse className="w-3 h-3 shrink-0" />
+                            )}
+                            {moodInfo.label}
+                          </span>
+                          <div>
+                            <button
+                              type="button"
+                              data-testid={`spa-view-pet-status-${b.id}`}
+                              onClick={() => setFollowUpBooking(b)}
+                              className="text-[11px] font-bold text-purple-600 dark:text-purple-400 hover:underline cursor-pointer"
+                            >
+                              Xem nhật ký hậu khám
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          data-testid={`spa-view-pet-status-${b.id}`}
+                          onClick={() => setFollowUpBooking(b)}
+                          className="text-[11px] text-slate-400 hover:text-purple-500 cursor-pointer"
+                        >
+                          Chưa có cập nhật
+                        </button>
+                      )}
                     </td>
                     <td className="py-3">
                       {b.status === 'PENDING' ? (
@@ -379,7 +627,8 @@ export const Dashboard = ({ bookings = [], onConfirmBooking, onRejectBooking }) 
                       )}
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
             </div>
@@ -474,6 +723,111 @@ export const Dashboard = ({ bookings = [], onConfirmBooking, onRejectBooking }) 
               </Button>
             </div>
           </div>
+        </Modal>
+      )}
+
+      {/* POST-VISIT PET HEALTH FOLLOW-UP MODAL */}
+      {followUpBooking && (
+        <Modal
+          isOpen={Boolean(followUpBooking)}
+          onClose={() => setFollowUpBooking(null)}
+          title={`Theo dõi sức khỏe hậu khám • Bé ${followUpBooking.petName} (#${followUpBooking.id})`}
+          maxWidth="max-w-2xl"
+        >
+          {(() => {
+            const caseLogs = petStatusService.getLogsForBooking(followUpBooking);
+            return (
+              <div className="space-y-4">
+                <div className="p-4 rounded-2xl bg-purple-50/70 dark:bg-purple-950/30 border border-purple-200 dark:border-purple-800/60 flex flex-wrap items-center justify-between gap-3">
+                  <div className="space-y-1">
+                    <div className="text-xs font-black text-purple-900 dark:text-purple-200 flex items-center gap-1.5">
+                      <Stethoscope className="w-4 h-4 text-purple-600" />
+                      <span>
+                        Ca #{followUpBooking.id} • {followUpBooking.serviceName}
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-600 dark:text-slate-300">
+                      Chủ nuôi: <strong>{followUpBooking.contactName}</strong> • Bé:{' '}
+                      <strong>{followUpBooking.petName}</strong> (
+                      {followUpBooking.petType === 'cat' ? 'Mèo' : 'Chó'})
+                    </p>
+                  </div>
+                  {followUpBooking.contactPhone && (
+                    <a
+                      href={`tel:${followUpBooking.contactPhone}`}
+                      className="px-3.5 py-2 rounded-xl bg-purple-600 hover:bg-purple-700 text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors"
+                    >
+                      <Phone className="w-3.5 h-3.5" />
+                      <span>Gọi tư vấn: {followUpBooking.contactPhone}</span>
+                    </a>
+                  )}
+                </div>
+
+                {caseLogs.length === 0 ? (
+                  <div className="py-10 text-center text-xs text-slate-500 dark:text-slate-400 space-y-2">
+                    <HeartPulse className="w-8 h-8 mx-auto text-slate-300 dark:text-slate-600" />
+                    <p>Chủ nuôi chưa gửi bản cập nhật tình trạng nào cho ca khám này.</p>
+                  </div>
+                ) : (
+                  <div className="space-y-3 max-h-[420px] overflow-y-auto pr-1">
+                    {caseLogs.map((log) => {
+                      const mInfo = MOOD_META[log.mood] || MOOD_META.happy;
+                      const isAlert = log.severity === 'alert';
+                      return (
+                        <div
+                          key={log.id}
+                          data-testid={`spa-followup-log-${log.id}`}
+                          className={`p-4 rounded-2xl border space-y-2.5 ${
+                            isAlert
+                              ? 'bg-rose-50/80 dark:bg-rose-950/30 border-rose-300 dark:border-rose-800'
+                              : 'bg-slate-50 dark:bg-slate-900/60 border-slate-200 dark:border-slate-700'
+                          }`}
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span
+                              className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full border ${mInfo.badgeClass}`}
+                            >
+                              {isAlert ? '⚠️ ' : ''}
+                              {mInfo.label}
+                            </span>
+                            <span className="text-[11px] text-slate-400">
+                              {formatTimeVi(log.createdAt)}
+                            </span>
+                          </div>
+
+                          <p className="text-xs text-slate-800 dark:text-slate-100 leading-relaxed">
+                            {log.note}
+                          </p>
+
+                          <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-500 dark:text-slate-400">
+                            <span>
+                              Năng lượng: <strong className="text-slate-800 dark:text-white">{log.energyLevel || 3}/5</strong>
+                            </span>
+                            <span>
+                              Độ thèm ăn: <strong className="text-slate-800 dark:text-white">{log.appetiteLevel || 3}/5</strong>
+                            </span>
+                          </div>
+
+                          {Array.isArray(log.tags) && log.tags.length > 0 && (
+                            <div className="flex flex-wrap gap-1.5 pt-1">
+                              {log.tags.map((tag) => (
+                                <span
+                                  key={tag}
+                                  className="text-[10px] font-semibold px-2 py-0.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200"
+                                >
+                                  {tag}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
         </Modal>
       )}
     </div>

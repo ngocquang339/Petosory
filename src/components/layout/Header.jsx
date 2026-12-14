@@ -79,7 +79,7 @@ export const Header = () => {
     { label: 'Trang chủ', path: '/' },
     { label: 'Cửa hàng', path: '/shop' },
     { label: 'Lịch hẹn', path: '/bookings' },
-    { label: 'Tình trạng Pet', path: '/pet-status' },
+    ...(role !== ROLES.SPA_OWNER ? [{ label: 'Tình trạng Pet', path: '/pet-status' }] : []),
     { label: 'Cẩm nang Pet', path: '/blogs' },
   ];
 
@@ -278,13 +278,15 @@ export const Header = () => {
                       <span>Hồ sơ & Thú cưng</span>
                     </Link>
 
-                    <Link
-                      to="/pet-status"
-                      className="flex items-center gap-2.5 px-4 py-2.5 text-xs text-slate-700 dark:text-slate-200 hover:bg-orange-50 dark:hover:bg-slate-700 transition-colors"
-                    >
-                      <Heart className="w-4 h-4 text-rose-500" />
-                      <span>Cập nhật tình trạng Pet</span>
-                    </Link>
+                    {role !== ROLES.SPA_OWNER && (
+                      <Link
+                        to="/pet-status"
+                        className="flex items-center gap-2.5 px-4 py-2.5 text-xs text-slate-700 dark:text-slate-200 hover:bg-orange-50 dark:hover:bg-slate-700 transition-colors"
+                      >
+                        <Heart className="w-4 h-4 text-rose-500" />
+                        <span>Cập nhật tình trạng Pet</span>
+                      </Link>
+                    )}
 
                     <Link
                       to="/bookings"

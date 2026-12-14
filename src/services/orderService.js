@@ -307,6 +307,15 @@ export const orderService = {
     return res;
   },
 
+  async checkOrderPaymentStatus(orderId) {
+    const res = await checkoutApi.getOrderPaymentStatus(orderId);
+    if (res?.paid && res?.order) {
+      saveLocalOrder(res.order);
+      await upsertOrderToCloud(res.order);
+    }
+    return res;
+  },
+
   async switchOrderToCod(orderId) {
     const updated = await checkoutApi.switchOrderToCod(orderId);
     if (updated?.id) {

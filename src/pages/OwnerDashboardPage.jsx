@@ -1,10 +1,11 @@
 import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import { LayoutDashboard, Settings, BarChart3, Building2 } from 'lucide-react';
+import { LayoutDashboard, Settings, BarChart3, Building2, BellRing } from 'lucide-react';
 import Dashboard from '../components/owner/Dashboard';
 import OwnerAnalytics from '../components/owner/OwnerAnalytics';
 import Management from '../components/owner/Management';
 import { spaService } from '../services/spaService';
+import { petStatusService } from '../services/petStatusService';
 import { useAuth } from '../hooks/useAuth';
 import { ROLES } from '../utils/constants';
 import Button from '../components/common/Button';
@@ -15,11 +16,23 @@ export const OwnerDashboardPage = () => {
   const [bookings, setBookings] = useState([]);
   const [spa, setSpa] = useState(null);
   const [switchingRole, setSwitchingRole] = useState(false);
+  const [unreadPetAlerts, setUnreadPetAlerts] = useState(() =>
+    petStatusService.getUnreadSpaNotificationsCount()
+  );
 
   const refreshBookings = async () => {
     const bList = await spaService.getSpaBookings();
     setBookings(bList);
   };
+
+  useEffect(() => {
+    if (role !== ROLES.SPA_OWNER) return;
+    setUnreadPetAlerts(petStatusService.getUnreadSpaNotificationsCount());
+    const unsubStatus = petStatusService.subscribeToPetStatus(() => {
+      setUnreadPetAlerts(petStatusService.getUnreadSpaNotificationsCount());
+    });
+    return () => unsubStatus();
+  }, [role]);
 
   useEffect(() => {
     if (role !== ROLES.SPA_OWNER) return;
@@ -140,10 +153,14 @@ export const OwnerDashboardPage = () => {
             }`}
           >
             <LayoutDashboard className="w-4 h-4" />
-            <span>Lịch hẹn Spa</span>
-            {pendingBookingsCount > 0 && (
-              <span className="px-1.5 py-0.5 rounded-full bg-rose-500 text-white text-[10px] font-black leading-none">
-                {pendingBookingsCount}
+            <span>Lịch hẹn &amp; Hậu khám</span>
+            {(pendingBookingsCount > 0 || unreadPetAlerts > 0) && (
+              <span
+                data-testid="spa-tab-alert-badge"
+                className="px-1.5 py-0.5 rounded-full bg-rose-500 text-white text-[10px] font-black leading-none inline-flex items-center gap-0.5"
+              >
+                {unreadPetAlerts > 0 && <BellRing className="w-2.5 h-2.5" />}
+                {pendingBookingsCount + unreadPetAlerts}
               </span>
             )}
           </button>

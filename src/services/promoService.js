@@ -108,8 +108,163 @@ const INITIAL_VOUCHERS = [
     startsAt: '2025-01-01',
     expiresAt: '2027-12-31',
     assignedEmail: null,
+    scope: 'platform',
     isActive: true,
     createdAt: '01/01/2026',
+  },
+  // Default Streak Reward Vouchers (Admin can edit expiry or create new ones to assign to streak milestones)
+  {
+    id: 'vch-streak15k',
+    code: 'STREAK15K',
+    title: 'Voucher Giảm 15.000₫ (Chuỗi Ngày 3 • Tuần 1)',
+    type: 'fixed',
+    value: 15000,
+    maxDiscount: 15000,
+    minOrderValue: 0,
+    usageLimit: 9999,
+    usedCount: 0,
+    expiryMode: 'relative',
+    validDays: 14,
+    expiresAt: '2026-12-31',
+    scope: 'streak',
+    isActive: true,
+    createdAt: '01/10/2026',
+  },
+  {
+    id: 'vch-streak30k',
+    code: 'STREAK30K',
+    title: 'Voucher Giảm 30.000₫ (Chuỗi Ngày 5 • Tuần 1)',
+    type: 'fixed',
+    value: 30000,
+    maxDiscount: 30000,
+    minOrderValue: 0,
+    usageLimit: 9999,
+    usedCount: 0,
+    expiryMode: 'relative',
+    validDays: 14,
+    expiresAt: '2026-12-31',
+    scope: 'streak',
+    isActive: true,
+    createdAt: '01/10/2026',
+  },
+  {
+    id: 'vch-petvip50k',
+    code: 'PETVIP50K',
+    title: 'Siêu Voucher 50.000₫ (Chuỗi Ngày 7 • Tuần 1)',
+    type: 'fixed',
+    value: 50000,
+    maxDiscount: 50000,
+    minOrderValue: 0,
+    usageLimit: 9999,
+    usedCount: 0,
+    expiryMode: 'relative',
+    validDays: 30,
+    expiresAt: '2026-12-31',
+    scope: 'streak',
+    isActive: true,
+    createdAt: '01/10/2026',
+  },
+  {
+    id: 'vch-streak20k',
+    code: 'STREAK20K',
+    title: 'Voucher Giảm 20.000₫ (Chuỗi Ngày 3 • Tuần 2)',
+    type: 'fixed',
+    value: 20000,
+    maxDiscount: 20000,
+    minOrderValue: 0,
+    usageLimit: 9999,
+    usedCount: 0,
+    expiryMode: 'relative',
+    validDays: 14,
+    expiresAt: '2026-12-31',
+    scope: 'streak',
+    isActive: true,
+    createdAt: '01/10/2026',
+  },
+  {
+    id: 'vch-streak35k',
+    code: 'STREAK35K',
+    title: 'Voucher Giảm 35.000₫ (Chuỗi Ngày 5 • Tuần 2)',
+    type: 'fixed',
+    value: 35000,
+    maxDiscount: 35000,
+    minOrderValue: 0,
+    usageLimit: 9999,
+    usedCount: 0,
+    expiryMode: 'relative',
+    validDays: 14,
+    expiresAt: '2026-12-31',
+    scope: 'streak',
+    isActive: true,
+    createdAt: '01/10/2026',
+  },
+  {
+    id: 'vch-petvip60k',
+    code: 'PETVIP60K',
+    title: 'Siêu Voucher 60.000₫ (Chuỗi Ngày 7 • Tuần 2)',
+    type: 'fixed',
+    value: 60000,
+    maxDiscount: 60000,
+    minOrderValue: 0,
+    usageLimit: 9999,
+    usedCount: 0,
+    expiryMode: 'relative',
+    validDays: 30,
+    expiresAt: '2026-12-31',
+    scope: 'streak',
+    isActive: true,
+    createdAt: '01/10/2026',
+  },
+  {
+    id: 'vch-streak25k',
+    code: 'STREAK25K',
+    title: 'Voucher Giảm 25.000₫ (Chuỗi Ngày 3 • Tuần 3+)',
+    type: 'fixed',
+    value: 25000,
+    maxDiscount: 25000,
+    minOrderValue: 0,
+    usageLimit: 9999,
+    usedCount: 0,
+    expiryMode: 'relative',
+    validDays: 14,
+    expiresAt: '2026-12-31',
+    scope: 'streak',
+    isActive: true,
+    createdAt: '01/10/2026',
+  },
+  {
+    id: 'vch-streak40k',
+    code: 'STREAK40K',
+    title: 'Voucher Giảm 40.000₫ (Chuỗi Ngày 5 • Tuần 3+)',
+    type: 'fixed',
+    value: 40000,
+    maxDiscount: 40000,
+    minOrderValue: 0,
+    usageLimit: 9999,
+    usedCount: 0,
+    expiryMode: 'relative',
+    validDays: 14,
+    expiresAt: '2026-12-31',
+    scope: 'streak',
+    isActive: true,
+    createdAt: '01/10/2026',
+  },
+  {
+    id: 'vch-petvip70k',
+    code: 'PETVIP70K',
+    title: 'Siêu Voucher 70.000₫ (Chuỗi Ngày 7 • Tuần 3+)',
+    type: 'fixed',
+    value: 70000,
+    maxDiscount: 70000,
+    minOrderValue: 0,
+    usageLimit: 9999,
+    usedCount: 0,
+    expiryMode: 'relative',
+    validDays: 30,
+    expiresAt: '2026-12-31',
+    scope: 'streak',
+    isActive: true,
+    createdAt: '01/10/2026',
   },
 ];
 
@@ -173,6 +328,16 @@ export const promoService = {
         : value;
     const minOrderValue = Math.max(0, Number(input.minOrderValue) || 0);
     const usageLimit = Math.max(1, Math.floor(Number(input.usageLimit) || 100));
+    const scope = input.scope === 'streak' ? 'streak' : 'platform';
+    const expiryMode = input.expiryMode === 'relative' ? 'relative' : 'fixed';
+    const validDays =
+      expiryMode === 'relative'
+        ? Math.max(1, Math.min(365, Math.floor(Number(input.validDays) || 14)))
+        : null;
+    const expiresAt =
+      expiryMode === 'fixed'
+        ? String(input.expiresAt || '2026-12-31').slice(0, 10)
+        : String(input.expiresAt || '2027-12-31').slice(0, 10);
 
     const newVoucher = {
       id: 'vch-' + Date.now(),
@@ -181,6 +346,8 @@ export const promoService = {
         String(input.title || '').trim() ||
         (type === 'percent'
           ? `Giảm ${value}% (tối đa ${maxDiscount.toLocaleString('vi-VN')}₫)`
+          : scope === 'streak'
+          ? `Voucher Quà Chuỗi giảm ${value.toLocaleString('vi-VN')}₫`
           : `Giảm ${value.toLocaleString('vi-VN')}₫ toàn sàn`),
       type,
       value,
@@ -188,7 +355,10 @@ export const promoService = {
       minOrderValue,
       usageLimit,
       usedCount: 0,
-      expiresAt: input.expiresAt || '2026-12-31',
+      scope,
+      expiryMode,
+      validDays,
+      expiresAt,
       isActive: true,
       createdAt: new Date().toLocaleDateString('vi-VN'),
     };
@@ -197,6 +367,104 @@ export const promoService = {
     storage.set(VOUCHERS_KEY, next);
     notifyVouchersUpdated();
     return newVoucher;
+  },
+
+  async updateVoucher(id, updates = {}) {
+    const list = initVouchersStorage();
+    const idx = list.findIndex((v) => v.id === id);
+    if (idx === -1) throw new Error('Không tìm thấy mã voucher');
+
+    const prev = list[idx];
+
+    let nextCode = prev.code;
+    if (updates.code !== undefined) {
+      const cleanCode = String(updates.code || '')
+        .trim()
+        .toUpperCase()
+        .replace(/[^A-Z0-9_-]/g, '');
+      if (cleanCode.length < 3) {
+        throw new Error('Mã voucher phải gồm ít nhất 3 ký tự (chữ in hoa và số)');
+      }
+      if (list.some((v, i) => i !== idx && v.code === cleanCode)) {
+        throw new Error(`Mã voucher "${cleanCode}" đã tồn tại trên sàn`);
+      }
+      nextCode = cleanCode;
+    }
+
+    const nextType =
+      updates.type === 'percent'
+        ? 'percent'
+        : updates.type === 'fixed'
+        ? 'fixed'
+        : prev.type || 'fixed';
+
+    let nextValue = prev.value;
+    if (updates.value !== undefined) {
+      const parsed = Number(updates.value);
+      if (!Number.isFinite(parsed) || parsed <= 0) {
+        throw new Error('Mức giảm phải lớn hơn 0');
+      }
+      if (nextType === 'percent' && parsed > 80) {
+        throw new Error('Mức giảm theo phần trăm không được vượt quá 80%');
+      }
+      nextValue = parsed;
+    } else if (nextType === 'percent' && nextValue > 80) {
+      throw new Error('Mức giảm theo phần trăm không được vượt quá 80%');
+    }
+
+    const nextMaxDiscount =
+      nextType === 'percent'
+        ? Math.max(10000, Number(updates.maxDiscount ?? prev.maxDiscount) || 50000)
+        : nextValue;
+    const nextMinOrderValue =
+      updates.minOrderValue !== undefined
+        ? Math.max(0, Number(updates.minOrderValue) || 0)
+        : prev.minOrderValue || 0;
+    const nextUsageLimit =
+      updates.usageLimit !== undefined
+        ? Math.max(1, Math.floor(Number(updates.usageLimit) || 100))
+        : prev.usageLimit || 100;
+
+    const nextScope =
+      updates.scope !== undefined
+        ? updates.scope === 'streak'
+          ? 'streak'
+          : 'platform'
+        : prev.scope || 'platform';
+
+    const nextExpiryMode =
+      updates.expiryMode === 'relative'
+        ? 'relative'
+        : updates.expiryMode === 'fixed'
+        ? 'fixed'
+        : prev.expiryMode || 'fixed';
+    const nextValidDays =
+      nextExpiryMode === 'relative'
+        ? Math.max(1, Math.min(365, Math.floor(Number(updates.validDays ?? prev.validDays) || 14)))
+        : null;
+    const nextExpiresAt =
+      updates.expiresAt !== undefined
+        ? String(updates.expiresAt || prev.expiresAt || '2026-12-31').slice(0, 10)
+        : prev.expiresAt || '2026-12-31';
+
+    list[idx] = {
+      ...prev,
+      code: nextCode,
+      title: updates.title !== undefined ? String(updates.title).trim() || prev.title : prev.title,
+      type: nextType,
+      value: nextValue,
+      maxDiscount: nextMaxDiscount,
+      minOrderValue: nextMinOrderValue,
+      usageLimit: nextUsageLimit,
+      scope: nextScope,
+      expiryMode: nextExpiryMode,
+      validDays: nextValidDays,
+      expiresAt: nextExpiresAt,
+    };
+
+    storage.set(VOUCHERS_KEY, list);
+    notifyVouchersUpdated();
+    return list[idx];
   },
 
   async toggleVoucher(id) {
@@ -224,7 +492,7 @@ export const promoService = {
     const clean = String(code || '').trim().toUpperCase();
     const list = initVouchersStorage();
     const voucher = list.find((v) => v.code === clean);
-    if (!voucher) return { found: false };
+    if (!voucher || voucher.scope === 'streak') return { found: false };
 
     if (!voucher.isActive) {
       return { found: true, valid: false, code: 'VOUCHER_INACTIVE', message: `Mã ${clean} hiện đang tạm ngưng áp dụng.` };

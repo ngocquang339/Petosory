@@ -1,5 +1,6 @@
 import { storage } from '../utils/storage';
 import { supabase, isSupabaseConfigured } from './supabaseClient';
+import { promoService } from './promoService';
 
 const STORAGE_PREFIX = 'petosory_login_streak_v3_';
 const LEGACY_V2_PREFIX = 'petosory_login_streak_v2_';
@@ -11,6 +12,42 @@ export const computeVoucherExpiryIso = (fromDate = new Date(), ttlDays = DEFAULT
   const baseMs = fromDate instanceof Date ? fromDate.getTime() : new Date(fromDate).getTime();
   const safeBase = Number.isNaN(baseMs) ? Date.now() : baseMs;
   return new Date(safeBase + ttlDays * 24 * 60 * 60 * 1000).toISOString();
+};
+
+/**
+ * Resolve a milestone voucher's expiration ISO string from Admin's voucher settings
+ * (either relative `validDays` from unlock time, or fixed `expiresAt` date YYYY-MM-DD).
+ */
+export const resolveAdminVoucherExpiryIso = (voucherMeta, earnedIso = new Date().toISOString()) => {
+  const catalog = promoService.getVouchersSync();
+  const live = catalog.find(
+    (item) =>
+      (voucherMeta?.voucherId && item.id === voucherMeta.voucherId) ||
+      (voucherMeta?.code && item.code === String(voucherMeta.code).trim().toUpperCase())
+  );
+  const src = live || voucherMeta || {};
+
+  if (src.expiryMode === 'fixed' && src.expiresAt) {
+    const ymd = String(src.expiresAt).slice(0, 10);
+    const fixedDate = new Date(`${ymd}T23:59:59+07:00`);
+    if (!Number.isNaN(fixedDate.getTime())) {
+      return fixedDate.toISOString();
+    }
+  }
+
+  if (Number(src.validDays) > 0) {
+    return computeVoucherExpiryIso(earnedIso, Number(src.validDays));
+  }
+
+  if (src.expiresAt) {
+    const ymd = String(src.expiresAt).slice(0, 10);
+    const fixedDate = new Date(`${ymd}T23:59:59+07:00`);
+    if (!Number.isNaN(fixedDate.getTime())) {
+      return fixedDate.toISOString();
+    }
+  }
+
+  return computeVoucherExpiryIso(earnedIso, DEFAULT_VOUCHER_TTL_DAYS);
 };
 
 export const formatVoucherDateVi = (isoOrYmd) => {
@@ -343,23 +380,38 @@ export const saveStreakRewardConfig = ({ coinValueVnd = COIN_VALUE_VND, tiers })
     const vouchersByDay = {};
     for (const dayKey of [3, 5, 7]) {
       const baseV = active[tierKey].vouchersByDay[dayKey];
-      const incV = incoming.vouchersByDay?.[dayKey] || baseV;
-      const discount = Math.max(5000, Math.min(500000, Math.floor(Number(incV.discount) || baseV.discount)));
+      const hasIncoming = incoming.vouchersByDay && Object.prototype.hasOwnProperty.call(incoming.vouchersByDay, dayKey);
+      const incV = hasIncoming ? incoming.vouchersByDay[dayKey] : baseV;
+
+      if (!incV) {
+        vouchersByDay[dayKey] = null;
+        continue;
+      }
+
+      const discount = Math.max(1000, Math.min(2000000, Math.floor(Number(incV.discount) || baseV?.discount || 15000)));
       const code =
-        String(incV.code || baseV.code)
+        String(incV.code || baseV?.code || '')
           .trim()
           .toUpperCase()
-          .replace(/[^A-Z0-9_-]/g, '') || baseV.code;
+          .replace(/[^A-Z0-9_-]/g, '') || baseV?.code || 'STREAK15K';
       const kLabel = `${Math.round(discount / 1000)}K`;
       vouchersByDay[dayKey] = {
-        ...baseV,
+        ...(baseV || {}),
+        voucherId: incV.voucherId || null,
         code,
         discount,
         title:
-          dayKey === 7
+          String(incV.title || '').trim() ||
+          (dayKey === 7
             ? `Siêu Voucher ${discount.toLocaleString('vi-VN')}₫`
-            : `Voucher Giảm ${discount.toLocaleString('vi-VN')}₫`,
+            : `Voucher Giảm ${discount.toLocaleString('vi-VN')}₫`),
+        desc:
+          String(incV.desc || baseV?.desc || '').trim() ||
+          `Quà mốc Ngày ${dayKey} (Tuần ${tierKey}) • Dùng tại Pet Shop`,
         shortLabel: dayKey === 7 ? `VIP ${kLabel}` : `Mã ${kLabel}`,
+        expiryMode: incV.expiryMode || baseV?.expiryMode || 'relative',
+        validDays: incV.validDays ?? baseV?.validDays ?? null,
+        expiresAt: incV.expiresAt || baseV?.expiresAt || null,
       };
     }
 
@@ -396,10 +448,32 @@ export const resetStreakRewardConfig = () => {
 export const getRewardsForWeek = (weekNumber = 1) => {
   const tierKey = weekNumber >= 3 ? 3 : weekNumber === 2 ? 2 : 1;
   const cfg = getActiveTierConfig()[tierKey];
+  const catalog = promoService.getVouchersSync();
 
   return cfg.coinsByDay.map((coins, idx) => {
     const day = idx + 1;
-    const v = cfg.vouchersByDay[day] || null;
+    const rawV = cfg.vouchersByDay[day] || null;
+    let v = rawV;
+    if (rawV) {
+      const live = catalog.find(
+        (item) => (rawV.voucherId && item.id === rawV.voucherId) || item.code === rawV.code
+      );
+      if (live) {
+        const discount = live.type === 'percent' ? live.maxDiscount || live.value : live.value;
+        const kLabel = live.type === 'percent' ? `-${live.value}%` : `${Math.round(discount / 1000)}K`;
+        v = {
+          ...rawV,
+          voucherId: live.id,
+          code: live.code,
+          discount,
+          title: live.title || rawV.title,
+          shortLabel: day === 7 ? `VIP ${kLabel}` : `Mã ${kLabel}`,
+          expiryMode: live.expiryMode || rawV.expiryMode || 'fixed',
+          validDays: live.validDays ?? rawV.validDays ?? null,
+          expiresAt: live.expiresAt || rawV.expiresAt || null,
+        };
+      }
+    }
     const isGrandPrize = day === 7;
     return {
       day,
@@ -407,10 +481,14 @@ export const getRewardsForWeek = (weekNumber = 1) => {
       coins,
       voucher: v
         ? {
+            voucherId: v.voucherId || null,
             code: v.code,
             discount: v.discount,
             title: v.title,
             desc: v.desc,
+            expiryMode: v.expiryMode || 'relative',
+            validDays: v.validDays ?? null,
+            expiresAt: v.expiresAt || null,
           }
         : null,
       label: v
@@ -795,7 +873,7 @@ const applyClaim = (userId, { forceNextDay = false, overrideStreak = null } = {}
       ...reward.voucher,
       id: `uvch-${reward.voucher.code}-${Date.now()}`,
       earnedAt: nowIso,
-      expiresAt: computeVoucherExpiryIso(nowIso, DEFAULT_VOUCHER_TTL_DAYS),
+      expiresAt: resolveAdminVoucherExpiryIso(reward.voucher, nowIso),
       status: 'active',
       usedAt: null,
       usedOrderId: null,
@@ -864,7 +942,7 @@ export const findStreakVoucherByCode = (code) => {
   for (const tierKey of [1, 2, 3]) {
     const vouchers = activeTiers[tierKey].vouchersByDay;
     for (const dayKey of Object.keys(vouchers)) {
-      if (vouchers[dayKey].code === clean) {
+      if (vouchers[dayKey]?.code === clean) {
         return vouchers[dayKey];
       }
     }

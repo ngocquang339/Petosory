@@ -11,6 +11,7 @@ import {
   ChevronRight,
   XCircle,
   ShoppingBag,
+  Store,
 } from 'lucide-react';
 import { orderService } from '../services/orderService';
 import { formatCurrency, getOrderStatusInfo } from '../utils/helpers';
@@ -89,10 +90,9 @@ export const OrdersPage = () => {
     setIsConfirmingReceive(true);
     try {
       await orderService.confirmOrderReceived(confirmReceiveOrder.id);
-      const receivedId = confirmReceiveOrder.id;
       setConfirmReceiveOrder(null);
       await fetchOrders();
-      setActionToast(`Đã xác nhận nhận thành công đơn #${receivedId}! Bạn có thể đánh giá đơn ngay bây giờ.`);
+      setActionToast('Đã xác nhận nhận hàng thành công! Bạn có thể đánh giá đơn ngay bây giờ.');
       setTimeout(() => setActionToast(null), 4500);
     } catch (err) {
       alert(err.message || 'Không thể xác nhận đã nhận hàng');
@@ -217,13 +217,15 @@ export const OrdersPage = () => {
             return (
               <div
                 key={order.id}
+                data-order-id={order.id}
                 className="bg-white dark:bg-slate-800 rounded-2xl border border-slate-100 dark:border-slate-700 p-5 shadow-xs hover:shadow-md transition-shadow space-y-4"
               >
                 {/* Order Top Strip */}
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-700 pb-3">
-                  <div className="flex items-center gap-3">
-                    <span className="font-mono text-sm font-black text-slate-900 dark:text-white">
-                      #{order.id}
+                  <div className="flex items-center gap-3 flex-wrap">
+                    <span className="inline-flex items-center gap-1.5 text-sm font-black text-slate-900 dark:text-white">
+                      <Store className="w-4 h-4 text-orange-500 shrink-0" />
+                      <span>{order.shopName || 'Petosory Flagship Store'}</span>
                     </span>
                     <span className="text-xs text-slate-400">
                       Ngày đặt: {order.orderDate}
@@ -349,7 +351,7 @@ export const OrdersPage = () => {
         <Modal
           isOpen={Boolean(confirmReceiveOrder)}
           onClose={() => setConfirmReceiveOrder(null)}
-          title={`Xác nhận đã nhận đơn #${confirmReceiveOrder.id}`}
+          title="Xác nhận đã nhận hàng"
           size="sm"
         >
           <div className="space-y-4">
@@ -385,7 +387,7 @@ export const OrdersPage = () => {
         <Modal
           isOpen={Boolean(cancelModalOrder)}
           onClose={() => setCancelModalOrder(null)}
-          title={`Hủy đơn hàng #${cancelModalOrder.id}`}
+          title="Hủy đơn hàng"
         >
           <div className="space-y-4">
             <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300">
@@ -435,7 +437,7 @@ export const OrdersPage = () => {
         <FeedbackModal
           isOpen={Boolean(feedbackOrder)}
           onClose={() => setFeedbackOrder(null)}
-          targetTitle={`Đơn hàng #${feedbackOrder.id}`}
+          targetTitle={feedbackOrder.items?.[0]?.name || 'Đơn hàng Petosory'}
           onSubmit={handleFeedbackSubmit}
         />
       )}

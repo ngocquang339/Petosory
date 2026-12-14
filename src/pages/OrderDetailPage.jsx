@@ -331,7 +331,7 @@ export const OrderDetailPage = () => {
                 Chúc mừng! Bạn đã đặt hàng thành công!
               </h4>
               <p className="text-xs text-emerald-700 dark:text-emerald-300">
-                Mã đơn hàng <b>#{order.id}</b>. Bạn có thể xem lộ trình giao hàng trực tiếp bên dưới.
+                Đơn hàng của bạn đã được tiếp nhận. Bạn có thể theo dõi tiến trình giao hàng trực tiếp bên dưới.
               </p>
             </div>
           </div>
@@ -359,21 +359,27 @@ export const OrderDetailPage = () => {
           <ArrowLeft className="w-3.5 h-3.5" /> Danh sách đơn hàng
         </Link>
         <ChevronRight className="w-3.5 h-3.5" />
-        <span className="text-slate-800 dark:text-white font-medium">Chi tiết đơn #{order.id}</span>
+        <span className="text-slate-800 dark:text-white font-medium">Chi tiết đơn hàng</span>
       </nav>
 
       {/* Header Info */}
-      <div className="bg-white dark:bg-slate-800 p-6 rounded-2xl border border-slate-100 dark:border-slate-700 shadow-xs flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+      <div
+        data-order-id={order.id}
+        className="bg-white dark:bg-slate-800 p-6 rounded-2xl border border-slate-100 dark:border-slate-700 shadow-xs flex flex-col md:flex-row items-start md:items-center justify-between gap-4"
+      >
         <div>
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
             <h1 className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white">
-              Chi tiết đơn hàng #{order.id}
+              Chi tiết đơn hàng
             </h1>
             <span className={`text-xs font-bold px-3 py-1 rounded-full border ${statusInfo.color}`}>
               {statusInfo.label}
             </span>
           </div>
-          <p className="text-xs text-slate-400 mt-1">Ngày tạo: {order.orderDate}</p>
+          <p className="text-xs text-slate-400 mt-1">
+            Đặt lúc: {order.orderDate}
+            {order.shopName ? ` • Cửa hàng: ${order.shopName}` : ''}
+          </p>
         </div>
 
         {/* Action Buttons for Use Cases */}
@@ -757,20 +763,19 @@ export const OrderDetailPage = () => {
         </div>
       )}
 
-      {/* Order Tracking Timeline */}
-      <div className="bg-white dark:bg-slate-800 p-6 rounded-2xl border border-slate-100 dark:border-slate-700 shadow-xs space-y-4">
+      {/* Order Tracking Timeline — Clean 4-Step E-Commerce Stepper */}
+      <div
+        data-testid="order-tracking-stepper"
+        className="bg-white dark:bg-slate-800 p-6 rounded-2xl border border-slate-100 dark:border-slate-700 shadow-xs space-y-5"
+      >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
-            <Truck className="w-4 h-4 text-orange-500" /> Trạng thái tiến trình vận chuyển
+            <Truck className="w-4 h-4 text-orange-500" /> Trạng thái tiến trình đơn hàng
           </h3>
 
           {order.shippingInfo && (
             <div className="inline-flex flex-wrap items-center gap-2 px-3 py-1.5 rounded-xl bg-purple-50 dark:bg-purple-950/40 border border-purple-200 dark:border-purple-800/60 text-xs text-purple-800 dark:text-purple-200">
               <span className="font-bold">{order.shippingInfo.carrier}</span>
-              <span>•</span>
-              <span>
-                Mã vận đơn: <strong className="font-mono">{order.shippingInfo.trackingCode}</strong>
-              </span>
               <span>•</span>
               <span>
                 Shipper: <strong>{order.shippingInfo.shipperName}</strong> ({order.shippingInfo.shipperPhone})
@@ -779,33 +784,154 @@ export const OrderDetailPage = () => {
           )}
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-4 gap-4 pt-2">
-          {order.timeline.map((step, idx) => (
-            <div key={idx} className="relative flex sm:flex-col items-center sm:items-start gap-3">
-              <div
-                className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 text-xs font-bold ${
-                  step.done
-                    ? 'bg-emerald-500 text-white shadow-xs'
-                    : 'bg-slate-100 dark:bg-slate-700 text-slate-400'
-                }`}
-              >
-                {step.done ? '✓' : idx + 1}
-              </div>
-              <div>
-                <h5
-                  className={`text-xs font-bold ${
-                    step.done
-                      ? 'text-slate-900 dark:text-white'
-                      : 'text-slate-400 dark:text-slate-500'
-                  }`}
-                >
-                  {step.status}
-                </h5>
-                <span className="text-[11px] text-slate-400">{step.time}</span>
-              </div>
+        {order.status === 'CANCELLED' || order.status === 'REFUNDED' ? (
+          <div className="p-4 rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800 flex items-center gap-3">
+            <div className="w-9 h-9 rounded-full bg-rose-500 text-white flex items-center justify-center shrink-0">
+              <XCircle className="w-5 h-5" />
             </div>
-          ))}
-        </div>
+            <div>
+              <p className="text-xs sm:text-sm font-bold text-rose-800 dark:text-rose-200">
+                {order.status === 'REFUNDED' ? 'Đơn hàng đã được hoàn tiền' : 'Đơn hàng đã hủy'}
+              </p>
+              <p className="text-[11px] text-rose-600/90 dark:text-rose-300/80">
+                {order.cancelReason || order.paymentStatus || 'Đơn hàng đã kết thúc.'}
+              </p>
+            </div>
+          </div>
+        ) : (
+          (() => {
+            const isOnlinePaid =
+              Boolean(order.paidAt) ||
+              (order.paymentMethod !== 'COD' && order.status !== 'PENDING_PAYMENT');
+            const paidTimeText = order.paidAt
+              ? new Date(order.paidAt).toLocaleString('vi-VN', {
+                  day: '2-digit',
+                  month: '2-digit',
+                  year: 'numeric',
+                  hour: '2-digit',
+                  minute: '2-digit',
+                })
+              : null;
+
+            const statusRankMap = {
+              PENDING_PAYMENT: 0,
+              PENDING: 1,
+              PROCESSING: 2,
+              SHIPPING: 3,
+              DELIVERED: 4,
+            };
+            const rank = statusRankMap[order.status] ?? 1;
+
+            const steps = [
+              {
+                key: 'placed',
+                title: 'Đặt hàng thành công',
+                subtitle: order.orderDate || 'Đã tiếp nhận',
+                done: true,
+                active: rank === 0,
+              },
+              {
+                key: 'paid_or_confirmed',
+                title:
+                  order.paymentMethod !== 'COD'
+                    ? isOnlinePaid
+                      ? 'Đã thanh toán thành công'
+                      : 'Chờ thanh toán Online'
+                    : rank >= 2
+                    ? 'Shop đã xác nhận đơn'
+                    : 'Chờ Shop xác nhận',
+                subtitle:
+                  order.paymentMethod !== 'COD'
+                    ? isOnlinePaid
+                      ? paidTimeText || 'Đã xác nhận tự động'
+                      : 'Đang giữ chỗ tồn kho'
+                    : rank >= 2
+                    ? 'Đang đóng gói chuẩn bị giao'
+                    : 'Đơn đang chờ duyệt',
+                done: order.paymentMethod !== 'COD' ? isOnlinePaid : rank >= 2,
+                active:
+                  order.paymentMethod !== 'COD'
+                    ? !isOnlinePaid || rank === 1
+                    : rank === 1,
+              },
+              {
+                key: 'shipping',
+                title: rank >= 3 ? 'Đang vận chuyển' : 'Chuẩn bị & Giao hàng',
+                subtitle:
+                  rank >= 3
+                    ? order.shippingInfo?.carrier || 'Đơn vị vận chuyển đang giao'
+                    : rank === 2
+                    ? 'Shop đang đóng gói hàng'
+                    : 'Chờ bàn giao vận chuyển',
+                done: rank >= 3,
+                active: rank === 2 || rank === 3,
+              },
+              {
+                key: 'delivered',
+                title: 'Giao hàng thành công',
+                subtitle: rank >= 4 ? 'Đã hoàn tất đơn hàng' : 'Chưa hoàn thành',
+                done: rank >= 4,
+                active: rank === 4,
+              },
+            ];
+
+            return (
+              <div className="relative pt-2">
+                {/* Connecting Track (desktop) */}
+                <div className="hidden sm:block absolute top-6 left-[12.5%] right-[12.5%] h-1 rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden">
+                  <div
+                    className="h-full bg-emerald-500 transition-all duration-500"
+                    style={{
+                      width: `${Math.min(
+                        100,
+                        Math.round(
+                          ((steps.filter((s) => s.done).length - 1) / (steps.length - 1)) * 100
+                        )
+                      )}%`,
+                    }}
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-4 relative z-10">
+                  {steps.map((step, idx) => (
+                    <div
+                      key={step.key}
+                      className="flex sm:flex-col items-center sm:text-center gap-3 sm:gap-2"
+                    >
+                      <div
+                        className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 text-xs font-black transition-all ${
+                          step.done
+                            ? 'bg-emerald-500 text-white shadow-md shadow-emerald-500/30'
+                            : step.active
+                            ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400 border-2 border-amber-500'
+                            : 'bg-slate-100 dark:bg-slate-700 text-slate-400 border border-slate-200 dark:border-slate-600'
+                        }`}
+                      >
+                        {step.done ? '✓' : idx + 1}
+                      </div>
+                      <div className="space-y-0.5">
+                        <h5
+                          className={`text-xs font-bold ${
+                            step.done
+                              ? 'text-slate-900 dark:text-white'
+                              : step.active
+                              ? 'text-amber-700 dark:text-amber-300'
+                              : 'text-slate-400 dark:text-slate-500'
+                          }`}
+                        >
+                          {step.title}
+                        </h5>
+                        <p className="text-[11px] text-slate-400 dark:text-slate-500">
+                          {step.subtitle}
+                        </p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            );
+          })()
+        )}
       </div>
 
       {/* Receiver and Payment Details */}

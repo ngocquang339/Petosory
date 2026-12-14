@@ -1,9 +1,34 @@
 import http from 'node:http';
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import { createClient } from '@supabase/supabase-js';
 import { REAL_HANOI_PET_PLACES } from '../src/data/realHanoiPetPlaces.js';
 
+// Load optional .env entries into process.env without external dependencies
+try {
+  const envPath = path.resolve(process.cwd(), '.env');
+  if (fs.existsSync(envPath)) {
+    const lines = fs.readFileSync(envPath, 'utf8').split(/\r?\n/);
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line || line.startsWith('#')) continue;
+      const eq = line.indexOf('=');
+      if (eq === -1) continue;
+      const key = line.slice(0, eq).trim();
+      const val = line.slice(eq + 1).trim();
+      if (key && process.env[key] === undefined) {
+        process.env[key] = val;
+      }
+    }
+  }
+} catch {
+  // ignore
+}
+
 const PORT = Number(process.env.CHECKOUT_API_PORT || 4000);
+const SEPAY_WEBHOOK_API_KEY = String(process.env.SEPAY_WEBHOOK_API_KEY || '').trim();
+const processedSepayTxIds = new Set();
 const SUPABASE_URL =
   process.env.VITE_SUPABASE_URL || 'https://fzmdekhwplkdhnzgnbuz.supabase.co';
 const SUPABASE_ANON_KEY =
@@ -3813,11 +3838,22 @@ const server = http.createServer(async (req, res) => {
           order.paidAt = new Date().toISOString();
           order.transactionId = body.transactionId || `TXN-${Date.now()}`;
           order.lastPaymentError = null;
-          order.timeline.push({
-            status: `Thanh toán thành công qua ${order.paymentMethod} (Mã GD: ${order.transactionId})`,
-            time: nowText,
-            done: true,
-          });
+          const pendingStepIdx = (order.timeline || []).findIndex(
+            (s) => !s.done && String(s.status || '').toLowerCase().includes('chờ xác nhận thanh toán')
+          );
+          if (pendingStepIdx !== -1) {
+            order.timeline[pendingStepIdx] = {
+              status: `Đã thanh toán qua ${order.paymentMethod}`,
+              time: nowText,
+              done: true,
+            };
+          } else {
+            order.timeline.push({
+              status: `Đã thanh toán qua ${order.paymentMethod}`,
+              time: nowText,
+              done: true,
+            });
+          }
           await persistOrderToSupabase(order);
           return { status: 200, body: { ok: true, order } };
         }
@@ -3865,6 +3901,174 @@ const server = http.createServer(async (req, res) => {
         }
 
         return { status: 400, body: { code: 'INVALID_WEBHOOK_STATUS', message: 'Trạng thái webhook không hợp lệ' } };
+      });
+
+      return sendJson(res, result.status, result.body);
+    }
+
+    // GET /api/orders/:id/payment-status — Lightweight auto-polling endpoint for VietQR / VNPAY modal
+    const paymentStatusMatch = pathname.match(/^\/api\/orders\/([^/]+)\/payment-status$/);
+    if (req.method === 'GET' && paymentStatusMatch) {
+      const orderId = decodeURIComponent(paymentStatusMatch[1]);
+      const order = state.orders.get(orderId);
+      if (!order) {
+        return sendJson(res, 404, {
+          code: 'ORDER_NOT_FOUND',
+          message: 'Không tìm thấy đơn hàng',
+        });
+      }
+      const isPaid = Boolean(order.paidAt) || (order.status !== 'PENDING_PAYMENT' && order.status !== 'CANCELLED');
+      return sendJson(res, 200, {
+        orderId: order.id,
+        status: order.status,
+        paid: isPaid,
+        cancelled: order.status === 'CANCELLED',
+        paymentStatus: order.paymentStatus || '',
+        paidAt: order.paidAt || null,
+        paidAmount: order.paidAmount || (isPaid ? order.totalAmount : 0),
+        totalAmount: order.totalAmount,
+        transactionId: order.transactionId || null,
+        lastPaymentError: order.lastPaymentError || null,
+        order,
+      });
+    }
+
+    // POST /api/webhooks/sepay — Official SePay / MB Bank incoming transfer webhook
+    if (req.method === 'POST' && pathname === '/api/webhooks/sepay') {
+      // Optional API Key authentication (Authorization: Apikey <SEPAY_WEBHOOK_API_KEY>)
+      if (SEPAY_WEBHOOK_API_KEY) {
+        const authHeader = String(req.headers.authorization || '').trim();
+        const providedKey = authHeader.replace(/^(Apikey|Bearer)\s+/i, '').trim();
+        if (providedKey !== SEPAY_WEBHOOK_API_KEY) {
+          return sendJson(res, 401, {
+            success: false,
+            code: 'INVALID_WEBHOOK_API_KEY',
+            message: 'Sai khóa xác thực SePay Webhook API Key',
+          });
+        }
+      }
+
+      const body = await readBody(req);
+      const transferType = String(body.transferType || 'in').toLowerCase();
+      if (transferType !== 'in') {
+        return sendJson(res, 200, { success: true, ignored: 'outgoing_transfer' });
+      }
+
+      const txKey = String(body.referenceCode || body.id || '').trim();
+      if (txKey && processedSepayTxIds.has(txKey)) {
+        return sendJson(res, 200, { success: true, duplicate: true, transactionId: txKey });
+      }
+
+      const transferAmount = Math.round(Number(body.transferAmount || body.amount || 0));
+      const rawText = `${body.code || ''} ${body.content || ''} ${body.description || ''}`.toUpperCase();
+
+      // Match ORD-123456, ORD123456, ORD 123456 (banks sometimes strip hyphens from transfer reference)
+      const orderIdMatch = rawText.match(/ORD[\s-]?(\d{4,})/);
+      const candidateOrderId = orderIdMatch ? `ORD-${orderIdMatch[1]}` : null;
+
+      const result = await withTransactionLock(async () => {
+        let targetOrder = candidateOrderId ? state.orders.get(candidateOrderId) : null;
+
+        // Fallback: check normalized IDs across pending orders in case custom order prefix was used
+        if (!targetOrder && candidateOrderId) {
+          const compactNeedle = candidateOrderId.replace(/[^A-Z0-9]/g, '');
+          for (const ord of state.orders.values()) {
+            if (ord.id.replace(/[^A-Z0-9]/g, '').toUpperCase() === compactNeedle) {
+              targetOrder = ord;
+              break;
+            }
+          }
+        }
+
+        if (!targetOrder) {
+          return {
+            status: 200,
+            body: {
+              success: true,
+              matched: false,
+              message: 'Không tìm thấy mã đơn hàng khớp trong nội dung chuyển khoản',
+            },
+          };
+        }
+
+        if (targetOrder.paidAt || targetOrder.status !== 'PENDING_PAYMENT') {
+          if (txKey) processedSepayTxIds.add(txKey);
+          return {
+            status: 200,
+            body: {
+              success: true,
+              matched: true,
+              alreadyPaid: true,
+              orderId: targetOrder.id,
+              order: targetOrder,
+            },
+          };
+        }
+
+        const nowText = formatNowVi();
+        const gatewayLabel = sanitizeText(body.gateway || 'MB Bank', 40);
+        const refId = txKey || `SEPAY-${Date.now()}`;
+
+        if (transferAmount < targetOrder.totalAmount) {
+          const deficit = targetOrder.totalAmount - transferAmount;
+          const warnMsg = `Đã nhận ${transferAmount.toLocaleString('vi-VN')}₫ qua ${gatewayLabel}, còn thiếu ${deficit.toLocaleString('vi-VN')}₫ để hoàn tất đơn hàng.`;
+          targetOrder.lastPaymentError = warnMsg;
+          targetOrder.timeline.push({
+            status: warnMsg,
+            time: nowText,
+            done: true,
+          });
+          await persistOrderToSupabase(targetOrder);
+          return {
+            status: 200,
+            body: {
+              success: true,
+              matched: true,
+              underpaid: true,
+              orderId: targetOrder.id,
+              required: targetOrder.totalAmount,
+              received: transferAmount,
+              message: warnMsg,
+            },
+          };
+        }
+
+        targetOrder.status = 'PENDING';
+        targetOrder.paymentStatus = `Đã thanh toán VietQR (${gatewayLabel})`;
+        targetOrder.paidAt = new Date().toISOString();
+        targetOrder.paidAmount = transferAmount;
+        targetOrder.transactionId = refId;
+        targetOrder.lastPaymentError = null;
+        const pendingPayIdx = (targetOrder.timeline || []).findIndex(
+          (s) => !s.done && String(s.status || '').toLowerCase().includes('chờ xác nhận thanh toán')
+        );
+        if (pendingPayIdx !== -1) {
+          targetOrder.timeline[pendingPayIdx] = {
+            status: `Đã thanh toán thành công (${transferAmount.toLocaleString('vi-VN')}₫)`,
+            time: nowText,
+            done: true,
+          };
+        } else {
+          targetOrder.timeline.push({
+            status: `Đã thanh toán thành công (${transferAmount.toLocaleString('vi-VN')}₫)`,
+            time: nowText,
+            done: true,
+          });
+        }
+        if (txKey) processedSepayTxIds.add(txKey);
+        await persistOrderToSupabase(targetOrder);
+
+        return {
+          status: 200,
+          body: {
+            success: true,
+            matched: true,
+            paid: true,
+            orderId: targetOrder.id,
+            transactionId: refId,
+            order: targetOrder,
+          },
+        };
       });
 
       return sendJson(res, result.status, result.body);
