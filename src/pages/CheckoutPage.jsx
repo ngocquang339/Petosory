@@ -409,9 +409,9 @@ export const CheckoutPage = () => {
       return;
     }
 
-    // Guard against expired (outdated) or already-used personal user vouchers right before Checkout submit
+    // Guard against expired (outdated), wrong-category, or already-used personal user vouchers right before Checkout submit
     if (activePromoCode) {
-      const userVchCheck = validateUserVoucher(user, activePromoCode);
+      const userVchCheck = validateUserVoucher(user, activePromoCode, 'shop');
       if (userVchCheck.found && !userVchCheck.valid) {
         setCheckoutError({
           code: userVchCheck.code,

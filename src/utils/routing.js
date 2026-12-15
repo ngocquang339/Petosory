@@ -273,29 +273,72 @@ export const densifyRouteCoordinates = (coordinates = [], stepMeters = 18) => {
 };
 
 /**
- * Project current user position onto the active route to compute remaining path,
- * active turn step, distance to next turn, remaining ETA, and compass heading.
+ * Project point P onto line segment A->B using local equirectangular approximation (accurate at city scale).
+ * Returns distance in meters and the closest projected point [lat, lng].
  */
-export const computeNavigationProgress = (currentPos, route) => {
+const projectPointToSegmentMeters = (pLat, pLng, a, b) => {
+  const cosLat = Math.cos((pLat * Math.PI) / 180);
+  const metersPerDegLat = 111320;
+  const metersPerDegLng = 111320 * cosLat;
+
+  const ax = (a[1] - pLng) * metersPerDegLng;
+  const ay = (a[0] - pLat) * metersPerDegLat;
+  const bx = (b[1] - pLng) * metersPerDegLng;
+  const by = (b[0] - pLat) * metersPerDegLat;
+
+  const abx = bx - ax;
+  const aby = by - ay;
+  const lenSq = abx * abx + aby * aby;
+  let t = 0;
+  if (lenSq > 0) {
+    t = Math.max(0, Math.min(1, -(ax * abx + ay * aby) / lenSq));
+  }
+  const cx = ax + t * abx;
+  const cy = ay + t * aby;
+  const distMeters = Math.hypot(cx, cy);
+  const projected = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+  return { distMeters, projected, t };
+};
+
+/**
+ * Project current user position onto the active route to compute remaining path,
+ * exact off-route distance (meters), active turn step, distance to next turn, remaining ETA, and heading.
+ */
+export const computeNavigationProgress = (currentPos, route, headingOverride = null) => {
   if (!currentPos || !route || !route.coordinates || route.coordinates.length < 2) {
     return null;
   }
 
   const coords = route.coordinates;
-  let closestIdx = 0;
-  let bestDistKm = Infinity;
+  let closestSegIdx = 0;
+  let bestDistMeters = Infinity;
+  let bestProjected = coords[0];
 
-  for (let i = 0; i < coords.length; i++) {
-    const d = calculateDistanceNum(currentPos.lat, currentPos.lng, coords[i][0], coords[i][1]);
-    if (d < bestDistKm) {
-      bestDistKm = d;
-      closestIdx = i;
+  for (let i = 0; i < coords.length - 1; i++) {
+    const res = projectPointToSegmentMeters(
+      currentPos.lat,
+      currentPos.lng,
+      coords[i],
+      coords[i + 1]
+    );
+    if (res.distMeters < bestDistMeters) {
+      bestDistMeters = res.distMeters;
+      closestSegIdx = i;
+      bestProjected = res.projected;
     }
   }
 
-  // Remaining distance along the polyline from closestIdx to end
-  let remainingMeters = 0;
-  for (let i = closestIdx; i < coords.length - 1; i++) {
+  const closestIdx = closestSegIdx;
+
+  // Remaining distance from projected point along the rest of the polyline
+  let remainingMeters =
+    calculateDistanceNum(
+      bestProjected[0],
+      bestProjected[1],
+      coords[closestIdx + 1][0],
+      coords[closestIdx + 1][1]
+    ) * 1000;
+  for (let i = closestIdx + 1; i < coords.length - 1; i++) {
     remainingMeters +=
       calculateDistanceNum(coords[i][0], coords[i][1], coords[i + 1][0], coords[i + 1][1]) * 1000;
   }
@@ -304,13 +347,11 @@ export const computeNavigationProgress = (currentPos, route) => {
     route.distanceMeters > 0 ? Math.min(1, remainingMeters / route.distanceMeters) : 0;
   const remainingDuration = Math.max(0, Math.round(route.durationSeconds * ratioRemaining));
 
-  // Bearing along the upcoming road segment
-  const lookAheadIdx = Math.min(coords.length - 1, closestIdx + 1);
-  const prevIdx = Math.max(0, closestIdx - 1);
-  const heading =
-    lookAheadIdx > closestIdx
-      ? calculateBearing(coords[closestIdx], coords[lookAheadIdx])
-      : calculateBearing(coords[prevIdx], coords[closestIdx]);
+  // Bearing along the upcoming road segment (or override from live GPS / hardware compass)
+  const routeBearing = calculateBearing(coords[closestIdx], coords[closestIdx + 1]);
+  const heading = Number.isFinite(headingOverride)
+    ? ((headingOverride % 360) + 360) % 360
+    : routeBearing;
 
   // Determine upcoming maneuver step
   const steps = route.steps || [];
@@ -325,7 +366,14 @@ export const computeNavigationProgress = (currentPos, route) => {
   let distanceToTurnMeters = 0;
   if (currentStep && currentStep.coordIndex > closestIdx) {
     const endIdx = Math.min(coords.length - 1, currentStep.coordIndex);
-    for (let i = closestIdx; i < endIdx; i++) {
+    distanceToTurnMeters +=
+      calculateDistanceNum(
+        bestProjected[0],
+        bestProjected[1],
+        coords[closestIdx + 1][0],
+        coords[closestIdx + 1][1]
+      ) * 1000;
+    for (let i = closestIdx + 1; i < endIdx; i++) {
       distanceToTurnMeters +=
         calculateDistanceNum(coords[i][0], coords[i][1], coords[i + 1][0], coords[i + 1][1]) * 1000;
     }
@@ -333,12 +381,19 @@ export const computeNavigationProgress = (currentPos, route) => {
     distanceToTurnMeters = remainingMeters;
   }
 
-  const arrived = remainingMeters <= 25 || closestIdx >= coords.length - 1;
+  const dest = coords[coords.length - 1];
+  const directDistToDestMeters =
+    calculateDistanceNum(currentPos.lat, currentPos.lng, dest[0], dest[1]) * 1000;
+  const arrived =
+    (remainingMeters <= 25 && directDistToDestMeters <= 45) ||
+    directDistToDestMeters <= 25;
 
   return {
     closestIdx,
     heading,
-    traveledCoords: coords.slice(0, closestIdx + 1),
+    routeBearing,
+    offRouteMeters: Math.round(bestDistMeters),
+    traveledCoords: [...coords.slice(0, closestIdx + 1), bestProjected],
     remainingCoords: [[currentPos.lat, currentPos.lng], ...coords.slice(closestIdx + 1)],
     remainingMeters,
     remainingDistanceText: formatRouteDistance(remainingMeters),

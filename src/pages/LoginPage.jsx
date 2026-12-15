@@ -3,7 +3,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Mail, Lock, LogIn, Loader2, AlertCircle, ShoppingBag, Eye, EyeOff } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
 import { authService } from '../services/authService';
-import { ROLES } from '../utils/constants';
+import { ROLES, isManagementRole, getRoleHomePath } from '../utils/constants';
 import { validateLoginIdentifier } from '../utils/validators';
 import Button from '../components/common/Button';
 import Input from '../components/common/Input';
@@ -23,8 +23,9 @@ export const LoginPage = () => {
   const identifierRef = useRef(null);
   const passwordRef = useRef(null);
 
-  const [identifier, setIdentifier] = useState('');
+  const [identifier, setIdentifier] = useState(() => authService.getLastLoginIdentifier());
   const [password, setPassword] = useState('');
+  const [rememberMe, setRememberMe] = useState(true);
   const [showPassword, setShowPassword] = useState(false);
   const [fieldErrors, setFieldErrors] = useState({});
   const [loading, setLoading] = useState(false);
@@ -72,8 +73,11 @@ export const LoginPage = () => {
     setFieldErrors({});
     setLoading(true);
     try {
-      await login(identifier.trim(), password);
-      navigate(redirectTo, { replace: true });
+      const loggedInUser = await login(identifier.trim(), password, { rememberMe });
+      const target = isManagementRole(loggedInUser?.role)
+        ? getRoleHomePath(loggedInUser.role)
+        : redirectTo;
+      navigate(target, { replace: true });
     } catch (err) {
       if (err.errors && typeof err.errors === 'object') {
         setFieldErrors(err.errors);
@@ -227,17 +231,33 @@ export const LoginPage = () => {
             }
           />
 
-          <div className="flex items-center justify-between text-xs">
-            <label className="flex items-center gap-1.5 cursor-pointer text-slate-600 dark:text-slate-400">
-              <input type="checkbox" defaultChecked className="rounded accent-orange-500" />
-              <span>Ghi nhớ đăng nhập</span>
-            </label>
-            <Link
-              to="/reset-password"
-              className="text-orange-600 dark:text-orange-400 font-bold hover:underline"
-            >
-              Quên mật khẩu?
-            </Link>
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between text-xs">
+              <label className="flex items-center gap-1.5 cursor-pointer text-slate-600 dark:text-slate-400">
+                <input
+                  type="checkbox"
+                  data-testid="login-remember-me"
+                  checked={rememberMe}
+                  onChange={(e) => setRememberMe(e.target.checked)}
+                  className="rounded accent-orange-500 cursor-pointer"
+                />
+                <span>Ghi nhớ đăng nhập (30 ngày)</span>
+              </label>
+              <Link
+                to="/reset-password"
+                className="text-orange-600 dark:text-orange-400 font-bold hover:underline"
+              >
+                Quên mật khẩu?
+              </Link>
+            </div>
+            {!rememberMe && (
+              <p
+                data-testid="temporary-session-hint"
+                className="text-[11px] text-amber-600 dark:text-amber-400"
+              >
+                Phiên tạm thời — tài khoản sẽ tự đăng xuất ngay khi đóng trình duyệt.
+              </p>
+            )}
           </div>
 
           {error && (

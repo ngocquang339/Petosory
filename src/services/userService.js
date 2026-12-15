@@ -1,5 +1,5 @@
-import { storage } from '../utils/storage';
 import { INITIAL_USER } from '../utils/constants';
+import { authService } from './authService';
 import { supabase, isSupabaseConfigured } from './supabaseClient';
 
 const delay = (ms = 200) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -18,10 +18,10 @@ export const DEFAULT_FALLBACK_PET = {
 };
 
 const getCurrentUserFromStorage = () => {
-  let user = storage.get('current_user');
+  let user = authService.getCurrentUser();
   if (!user) {
     const cleanInitial = { ...INITIAL_USER, pets: [] };
-    storage.set('current_user', cleanInitial);
+    authService.setCurrentUser(cleanInitial);
     user = cleanInitial;
   }
   return user;
@@ -37,7 +37,7 @@ export const userService = {
     await delay(300);
     const user = getCurrentUserFromStorage();
     const updated = { ...user, ...profileData };
-    storage.set('current_user', updated);
+    authService.setCurrentUser(updated);
 
     // Đồng bộ thông tin mới sang bảng 'users' trên Supabase Cloud
     if (isSupabaseConfigured && updated.id) {
@@ -87,7 +87,7 @@ export const userService = {
     };
     const updatedPets = [...basePets, newPet];
     const updated = { ...user, pets: updatedPets };
-    storage.set('current_user', updated);
+    authService.setCurrentUser(updated);
     return newPet;
   },
 
@@ -96,7 +96,7 @@ export const userService = {
     const user = getCurrentUserFromStorage();
     const updatedPets = (user.pets || []).filter((p) => p.id !== petId);
     const updated = { ...user, pets: updatedPets };
-    storage.set('current_user', updated);
+    authService.setCurrentUser(updated);
     return updatedPets;
   },
 };

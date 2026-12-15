@@ -7,32 +7,45 @@ import {
   ShoppingBag,
   Calendar,
   LayoutDashboard,
+  Store,
+  ShieldCheck,
+  User,
 } from 'lucide-react';
 import { useAuth } from '../../hooks/useAuth';
 import { useCart } from '../../hooks/useCart';
-import { ROLES } from '../../utils/constants';
+import { ROLES, isManagementRole } from '../../utils/constants';
 
 export const MobileBottomNav = () => {
   const location = useLocation();
   const { role } = useAuth();
   const { cartCount } = useCart();
 
-  const items = [
-    { label: 'Trang chủ', path: '/', icon: Home },
-    { label: 'Pet Map', path: '/map', icon: MapPin },
-    { label: 'Pet 2D', path: '/pet-status', icon: Heart },
-    { label: 'Cửa hàng', path: '/shop', icon: ShoppingBag, badge: cartCount },
-    role === ROLES.SPA_OWNER
-      ? { label: 'Quản lý', path: '/owner-dashboard', icon: LayoutDashboard }
-      : { label: 'Lịch hẹn', path: '/bookings', icon: Calendar },
-  ];
+  const isManager = isManagementRole(role);
+
+  const items = isManager
+    ? [
+        role === ROLES.SPA_OWNER
+          ? { label: 'Quản lý Spa', path: '/owner-dashboard', icon: LayoutDashboard }
+          : role === ROLES.SHOP_OWNER
+          ? { label: 'Quản lý Shop', path: '/shop-dashboard', icon: Store }
+          : { label: 'Quản trị sàn', path: '/admin', icon: ShieldCheck },
+        { label: 'Tài khoản', path: '/profile', icon: User },
+      ]
+    : [
+        { label: 'Trang chủ', path: '/', icon: Home },
+        { label: 'Pet Map', path: '/map', icon: MapPin },
+        { label: 'Pet 2D', path: '/pet-status', icon: Heart },
+        { label: 'Cửa hàng', path: '/shop', icon: ShoppingBag, badge: cartCount },
+        { label: 'Lịch hẹn', path: '/bookings', icon: Calendar },
+      ];
 
   return (
     <nav
+      data-testid="mobile-bottom-nav"
       aria-label="Điều hướng nhanh trên điện thoại"
       className="md:hidden fixed bottom-0 inset-x-0 z-[1050] bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200/90 dark:border-slate-800 shadow-[0_-4px_20px_rgba(15,23,42,0.08)] dark:shadow-[0_-4px_20px_rgba(0,0,0,0.45)] pb-[env(safe-area-inset-bottom)]"
     >
-      <div className="grid grid-cols-5 h-16 max-w-lg mx-auto px-1">
+      <div className={`grid ${isManager ? 'grid-cols-2' : 'grid-cols-5'} h-16 max-w-lg mx-auto px-1`}>
         {items.map((item) => {
           const Icon = item.icon;
           const isActive =

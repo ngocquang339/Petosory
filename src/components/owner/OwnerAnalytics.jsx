@@ -14,7 +14,12 @@ import {
   PawPrint,
   CheckCircle2,
 } from 'lucide-react';
-import { formatCurrency } from '../../utils/helpers';
+import { formatCurrency, assignSpaBookingCodes, formatBookingCode } from '../../utils/helpers';
+import {
+  getCommissionTier,
+  resolveTransactionFinance,
+  resolveSettlementStatus,
+} from '../../utils/commission';
 
 const MONTHS = ['T1', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'T8', 'T9', 'T10', 'T11', 'T12'];
 
@@ -117,7 +122,7 @@ const parseFlexibleDate = (order) => {
   return null;
 };
 
-export const OwnerAnalytics = ({ bookings = [], orders = [] }) => {
+export const OwnerAnalytics = ({ bookings = [], orders = [], spa = null }) => {
   const [selectedYear, setSelectedYear] = useState(2026);
   const [showExpenseOverlay, setShowExpenseOverlay] = useState(true);
   const [activeMonthIdx, setActiveMonthIdx] = useState(11); // Default highlight peak month T12
@@ -205,6 +210,37 @@ export const OwnerAnalytics = ({ bookings = [], orders = [] }) => {
       percent: Math.round(s.share * 100),
     }));
 
+    const coded = assignSpaBookingCodes(bookings);
+    const tierInfo = getCommissionTier(spa?.commissionTier || 'standard');
+    const settlementRows = coded
+      .filter((b) => b.status !== 'CANCELLED')
+      .map((b) => {
+        const fin = resolveTransactionFinance(b, tierInfo.id);
+        const st = resolveSettlementStatus(b, 'booking');
+        return {
+          booking: b,
+          code: formatBookingCode(b, coded),
+          fin,
+          settlementStatus: st,
+        };
+      });
+
+    const completedRows = settlementRows.filter(
+      (r) => r.settlementStatus === 'READY_FOR_PAYOUT' || r.settlementStatus === 'SETTLED'
+    );
+    const settlementSummary = completedRows.reduce(
+      (acc, r) => {
+        acc.listedGmv += r.fin.listedPrice;
+        acc.platformFee += r.fin.platformCommission;
+        acc.partnerPayout += r.fin.partnerPayout;
+        const isDeposit = r.booking.paymentMethod === 'DEPOSIT_VIETQR';
+        if (r.settlementStatus === 'SETTLED') acc.settledAmount += r.fin.partnerPayout;
+        else if (!isDeposit) acc.readyAmount += r.fin.partnerPayout;
+        return acc;
+      },
+      { listedGmv: 0, platformFee: 0, partnerPayout: 0, readyAmount: 0, settledAmount: 0 }
+    );
+
     return {
       monthly,
       totalRevenue,
@@ -223,6 +259,10 @@ export const OwnerAnalytics = ({ bookings = [], orders = [] }) => {
       services,
       deliveredShopRevenue,
       deliveredShopCount,
+      tierInfo,
+      settlementRows,
+      completedCount: completedRows.length,
+      settlementSummary,
       bookingStatusCounts: {
         confirmed: confirmedCount,
         pending: pendingCount,
@@ -230,7 +270,7 @@ export const OwnerAnalytics = ({ bookings = [], orders = [] }) => {
         total: bookings.length,
       },
     };
-  }, [selectedYear, bookings, orders]);
+  }, [selectedYear, bookings, orders, spa?.commissionTier]);
 
   const focusedMonth = analytics.monthly[activeMonthIdx] || analytics.monthly[0];
   const prevMonth = activeMonthIdx > 0 ? analytics.monthly[activeMonthIdx - 1] : null;
@@ -888,6 +928,138 @@ export const OwnerAnalytics = ({ bookings = [], orders = [] }) => {
             ))}
           </div>
         </div>
+      </div>
+
+      {/* COMMISSION TRANSPARENCY & PARTNER PAYOUT SETTLEMENT (Checkpoint 3 — Section II. Price) */}
+      <div
+        data-testid="spa-commission-settlement-card"
+        className="bg-white dark:bg-slate-800 p-5 sm:p-6 rounded-3xl border border-slate-100 dark:border-slate-700 shadow-xs space-y-5"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="text-base font-black text-slate-900 dark:text-white flex items-center gap-2">
+              <Wallet className="w-4 h-4 text-emerald-500" aria-hidden="true" />
+              <span>Đối soát Hoa hồng sàn &amp; Thực nhận Đối tác Spa</span>
+            </h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              Hoa hồng chỉ tính khi ca đã <strong>Hoàn tất (Đã trả về chủ)</strong>. Ca hủy/từ chối = 0₫ phí sàn.
+            </p>
+          </div>
+          <span className="px-3 py-1 rounded-full text-xs font-extrabold bg-purple-100 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300 border border-purple-200 dark:border-purple-800">
+            Bậc hiện tại: {analytics.tierInfo.label} • Thực nhận {Math.round(analytics.tierInfo.partnerRate * 100)}%
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-700 space-y-1">
+            <p className="text-[11px] font-bold text-slate-500">Tổng giá niêm yết ca hoàn tất</p>
+            <p
+              data-testid="spa-settlement-gmv"
+              className="text-lg font-black text-slate-900 dark:text-white tabular-nums"
+            >
+              {formatCurrency(analytics.settlementSummary.listedGmv)}
+            </p>
+            <p className="text-[11px] text-slate-400">{analytics.completedCount} ca đã trả bé về chủ</p>
+          </div>
+
+          <div className="p-4 rounded-2xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-800/50 space-y-1">
+            <p className="text-[11px] font-bold text-amber-800 dark:text-amber-300">
+              Phí sàn Petosory ({Math.round(analytics.tierInfo.commissionRate * 100)}% = 7% ròng +{' '}
+              {Math.round(analytics.tierInfo.maxWebDiscountRate * 100)}% quỹ voucher)
+            </p>
+            <p
+              data-testid="spa-settlement-commission"
+              className="text-lg font-black text-amber-700 dark:text-amber-400 tabular-nums"
+            >
+              -{formatCurrency(analytics.settlementSummary.platformFee)}
+            </p>
+            <p className="text-[11px] text-amber-700/80 dark:text-amber-300/80">
+              Trừ tự động trên giao dịch hoàn tất
+            </p>
+          </div>
+
+          <div className="p-4 rounded-2xl bg-emerald-50/80 dark:bg-emerald-950/30 border border-emerald-200/80 dark:border-emerald-800/50 space-y-1">
+            <p className="text-[11px] font-bold text-emerald-800 dark:text-emerald-300">
+              Chủ Spa thực nhận ({Math.round(analytics.tierInfo.partnerRate * 100)}%)
+            </p>
+            <p
+              data-testid="spa-settlement-payout"
+              className="text-lg font-black text-emerald-700 dark:text-emerald-400 tabular-nums"
+            >
+              {formatCurrency(analytics.settlementSummary.partnerPayout)}
+            </p>
+            <p className="text-[11px] text-emerald-700/80 dark:text-emerald-300/80 tabular-nums">
+              Chờ chuyển: {formatCurrency(analytics.settlementSummary.readyAmount)} • Đã nhận:{' '}
+              {formatCurrency(analytics.settlementSummary.settledAmount)}
+            </p>
+          </div>
+        </div>
+
+        {analytics.settlementRows.length > 0 && (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs min-w-[620px]">
+              <thead>
+                <tr className="border-b border-slate-200 dark:border-slate-700 text-slate-400 uppercase text-[10px]">
+                  <th className="py-2 pr-3">Mã ca</th>
+                  <th className="py-2 pr-3">Dịch vụ &amp; Thanh toán</th>
+                  <th className="py-2 pr-3 text-right">Giá niêm yết</th>
+                  <th className="py-2 pr-3 text-right">Phí sàn</th>
+                  <th className="py-2 pr-3 text-right">Thực nhận Spa</th>
+                  <th className="py-2 text-right">Đối soát</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-700/70">
+                {analytics.settlementRows.slice(0, 10).map((row) => (
+                  <tr key={row.booking.id}>
+                    <td className="py-2.5 pr-3 font-mono font-bold text-orange-600">{row.code}</td>
+                    <td className="py-2.5 pr-3">
+                      <div className="font-semibold text-slate-800 dark:text-slate-200 truncate max-w-[200px]">
+                        {row.booking.serviceName}
+                      </div>
+                      <div className="text-[10px] text-slate-400">
+                        {row.booking.paymentMethod === 'DEPOSIT_VIETQR'
+                          ? `Cọc VietQR ${Math.round(row.fin.commissionRate * 100)}% (${
+                              row.booking.paymentStatus === 'PAID' ? 'Đã cọc' : 'Chờ cọc'
+                            }) • Spa thu ${Math.round((1 - row.fin.commissionRate) * 100)}% tại quầy`
+                          : row.booking.paymentMethod === 'VIETQR'
+                          ? row.booking.paymentStatus === 'PAID'
+                            ? 'VietQR 100% • Đã thanh toán'
+                            : 'VietQR 100% • Chờ chuyển khoản'
+                          : 'Thanh toán tại cơ sở'}
+                      </div>
+                    </td>
+                    <td className="py-2.5 pr-3 text-right tabular-nums text-slate-600 dark:text-slate-300">
+                      {formatCurrency(row.fin.listedPrice)}
+                    </td>
+                    <td className="py-2.5 pr-3 text-right tabular-nums text-amber-600 font-semibold">
+                      -{formatCurrency(row.fin.platformCommission)} ({Math.round(row.fin.commissionRate * 100)}%)
+                    </td>
+                    <td className="py-2.5 pr-3 text-right tabular-nums text-emerald-600 dark:text-emerald-400 font-black">
+                      {formatCurrency(row.fin.partnerPayout)}
+                    </td>
+                    <td className="py-2.5 text-right">
+                      {row.settlementStatus === 'SETTLED' ? (
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
+                          {row.booking.paymentMethod === 'DEPOSIT_VIETQR'
+                            ? `✓ Đã thu ${Math.round((1 - row.fin.commissionRate) * 100)}% tại quầy`
+                            : '✓ Đã chuyển khoản'}
+                        </span>
+                      ) : row.settlementStatus === 'READY_FOR_PAYOUT' ? (
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-sky-100 text-sky-700 dark:bg-sky-950/60 dark:text-sky-300">
+                          Sẵn sàng chi trả
+                        </span>
+                      ) : (
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-500 dark:bg-slate-700 dark:text-slate-300">
+                          Chờ hoàn tất ca
+                        </span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
     </div>
   );

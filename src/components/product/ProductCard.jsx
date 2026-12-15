@@ -1,12 +1,18 @@
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ShoppingCart, Star, Heart, Check } from 'lucide-react';
+import { ShoppingCart, Star, Heart, Check, Award, Palmtree, CalendarClock } from 'lucide-react';
 import { formatCurrency } from '../../utils/helpers';
 import { useCart } from '../../hooks/useCart';
+import { SHOP_BADGE_META } from '../../services/shopProfileService';
+import { PET_SPECIES } from '../../services/catalogGovernanceService';
 
-export const ProductCard = ({ product }) => {
+const SPECIES_LABEL = Object.fromEntries(PET_SPECIES.map((s) => [s.id, `${s.emoji} ${s.label}`]));
+
+export const ProductCard = ({ product, shopMeta = null }) => {
   const { addToCart } = useCart();
   const [added, setAdded] = useState(false);
+  const badgeMeta = shopMeta?.badge ? SHOP_BADGE_META[shopMeta.badge] : null;
+  const isOnVacation = Boolean(shopMeta?.isOnVacation);
 
   const discountPercent = product.originalPrice
     ? Math.round(((product.originalPrice - product.price) / product.originalPrice) * 100)
@@ -21,7 +27,10 @@ export const ProductCard = ({ product }) => {
   };
 
   return (
-    <div className="group bg-white dark:bg-slate-800 rounded-2xl border border-slate-100 dark:border-slate-700/60 overflow-hidden shadow-xs hover:shadow-xl transition-all duration-300 flex flex-col justify-between">
+    <div
+      data-testid={`product-card-${product.id}`}
+      className="group bg-white dark:bg-slate-800 rounded-2xl border border-slate-100 dark:border-slate-700/60 overflow-hidden shadow-xs hover:shadow-xl transition-all duration-300 flex flex-col justify-between"
+    >
       <div>
         {/* Image wrapper */}
         <div className="relative aspect-square overflow-hidden bg-slate-100 dark:bg-slate-700">
@@ -34,14 +43,32 @@ export const ProductCard = ({ product }) => {
           </Link>
 
           {/* Badges */}
-          <div className="absolute top-2.5 left-2.5 flex flex-col gap-1 z-10">
+          <div className="absolute top-2.5 left-2.5 flex flex-col gap-1 z-10 items-start">
+            {badgeMeta?.shortLabel && (
+              <span className={`text-[10px] font-black px-2 py-0.5 rounded-full shadow-xs inline-flex items-center gap-0.5 ${badgeMeta.color}`}>
+                <Award className="w-3 h-3" />
+                {badgeMeta.shortLabel}
+              </span>
+            )}
+            {isOnVacation && (
+              <span className="bg-amber-500 text-white text-[10px] font-black px-2 py-0.5 rounded-full shadow-xs inline-flex items-center gap-0.5">
+                <Palmtree className="w-3 h-3" />
+                Shop đang tạm nghỉ
+              </span>
+            )}
+            {product.isNearExpiryClearance && (
+              <span className="bg-amber-600 text-white text-[10px] font-black px-2 py-0.5 rounded-full shadow-xs inline-flex items-center gap-0.5">
+                <CalendarClock className="w-3 h-3" />
+                Xả kho cận date
+              </span>
+            )}
             {discountPercent > 0 && (
               <span className="bg-rose-500 text-white text-[10px] font-black px-2 py-0.5 rounded-full shadow-xs">
                 -{discountPercent}%
               </span>
             )}
             <span className="bg-slate-900/80 backdrop-blur-xs text-white text-[10px] font-semibold px-2 py-0.5 rounded-full">
-              {product.petType === 'cat' ? '🐱 Mèo' : product.petType === 'dog' ? '🐶 Chó' : '🐾 Tất cả'}
+              {SPECIES_LABEL[product.petAttributes?.species || product.petType] || '🐾 Tất cả'}
             </span>
           </div>
 
@@ -91,14 +118,20 @@ export const ProductCard = ({ product }) => {
         <button
           type="button"
           onClick={handleAddToCart}
-          disabled={product.stock <= 0}
-          className={`w-full py-2.5 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
-            added
-              ? 'bg-emerald-500 text-white shadow-emerald-500/20'
-              : 'bg-orange-50 dark:bg-orange-950/40 hover:bg-orange-500 text-orange-600 dark:text-orange-400 hover:text-white shadow-xs'
+          disabled={product.stock <= 0 || isOnVacation}
+          className={`w-full py-2.5 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all ${
+            isOnVacation
+              ? 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 cursor-not-allowed'
+              : added
+              ? 'bg-emerald-500 text-white shadow-emerald-500/20 cursor-pointer'
+              : 'bg-orange-50 dark:bg-orange-950/40 hover:bg-orange-500 text-orange-600 dark:text-orange-400 hover:text-white shadow-xs cursor-pointer'
           }`}
         >
-          {added ? (
+          {isOnVacation ? (
+            <>
+              <Palmtree className="w-4 h-4" /> Shop tạm ngừng nhận đơn
+            </>
+          ) : added ? (
             <>
               <Check className="w-4 h-4" /> Đã thêm giỏ hàng!
             </>

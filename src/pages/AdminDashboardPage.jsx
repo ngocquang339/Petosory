@@ -28,6 +28,8 @@ import {
   Ticket,
   Users,
   BarChart3,
+  Repeat,
+  Gavel,
 } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
 import { orderService } from '../services/orderService';
@@ -35,17 +37,26 @@ import { spaService } from '../services/spaService';
 import { productService } from '../services/productService';
 import { promoService } from '../services/promoService';
 import { authService } from '../services/authService';
+import { shopProfileService, VACATION_MAX_DAYS_BEFORE_HIDE } from '../services/shopProfileService';
+import {
+  fulfillmentService,
+  computeOrderSlaStatus,
+} from '../services/fulfillmentService';
 import { ROLES } from '../utils/constants';
 import { formatCurrency, getOrderStatusInfo } from '../utils/helpers';
 import Button from '../components/common/Button';
 import Modal from '../components/common/Modal';
 import AdminSpaModeration from '../components/admin/AdminSpaModeration';
+import AdminShopModeration from '../components/admin/AdminShopModeration';
 import AdminProductModeration from '../components/admin/AdminProductModeration';
 import AdminCategoryManagement from '../components/admin/AdminCategoryManagement';
 import AdminPromotions from '../components/admin/AdminPromotions';
 import AdminUserManagement from '../components/admin/AdminUserManagement';
 import AdminPlatformAnalytics from '../components/admin/AdminPlatformAnalytics';
+import AdminFulfillmentGovernance from '../components/admin/AdminFulfillmentGovernance';
+import AdminFinanceGovernance from '../components/admin/AdminFinanceGovernance';
 import ReturnManagementPanel from '../components/order/ReturnManagementPanel';
+import { financeService } from '../services/financeService';
 
 const STATUS_TABS = [
   { id: 'ALL', label: 'Tất cả đơn' },
@@ -54,6 +65,7 @@ const STATUS_TABS = [
   { id: 'PROCESSING', label: 'Đang đóng gói' },
   { id: 'SHIPPING', label: 'Đang giao' },
   { id: 'DELIVERED', label: 'Đã giao' },
+  { id: 'DELIVERY_FAILED', label: 'Giao thất bại' },
   { id: 'REFUNDED', label: 'Đã hoàn tiền' },
   { id: 'CANCELLED', label: 'Đã hủy' },
 ];
@@ -76,10 +88,14 @@ const FORCE_CANCEL_REASONS = [
 export const AdminDashboardPage = () => {
   const { user, role, loginAsDemo } = useAuth();
 
-  const [portalTab, setPortalTab] = useState('orders'); // 'orders' | 'spas' | 'products' | 'categories' | 'promotions' | 'users' | 'analytics'
+  const [portalTab, setPortalTab] = useState('orders'); // 'orders' | 'returns' | 'spas' | 'shops' | 'products' | 'categories' | 'promotions' | 'users' | 'analytics'
+  const [ordersSubTab, setOrdersSubTab] = useState('monitor'); // 'monitor' | 'sla' | 'carriers' | 'autoship' | 'arbitration'
+  const [fulfillmentState, setFulfillmentState] = useState(() => fulfillmentService.getStateSync());
+  const [financeState, setFinanceState] = useState(() => financeService.getStateSync());
   const [orders, setOrders] = useState([]);
   const [bookings, setBookings] = useState([]);
   const [spas, setSpas] = useState([]);
+  const [shopProfiles, setShopProfiles] = useState([]);
   const [products, setProducts] = useState([]);
   const [categories, setCategories] = useState([]);
   const [vouchers, setVouchers] = useState([]);
@@ -119,10 +135,11 @@ export const AdminDashboardPage = () => {
     if (isManual) setRefreshing(true);
     else setLoading(true);
     try {
-      const [oData, bData, sData, pData, cData, vData, uData] = await Promise.all([
+      const [oData, bData, sData, shData, pData, cData, vData, uData] = await Promise.all([
         orderService.getAllOrders('ALL'),
         spaService.getSpaBookings('ALL'),
         spaService.getSpas({ includePending: true }),
+        shopProfileService.getShopProfiles(),
         productService.getProducts({ includeHidden: true }),
         productService.getCategories(),
         promoService.getVouchers(),
@@ -131,6 +148,7 @@ export const AdminDashboardPage = () => {
       setOrders(Array.isArray(oData) ? oData : []);
       setBookings(Array.isArray(bData) ? bData : []);
       setSpas(Array.isArray(sData) ? sData : []);
+      setShopProfiles(Array.isArray(shData) ? shData : []);
       setProducts(Array.isArray(pData) ? pData : []);
       setCategories(Array.isArray(cData) ? cData : []);
       setVouchers(Array.isArray(vData) ? vData : []);
@@ -143,33 +161,124 @@ export const AdminDashboardPage = () => {
     }
   }, []);
 
+  const refreshShopProfiles = useCallback(async () => {
+    try {
+      const shData = await shopProfileService.getShopProfiles();
+      setShopProfiles(Array.isArray(shData) ? shData : []);
+    } catch (err) {
+      console.error('Admin refreshShopProfiles error:', err);
+    }
+  }, []);
+
+  const refreshProducts = useCallback(async () => {
+    try {
+      const pData = await productService.getProducts({ includeHidden: true });
+      setProducts(Array.isArray(pData) ? pData : []);
+    } catch (err) {
+      console.error('Admin refreshProducts error:', err);
+    }
+  }, []);
+
+  const refreshCategories = useCallback(async () => {
+    try {
+      const cData = await productService.getCategories();
+      setCategories(Array.isArray(cData) ? cData : []);
+    } catch (err) {
+      console.error('Admin refreshCategories error:', err);
+    }
+  }, []);
+
+  const refreshOrders = useCallback(async () => {
+    try {
+      const oData = await orderService.getAllOrders('ALL');
+      setOrders(Array.isArray(oData) ? oData : []);
+    } catch (err) {
+      console.error('Admin refreshOrders error:', err);
+    }
+  }, []);
+
+  const refreshFulfillment = useCallback(async () => {
+    try {
+      const fData = await fulfillmentService.getState();
+      if (fData) setFulfillmentState(fData);
+    } catch (err) {
+      console.error('Admin refreshFulfillment error:', err);
+    }
+  }, []);
+
+  const refreshFinance = useCallback(async () => {
+    try {
+      const fin = await financeService.getState();
+      if (fin) setFinanceState(fin);
+    } catch (err) {
+      console.error('Admin refreshFinance error:', err);
+    }
+  }, []);
+
   useEffect(() => {
     if (role !== ROLES.ADMIN) return;
+    refreshOrders();
+    refreshFulfillment();
+    refreshFinance();
     loadAllAdminData(false);
     const unsubscribe = orderService.subscribeToOrders(() => {
-      loadAllAdminData(true);
+      refreshOrders();
     });
     const onRefresh = () => loadAllAdminData(true);
-    window.addEventListener('petosory:products-updated', onRefresh);
-    window.addEventListener('petosory:categories-updated', onRefresh);
+    const onShopsRefresh = () => refreshShopProfiles();
+    const onProdsRefresh = () => refreshProducts();
+    const onCatsRefresh = () => refreshCategories();
+    const onFulfillmentRefresh = () => refreshFulfillment();
+    window.addEventListener('petosory:products-updated', onProdsRefresh);
+    window.addEventListener('petosory:categories-updated', onCatsRefresh);
     window.addEventListener('petosory:spas-updated', onRefresh);
+    window.addEventListener('petosory:shops-updated', onShopsRefresh);
     window.addEventListener('petosory:vouchers-updated', onRefresh);
+    window.addEventListener('petosory:fulfillment-updated', onFulfillmentRefresh);
     return () => {
       if (typeof unsubscribe === 'function') unsubscribe();
-      window.removeEventListener('petosory:products-updated', onRefresh);
-      window.removeEventListener('petosory:categories-updated', onRefresh);
+      window.removeEventListener('petosory:products-updated', onProdsRefresh);
+      window.removeEventListener('petosory:categories-updated', onCatsRefresh);
       window.removeEventListener('petosory:spas-updated', onRefresh);
+      window.removeEventListener('petosory:shops-updated', onShopsRefresh);
       window.removeEventListener('petosory:vouchers-updated', onRefresh);
+      window.removeEventListener('petosory:fulfillment-updated', onFulfillmentRefresh);
     };
-  }, [role, loadAllAdminData]);
+  }, [
+    role,
+    loadAllAdminData,
+    refreshShopProfiles,
+    refreshProducts,
+    refreshCategories,
+    refreshOrders,
+    refreshFulfillment,
+  ]);
 
   const pendingSpasCount = useMemo(
     () => spas.filter((s) => s.approvalStatus === 'PENDING').length,
     [spas]
   );
 
+  const pendingShopTasksCount = useMemo(
+    () =>
+      shopProfiles.filter(
+        (s) =>
+          s.kyc?.status === 'PENDING_REVIEW' ||
+          s.decoration?.moderationStatus === 'FLAGGED' ||
+          (s.decoration?.featuredBanners || []).some((b) => b.moderationStatus === 'PENDING') ||
+          (s.operations?.vacationMode?.enabled &&
+            Number(s.operations?.vacationMode?.daysOnVacation || 0) >=
+              VACATION_MAX_DAYS_BEFORE_HIDE &&
+            !s.operations?.vacationMode?.hiddenFromSearchByAdmin)
+      ).length,
+    [shopProfiles]
+  );
+
   const pendingProductsCount = useMemo(
-    () => products.filter((p) => p.moderationStatus === 'PENDING').length,
+    () =>
+      products.filter(
+        (p) => p.moderationStatus === 'PENDING' || p.moderationStatus === 'PENDING_REAPPROVAL'
+      ).length,
     [products]
   );
 
@@ -226,6 +335,16 @@ export const AdminDashboardPage = () => {
     };
   }, [orders]);
 
+  const pendingFinanceTasksCount = useMemo(() => {
+    const wdl = (financeState?.withdrawals || []).filter(
+      (w) => w.status === 'PENDING_APPROVAL' || w.status === 'TRANSFER_FAILED'
+    ).length;
+    const clm = (financeState?.shippingClaims || []).filter(
+      (c) => c.status === 'OPEN' || c.status === 'REVIEWING_WITH_CARRIER'
+    ).length;
+    return wdl + clm;
+  }, [financeState]);
+
   const tabCounts = useMemo(() => {
     const counts = {
       ALL: orders.length,
@@ -234,6 +353,7 @@ export const AdminDashboardPage = () => {
       PROCESSING: 0,
       SHIPPING: 0,
       DELIVERED: 0,
+      DELIVERY_FAILED: 0,
       REFUNDED: 0,
       CANCELLED: 0,
     };
@@ -243,6 +363,25 @@ export const AdminDashboardPage = () => {
     });
     return counts;
   }, [orders]);
+
+  const fulfillmentBadges = useMemo(() => {
+    const slaCfg = fulfillmentState?.slaConfig;
+    const overdueSla = orders.filter((o) => computeOrderSlaStatus(o, slaCfg).breached).length;
+    const openWeightDisputes = (fulfillmentState?.weightDisputes || []).filter(
+      (d) => d.status === 'OPEN'
+    ).length;
+    const openArbitrations = (fulfillmentState?.arbitrationCases || []).filter(
+      (c) => c.status !== 'RESOLVED'
+    ).length;
+    const leadDays = Number(slaCfg?.autoshipLeadDays) || 3;
+    const nowMs = Date.now();
+    const dueAutoships = (fulfillmentState?.autoships || []).filter((s) => {
+      if (s.status !== 'ACTIVE') return false;
+      const daysLeft = (new Date(s.nextDeliveryDate).getTime() - nowMs) / (24 * 3600 * 1000);
+      return daysLeft <= leadDays;
+    }).length;
+    return { overdueSla, openWeightDisputes, openArbitrations, dueAutoships };
+  }, [orders, fulfillmentState]);
 
   const filteredOrders = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -481,6 +620,13 @@ export const AdminDashboardPage = () => {
               badgeColor: 'bg-amber-500 text-white',
             },
             {
+              id: 'shops',
+              label: 'Kiểm duyệt Chủ Shop',
+              icon: Store,
+              badge: pendingShopTasksCount,
+              badgeColor: 'bg-amber-500 text-white',
+            },
+            {
               id: 'products',
               label: 'Kiểm duyệt Sản phẩm',
               icon: Boxes,
@@ -507,6 +653,13 @@ export const AdminDashboardPage = () => {
               icon: Users,
               badge: 0,
               badgeColor: '',
+            },
+            {
+              id: 'finance',
+              label: 'Tài chính & Escrow',
+              icon: Wallet,
+              badge: pendingFinanceTasksCount,
+              badgeColor: 'bg-emerald-600 text-white',
             },
             {
               id: 'analytics',
@@ -589,18 +742,25 @@ export const AdminDashboardPage = () => {
           onSpasChanged={() => loadAllAdminData(true)}
           onNotify={showToast}
         />
+      ) : portalTab === 'shops' ? (
+        <AdminShopModeration
+          shops={shopProfiles}
+          adminUser={user}
+          onShopsChanged={refreshShopProfiles}
+          onNotify={showToast}
+        />
       ) : portalTab === 'products' ? (
         <AdminProductModeration
           products={products}
           categories={categories}
-          onProductsChanged={() => loadAllAdminData(true)}
+          onProductsChanged={refreshProducts}
           onNotify={showToast}
         />
       ) : portalTab === 'categories' ? (
         <AdminCategoryManagement
           categories={categories}
           products={products}
-          onCategoriesChanged={() => loadAllAdminData(true)}
+          onCategoriesChanged={refreshCategories}
           onNotify={showToast}
         />
       ) : portalTab === 'promotions' ? (
@@ -616,10 +776,72 @@ export const AdminDashboardPage = () => {
           onUsersChanged={() => loadAllAdminData(true)}
           onNotify={showToast}
         />
+      ) : portalTab === 'finance' ? (
+        <AdminFinanceGovernance
+          shopProfiles={shopProfiles}
+          onFinanceUpdated={setFinanceState}
+          onNotify={showToast}
+        />
       ) : portalTab === 'analytics' ? (
-        <AdminPlatformAnalytics orders={orders} bookings={bookings} />
+        <AdminPlatformAnalytics
+          orders={orders}
+          bookings={bookings}
+          spas={spas}
+          onRefreshData={() => loadAllAdminData(true)}
+          onNotify={showToast}
+        />
       ) : (
         <>
+          {/* Orders & Fulfillment 5-Module Governance Switcher */}
+          <div className="bg-white dark:bg-slate-800 p-2 rounded-2xl border border-slate-100 dark:border-slate-700 shadow-xs flex flex-wrap items-center gap-1.5">
+            {[
+              { id: 'monitor', label: '1. Giám sát Đơn hàng', icon: Package, badge: kpis.openDisputes },
+              { id: 'sla', label: '2. SLA & Quét quá hạn', icon: Clock, badge: fulfillmentBadges.overdueSla },
+              { id: 'carriers', label: '3. ĐVVC, Trợ giá & Sai lệch cân', icon: Truck, badge: fulfillmentBadges.openWeightDisputes },
+              { id: 'autoship', label: '4. Lịch Auto-ship', icon: Repeat, badge: fulfillmentBadges.dueAutoships },
+              { id: 'arbitration', label: '5. Trọng tài Phân xử Tranh chấp', icon: Gavel, badge: fulfillmentBadges.openArbitrations },
+            ].map((sub) => {
+              const Icon = sub.icon;
+              const active = ordersSubTab === sub.id;
+              return (
+                <button
+                  key={sub.id}
+                  type="button"
+                  data-testid={`admin-orders-sub-${sub.id}`}
+                  onClick={() => setOrdersSubTab(sub.id)}
+                  className={`px-3 py-2 rounded-xl text-xs font-extrabold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                    active
+                      ? 'bg-rose-600 text-white shadow-xs'
+                      : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700/60'
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5" />
+                  <span>{sub.label}</span>
+                  {sub.badge > 0 && (
+                    <span
+                      className={`px-1.5 py-0.5 rounded-full text-[10px] font-black leading-none ${
+                        active ? 'bg-white/25 text-white' : 'bg-rose-500 text-white'
+                      }`}
+                    >
+                      {sub.badge}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          {ordersSubTab !== 'monitor' ? (
+            <AdminFulfillmentGovernance
+              view={ordersSubTab}
+              orders={orders}
+              fulfillmentState={fulfillmentState}
+              onRefreshFulfillment={refreshFulfillment}
+              onRefreshOrders={refreshOrders}
+              onNotify={showToast}
+            />
+          ) : (
+            <>
           {/* 4 Platform KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-100 dark:border-slate-700 shadow-xs space-y-2">
@@ -1031,6 +1253,8 @@ export const AdminDashboardPage = () => {
           })}
         </div>
       )}
+            </>
+          )}
 
       {/* Modal 1: Dispute Resolution / Refund */}
       <Modal

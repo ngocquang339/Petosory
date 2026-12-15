@@ -13,10 +13,11 @@ import {
   Calendar,
   ChevronRight,
   AlertCircle,
+  LayoutDashboard,
 } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
 import { authService } from '../services/authService';
-import { ROLES } from '../utils/constants';
+import { ROLES, isManagementRole, getRoleHomePath } from '../utils/constants';
 import Button from '../components/common/Button';
 import Input from '../components/common/Input';
 import Modal from '../components/common/Modal';
@@ -351,17 +352,19 @@ export const ProfilePage = () => {
               <span>Thông tin cá nhân (Manage Profile)</span>
             </button>
 
-            <button
-              onClick={() => setActiveTab('pets')}
-              className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
-                activeTab === 'pets'
-                  ? 'bg-orange-500 text-white'
-                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'
-              }`}
-            >
-              <PawPrint className="w-4 h-4" />
-              <span>Hồ sơ thú cưng ({user?.pets?.length || 0})</span>
-            </button>
+            {!isManagementRole(user?.role) && (
+              <button
+                onClick={() => setActiveTab('pets')}
+                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+                  activeTab === 'pets'
+                    ? 'bg-orange-500 text-white'
+                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'
+                }`}
+              >
+                <PawPrint className="w-4 h-4" />
+                <span>Hồ sơ thú cưng ({user?.pets?.length || 0})</span>
+              </button>
+            )}
 
             <button
               onClick={() => setActiveTab('security')}
@@ -376,28 +379,47 @@ export const ProfilePage = () => {
             </button>
 
             <div className="pt-2 border-t border-slate-100 dark:border-slate-700/80 space-y-1">
-              {user?.role !== ROLES.SPA_OWNER && (
+              {isManagementRole(user?.role) ? (
                 <Link
-                  to="/pet-status"
+                  to={getRoleHomePath(user?.role)}
                   className="w-full flex items-center justify-between px-4 py-2.5 rounded-xl text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-orange-50 dark:hover:bg-slate-700/60 hover:text-orange-600 transition-colors cursor-pointer"
                 >
                   <div className="flex items-center gap-3">
-                    <PawPrint className="w-4 h-4 text-rose-500" />
-                    <span>Cập nhật tình trạng Pet (2D)</span>
+                    <LayoutDashboard className="w-4 h-4 text-purple-500" />
+                    <span>
+                      {user?.role === ROLES.SPA_OWNER
+                        ? 'Quay lại Bảng quản lý Spa'
+                        : user?.role === ROLES.SHOP_OWNER
+                        ? 'Quay lại Bảng quản lý Shop'
+                        : 'Quay lại Bảng Quản trị sàn'}
+                    </span>
                   </div>
                   <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
                 </Link>
+              ) : (
+                <>
+                  <Link
+                    to="/pet-status"
+                    className="w-full flex items-center justify-between px-4 py-2.5 rounded-xl text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-orange-50 dark:hover:bg-slate-700/60 hover:text-orange-600 transition-colors cursor-pointer"
+                  >
+                    <div className="flex items-center gap-3">
+                      <PawPrint className="w-4 h-4 text-rose-500" />
+                      <span>Cập nhật tình trạng Pet (2D)</span>
+                    </div>
+                    <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
+                  </Link>
+                  <Link
+                    to="/bookings"
+                    className="w-full flex items-center justify-between px-4 py-2.5 rounded-xl text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-orange-50 dark:hover:bg-slate-700/60 hover:text-orange-600 transition-colors cursor-pointer"
+                  >
+                    <div className="flex items-center gap-3">
+                      <Calendar className="w-4 h-4 text-emerald-500" />
+                      <span>Quản lý Lịch hẹn của tôi</span>
+                    </div>
+                    <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
+                  </Link>
+                </>
               )}
-              <Link
-                to="/bookings"
-                className="w-full flex items-center justify-between px-4 py-2.5 rounded-xl text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-orange-50 dark:hover:bg-slate-700/60 hover:text-orange-600 transition-colors cursor-pointer"
-              >
-                <div className="flex items-center gap-3">
-                  <Calendar className="w-4 h-4 text-emerald-500" />
-                  <span>Quản lý Lịch hẹn của tôi</span>
-                </div>
-                <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
-              </Link>
             </div>
           </div>
         </div>
@@ -664,25 +686,33 @@ export const ProfilePage = () => {
             />
           </div>
 
-          <div className="grid grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-start">
             <Input
+              id="profile-add-pet-age"
               label="Độ tuổi"
               value={petForm.age}
               onChange={(e) => setPetForm({ ...petForm, age: e.target.value })}
               placeholder="VD: 1 tuổi"
             />
             <Input
+              id="profile-add-pet-weight"
               label="Cân nặng"
               value={petForm.weight}
               onChange={(e) => setPetForm({ ...petForm, weight: e.target.value })}
               placeholder="VD: 5 kg"
             />
-            <div>
-              <label className="block text-xs font-bold mb-1.5">Giới tính:</label>
+            <div className="w-full">
+              <label
+                htmlFor="profile-add-pet-gender"
+                className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+              >
+                Giới tính
+              </label>
               <select
+                id="profile-add-pet-gender"
                 value={petForm.gender}
                 onChange={(e) => setPetForm({ ...petForm, gender: e.target.value })}
-                className="w-full text-xs p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                className="w-full h-[42px] text-sm px-3 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:border-orange-500"
               >
                 <option value="Đực">Đực</option>
                 <option value="Cái">Cái</option>

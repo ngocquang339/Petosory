@@ -1,5 +1,6 @@
 import { storage } from '../utils/storage';
 import { INITIAL_SPAS } from '../utils/constants';
+import { assignSpaBookingCodes } from '../utils/helpers';
 import { supabase, isSupabaseConfigured } from './supabaseClient';
 
 const delay = (ms = 100) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -324,6 +325,7 @@ const getBookingAuthHeaders = () => {
   if (token) headers.Authorization = `Bearer ${token}`;
   if (user?.email) headers['x-user-email'] = user.email;
   if (user?.id) headers['x-user-id'] = user.id;
+  if (user?.role) headers['x-user-role'] = user.role;
   return headers;
 };
 
@@ -808,13 +810,33 @@ export const spaService = {
   },
 
   async confirmSpaBooking(bookingId) {
+    let apiUpdated = null;
+    const token = storage.get('auth_token');
+    if (token) {
+      try {
+        const res = await fetch(`/api/bookings/${encodeURIComponent(bookingId)}/confirm`, {
+          method: 'POST',
+          headers: getBookingAuthHeaders(),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok) {
+          apiUpdated = data;
+        } else if (res.status !== 404) {
+          throw createApiError(res.status, data, 'Không thể xác nhận lịch hẹn');
+        }
+      } catch (err) {
+        if (err?.status && err.status !== 404) throw err;
+        console.warn('Booking API confirm fallback:', err);
+      }
+    }
+
     if (isSupabaseConfigured) {
       try {
         const { error } = await supabase
           .from('spa_bookings')
           .update({
             status: 'CONFIRMED',
-            confirmed_at: new Date().toISOString(),
+            confirmed_at: apiUpdated?.confirmedAt || new Date().toISOString(),
           })
           .eq('id', bookingId);
         if (error) console.warn('Supabase confirm warning:', error);
@@ -826,22 +848,163 @@ export const spaService = {
     const bookings = initSpaBookingsStorage();
     const index = bookings.findIndex((b) => b.id === bookingId);
     if (index !== -1) {
-      bookings[index].status = 'CONFIRMED';
-      bookings[index].confirmedAt = new Date().toISOString();
+      bookings[index] = {
+        ...bookings[index],
+        ...(apiUpdated || {}),
+        status: 'CONFIRMED',
+        visitStatus: apiUpdated?.visitStatus || bookings[index].visitStatus || 'NOT_ARRIVED',
+        confirmedAt: apiUpdated?.confirmedAt || new Date().toISOString(),
+      };
       storage.set('spa_bookings', bookings);
       return bookings[index];
     }
-    return { id: bookingId, status: 'CONFIRMED' };
+    return apiUpdated || { id: bookingId, status: 'CONFIRMED', visitStatus: 'NOT_ARRIVED' };
+  },
+
+  async updateVisitStatus(bookingId, visitStatus) {
+    let apiUpdated = null;
+    const token = storage.get('auth_token');
+    if (token) {
+      try {
+        const res = await fetch(`/api/bookings/${encodeURIComponent(bookingId)}/visit-status`, {
+          method: 'PATCH',
+          headers: getBookingAuthHeaders(),
+          body: JSON.stringify({ visitStatus }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok) {
+          apiUpdated = data;
+        } else if (res.status !== 404) {
+          throw createApiError(res.status, data, 'Không thể cập nhật tiến trình ca khám');
+        }
+      } catch (err) {
+        if (err?.status && err.status !== 404) throw err;
+        console.warn('Booking API visit-status fallback:', err);
+      }
+    }
+
+    const bookings = initSpaBookingsStorage();
+    const index = bookings.findIndex((b) => b.id === bookingId);
+    const nowIso = new Date().toISOString();
+    if (index !== -1) {
+      bookings[index] = {
+        ...bookings[index],
+        ...(apiUpdated || {}),
+        visitStatus: apiUpdated?.visitStatus || visitStatus,
+        ...(visitStatus === 'IN_PROGRESS' ? { startedAt: apiUpdated?.startedAt || nowIso } : {}),
+        ...(visitStatus === 'RETURNED'
+          ? {
+              returnedAt: apiUpdated?.returnedAt || nowIso,
+              settlementStatus: apiUpdated?.settlementStatus || 'READY_FOR_PAYOUT',
+            }
+          : {}),
+      };
+      storage.set('spa_bookings', bookings);
+      return bookings[index];
+    }
+    return apiUpdated || { id: bookingId, visitStatus };
+  },
+
+  async getBookingPaymentStatus(bookingId) {
+    const res = await fetch(`/api/bookings/${encodeURIComponent(bookingId)}/payment-status`);
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) return null;
+    return data;
+  },
+
+  async confirmBookingVietQrPayment(bookingId, { referenceCode, gateway = 'MB Bank VietQR' } = {}) {
+    const res = await fetch(`/api/bookings/${encodeURIComponent(bookingId)}/pay-vietqr`, {
+      method: 'POST',
+      headers: getBookingAuthHeaders(),
+      body: JSON.stringify({ referenceCode, gateway }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw createApiError(res.status, data, 'Không thể xác nhận thanh toán VietQR cho lịch hẹn');
+    }
+    const bookings = initSpaBookingsStorage();
+    const idx = bookings.findIndex((b) => b.id === bookingId);
+    if (idx !== -1) {
+      bookings[idx] = { ...bookings[idx], ...data };
+      storage.set('spa_bookings', bookings);
+    }
+    return data;
+  },
+
+  async updateSpaCommissionTier(spaId, commissionTier) {
+    const res = await fetch(`/api/admin/spas/${encodeURIComponent(spaId)}/commission-tier`, {
+      method: 'PATCH',
+      headers: getBookingAuthHeaders(),
+      body: JSON.stringify({ commissionTier }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw createApiError(res.status, data, 'Không thể cập nhật bậc hoa hồng cơ sở');
+    }
+    const spas = initSpasStorage();
+    const idx = spas.findIndex((s) => s.id === spaId);
+    if (idx !== -1) {
+      spas[idx] = {
+        ...spas[idx],
+        commissionTier: data.commissionTier,
+        sponsoredPin: data.sponsoredPin,
+      };
+      storage.set('spas', spas);
+    }
+    notifySpasUpdated();
+    return data;
+  },
+
+  async settlePartnerPayout({ type = 'booking', id, settlementRef = '' }) {
+    const res = await fetch('/api/admin/settlements/settle', {
+      method: 'POST',
+      headers: getBookingAuthHeaders(),
+      body: JSON.stringify({ type, id, settlementRef }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw createApiError(res.status, data, 'Không thể xác nhận đối soát chi trả đối tác');
+    }
+    if (type === 'booking' && data?.record) {
+      const bookings = initSpaBookingsStorage();
+      const idx = bookings.findIndex((b) => b.id === id);
+      if (idx !== -1) {
+        bookings[idx] = { ...bookings[idx], ...data.record };
+        storage.set('spa_bookings', bookings);
+      }
+    }
+    return data;
   },
 
   async rejectSpaBooking(bookingId, reason = 'Quán có việc bận nên đóng cửa') {
+    let apiUpdated = null;
+    const token = storage.get('auth_token');
+    if (token) {
+      try {
+        const res = await fetch(`/api/bookings/${encodeURIComponent(bookingId)}/reject`, {
+          method: 'POST',
+          headers: getBookingAuthHeaders(),
+          body: JSON.stringify({ reason }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok) {
+          apiUpdated = data;
+        } else if (res.status !== 404) {
+          throw createApiError(res.status, data, 'Không thể từ chối lịch hẹn');
+        }
+      } catch (err) {
+        if (err?.status && err.status !== 404) throw err;
+        console.warn('Booking API reject fallback:', err);
+      }
+    }
+
     if (isSupabaseConfigured) {
       try {
         const { error } = await supabase
           .from('spa_bookings')
           .update({
             status: 'CANCELLED',
-            cancelled_at: new Date().toISOString(),
+            cancelled_at: apiUpdated?.cancelledAt || new Date().toISOString(),
             cancel_reason: reason,
             cancelled_by: 'SPA_OWNER',
             rejected_by_spa: true,
@@ -856,15 +1019,19 @@ export const spaService = {
     const bookings = initSpaBookingsStorage();
     const index = bookings.findIndex((b) => b.id === bookingId);
     if (index !== -1) {
-      bookings[index].status = 'CANCELLED';
-      bookings[index].cancelledAt = new Date().toISOString();
-      bookings[index].cancelReason = reason;
-      bookings[index].cancelledBy = 'SPA_OWNER';
-      bookings[index].rejectedBySpa = true;
+      bookings[index] = {
+        ...bookings[index],
+        ...(apiUpdated || {}),
+        status: 'CANCELLED',
+        cancelledAt: apiUpdated?.cancelledAt || new Date().toISOString(),
+        cancelReason: reason,
+        cancelledBy: 'SPA_OWNER',
+        rejectedBySpa: true,
+      };
       storage.set('spa_bookings', bookings);
       return bookings[index];
     }
-    return { id: bookingId, status: 'CANCELLED', cancelReason: reason };
+    return apiUpdated || { id: bookingId, status: 'CANCELLED', cancelReason: reason };
   },
 
   async getSpaBookings(status = 'ALL') {
@@ -877,9 +1044,10 @@ export const spaService = {
         if (res.ok) {
           const apiList = await res.json();
           if (Array.isArray(apiList)) {
-            storage.set('spa_bookings', apiList);
-            if (!status || status === 'ALL') return apiList;
-            return apiList.filter((b) => b.status === status);
+            const coded = assignSpaBookingCodes(apiList);
+            storage.set('spa_bookings', coded);
+            if (!status || status === 'ALL') return coded;
+            return coded.filter((b) => b.status === status);
           }
         }
       } catch (err) {
@@ -894,23 +1062,20 @@ export const spaService = {
           .select('*')
           .order('created_at', { ascending: false });
 
-        if (status && status !== 'ALL') {
-          query = query.eq('status', status);
-        }
-
         const { data, error } = await query;
         if (!error && Array.isArray(data)) {
           if (data.length > 0) {
-            const mapped = data.map(mapDbToBooking);
+            const mapped = assignSpaBookingCodes(data.map(mapDbToBooking));
             storage.set('spa_bookings', mapped);
-            return mapped;
+            if (!status || status === 'ALL') return mapped;
+            return mapped.filter((b) => b.status === status);
           } else {
             // Seed initial sample bookings to Supabase so owner has data right away
-            const localInitial = initSpaBookingsStorage();
+            const localInitial = assignSpaBookingCodes(initSpaBookingsStorage());
             for (const item of localInitial) {
               await supabase.from('spa_bookings').insert(mapBookingToDb(item));
             }
-            return status === 'ALL'
+            return !status || status === 'ALL'
               ? localInitial
               : localInitial.filter((b) => b.status === status);
           }
@@ -921,7 +1086,7 @@ export const spaService = {
     }
 
     await delay(100);
-    const bookings = initSpaBookingsStorage();
+    const bookings = assignSpaBookingCodes(initSpaBookingsStorage());
     if (!status || status === 'ALL') {
       return bookings;
     }

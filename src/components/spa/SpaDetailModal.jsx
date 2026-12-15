@@ -215,9 +215,9 @@ export const SpaDetailModal = ({
       />
 
       {/* Wide Centered Horizontal Rectangle Panel */}
-      <div className="relative z-10 w-full max-w-5xl max-h-[86vh] bg-white dark:bg-[#0f172a] rounded-3xl border border-slate-200 dark:border-slate-700/80 shadow-2xl overflow-hidden flex flex-col animate-scale-up">
+      <div className="relative z-10 w-full max-w-5xl max-h-[90dvh] sm:max-h-[86vh] bg-white dark:bg-[#0f172a] rounded-2xl sm:rounded-3xl border border-slate-200 dark:border-slate-700/80 shadow-2xl overflow-hidden flex flex-col animate-scale-up">
         {/* Top Header Strip */}
-        <div className="px-5 sm:px-6 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 bg-slate-50/90 dark:bg-[#0b1320]/95 shrink-0">
+        <div className="px-3.5 sm:px-6 py-3 sm:py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 sm:gap-3 bg-slate-50/90 dark:bg-[#0b1320]/95 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
             <span
               className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-extrabold uppercase tracking-wide shrink-0 ${
@@ -634,7 +634,7 @@ export const SpaDetailModal = ({
         </div>
 
         {/* Sticky Footer Actions */}
-        <div className="px-5 sm:px-6 py-3.5 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0f172a] flex flex-wrap items-center justify-between gap-3 shrink-0">
+        <div className="px-3.5 sm:px-6 py-3 sm:py-3.5 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0f172a] flex flex-wrap items-center justify-between gap-2.5 sm:gap-3 shrink-0">
           <div className="text-xs text-slate-500 dark:text-slate-400 hidden sm:block">
             Sẵn sàng đưa bé trải nghiệm dịch vụ tại <strong className="text-slate-800 dark:text-white">{liveSpa.name}</strong>?
           </div>

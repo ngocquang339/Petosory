@@ -1,8 +1,40 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
-import { Phone, Mail, MapPin, Heart, Shield, Truck, Clock, Sparkles } from 'lucide-react';
+import { Phone, Mail, MapPin, Shield, Truck, Clock, Sparkles } from 'lucide-react';
+import { useAuth } from '../../hooks/useAuth';
+import { isManagementRole, getRoleHomePath } from '../../utils/constants';
 
 export const Footer = () => {
+  const { role } = useAuth();
+  const isManager = isManagementRole(role);
+
+  if (isManager) {
+    return (
+      <footer
+        data-testid="management-footer"
+        className="bg-slate-900 text-slate-400 py-6 border-t border-slate-800"
+      >
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs">
+          <Link to={getRoleHomePath(role)} className="flex items-center gap-2 text-white font-black">
+            <span className="text-lg">🐾</span>
+            <span>Petosory Partner &amp; Management Portal</span>
+          </Link>
+          <div className="flex flex-wrap items-center justify-center gap-4 text-slate-400">
+            <span className="inline-flex items-center gap-1.5">
+              <Phone className="w-3.5 h-3.5 text-sky-400" />
+              Hotline đối tác: <strong className="text-slate-200">1900 6868</strong>
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <Mail className="w-3.5 h-3.5 text-emerald-400" />
+              support@petosory.vn
+            </span>
+          </div>
+          <span className="text-[11px] text-slate-500">© 2026 Petosory Platform</span>
+        </div>
+      </footer>
+    );
+  }
+
   return (
     <footer className="bg-slate-900 text-slate-300 pt-16 pb-10 border-t border-slate-800">
       {/* Top features strip */}

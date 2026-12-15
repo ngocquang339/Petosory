@@ -4,6 +4,8 @@ import { AuthProvider } from './context/AuthContext';
 import { CartProvider } from './context/CartContext';
 import { LocationProvider } from './context/LocationContext';
 import { ThemeProvider } from './context/ThemeContext';
+import { useAuth } from './hooks/useAuth';
+import { isManagementRole, getRoleHomePath } from './utils/constants';
 
 // Layout components
 import Header from './components/layout/Header';
@@ -31,6 +33,20 @@ import ResetPasswordPage from './pages/ResetPasswordPage';
 import OwnerDashboardPage from './pages/OwnerDashboardPage';
 import ShopDashboardPage from './pages/ShopDashboardPage';
 import AdminDashboardPage from './pages/AdminDashboardPage';
+
+// Customer-only route guard: management roles (SPA_OWNER, SHOP_OWNER, ADMIN) focus solely on their management portal
+function CustomerOnlyRoute({ children }) {
+  const { role } = useAuth();
+  if (isManagementRole(role)) {
+    return <Navigate to={getRoleHomePath(role)} replace />;
+  }
+  return children;
+}
+
+function RoleFallbackRedirect() {
+  const { role } = useAuth();
+  return <Navigate to={getRoleHomePath(role)} replace />;
+}
 
 // Reset window scroll to top (header) on every route/query navigation unless jumping to an explicit #hash anchor
 function ScrollToTop() {
@@ -64,27 +80,27 @@ function App() {
                 <Header />
                 <main className="flex-1">
                   <Routes>
-                    <Route path="/" element={<HomePage />} />
-                    <Route path="/map" element={<MapPage />} />
-                    <Route path="/shop" element={<ShopPage />} />
-                    <Route path="/product/:id" element={<ProductDetailPage />} />
-                    <Route path="/spa/:id" element={<SpaDetailPage />} />
-                    <Route path="/cart" element={<CartPage />} />
-                    <Route path="/checkout" element={<CheckoutPage />} />
-                    <Route path="/orders" element={<OrdersPage />} />
-                    <Route path="/orders/:id" element={<OrderDetailPage />} />
-                    <Route path="/bookings" element={<BookingsPage />} />
+                    <Route path="/" element={<CustomerOnlyRoute><HomePage /></CustomerOnlyRoute>} />
+                    <Route path="/map" element={<CustomerOnlyRoute><MapPage /></CustomerOnlyRoute>} />
+                    <Route path="/shop" element={<CustomerOnlyRoute><ShopPage /></CustomerOnlyRoute>} />
+                    <Route path="/product/:id" element={<CustomerOnlyRoute><ProductDetailPage /></CustomerOnlyRoute>} />
+                    <Route path="/spa/:id" element={<CustomerOnlyRoute><SpaDetailPage /></CustomerOnlyRoute>} />
+                    <Route path="/cart" element={<CustomerOnlyRoute><CartPage /></CustomerOnlyRoute>} />
+                    <Route path="/checkout" element={<CustomerOnlyRoute><CheckoutPage /></CustomerOnlyRoute>} />
+                    <Route path="/orders" element={<CustomerOnlyRoute><OrdersPage /></CustomerOnlyRoute>} />
+                    <Route path="/orders/:id" element={<CustomerOnlyRoute><OrderDetailPage /></CustomerOnlyRoute>} />
+                    <Route path="/bookings" element={<CustomerOnlyRoute><BookingsPage /></CustomerOnlyRoute>} />
                     <Route path="/profile" element={<ProfilePage />} />
-                    <Route path="/pet-status" element={<PetStatusPage />} />
-                    <Route path="/blogs" element={<BlogPage />} />
-                    <Route path="/blogs/:id" element={<BlogDetailPage />} />
+                    <Route path="/pet-status" element={<CustomerOnlyRoute><PetStatusPage /></CustomerOnlyRoute>} />
+                    <Route path="/blogs" element={<CustomerOnlyRoute><BlogPage /></CustomerOnlyRoute>} />
+                    <Route path="/blogs/:id" element={<CustomerOnlyRoute><BlogDetailPage /></CustomerOnlyRoute>} />
                     <Route path="/login" element={<LoginPage />} />
                     <Route path="/register" element={<RegisterPage />} />
                     <Route path="/reset-password" element={<ResetPasswordPage />} />
                     <Route path="/owner-dashboard" element={<OwnerDashboardPage />} />
                     <Route path="/shop-dashboard" element={<ShopDashboardPage />} />
                     <Route path="/admin" element={<AdminDashboardPage />} />
-                    <Route path="*" element={<Navigate to="/" replace />} />
+                    <Route path="*" element={<RoleFallbackRedirect />} />
                   </Routes>
                 </main>
                 <Footer />

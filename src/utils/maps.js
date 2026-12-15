@@ -249,7 +249,7 @@ export const createNavigationArrowIcon = (bearing = 0) =>
   L.divIcon({
     className: 'petosory-nav-arrow-marker',
     html: `
-      <div style="
+      <div data-testid="nav-arrow-icon" data-heading="${Math.round(((bearing % 360) + 360) % 360)}" style="
         position: relative;
         width: 48px;
         height: 48px;
@@ -445,12 +445,28 @@ export const getCurrentPosition = () => {
 };
 
 /**
- * Subscribe to real-time user geolocation updates using navigator.geolocation.watchPosition
+ * Subscribe to real-time user geolocation updates using navigator.geolocation.watchPosition.
+ * Checks Secure Context (HTTPS/localhost) upfront and forwards GPS heading & speed.
  * Returns a stop() cleanup function.
  */
 export const watchUserPosition = (onUpdate, onError) => {
+  if (typeof window !== 'undefined' && window.isSecureContext === false) {
+    if (onError) {
+      const err = new Error(
+        'Trình duyệt yêu cầu kết nối HTTPS (hoặc localhost) để đọc GPS thực tế trên điện thoại.'
+      );
+      err.code = 'INSECURE_CONTEXT';
+      onError(err);
+    }
+    return () => {};
+  }
+
   if (!navigator.geolocation) {
-    if (onError) onError(new Error('Trình duyệt không hỗ trợ định vị GPS thời gian thực'));
+    if (onError) {
+      const err = new Error('Trình duyệt không hỗ trợ định vị GPS thời gian thực');
+      err.code = 'UNSUPPORTED';
+      onError(err);
+    }
     return () => {};
   }
 
@@ -461,6 +477,7 @@ export const watchUserPosition = (onUpdate, onError) => {
         lng: pos.coords.longitude,
         accuracy: pos.coords.accuracy,
         speed: pos.coords.speed,
+        heading: Number.isFinite(pos.coords.heading) ? pos.coords.heading : null,
         timestamp: pos.timestamp || Date.now(),
       });
     },
@@ -476,6 +493,137 @@ export const watchUserPosition = (onUpdate, onError) => {
 
   return () => {
     navigator.geolocation.clearWatch(watchId);
+  };
+};
+
+/**
+ * Request hardware compass permission (required inside user click gesture on iOS 13+ Safari).
+ * Resolves true if permitted or no explicit prompt is needed, false if explicitly denied.
+ */
+export const requestCompassPermission = async () => {
+  if (typeof window === 'undefined' || typeof DeviceOrientationEvent === 'undefined') {
+    return false;
+  }
+  if (typeof DeviceOrientationEvent.requestPermission === 'function') {
+    try {
+      const state = await DeviceOrientationEvent.requestPermission();
+      return state === 'granted';
+    } catch {
+      return false;
+    }
+  }
+  return true;
+};
+
+/**
+ * Subscribe to live device compass heading (0..360 deg clockwise from North)
+ * using deviceorientationabsolute (Android/Chrome) or webkitCompassHeading (iOS Safari),
+ * with circular low-pass smoothing so the navigation arrow doesn't jitter around 0°/360°.
+ */
+export const watchDeviceCompass = (onHeading) => {
+  if (typeof window === 'undefined' || !('DeviceOrientationEvent' in window)) {
+    return () => {};
+  }
+
+  let smoothed = null;
+  let receivedAbsolute = false;
+
+  const getScreenAngle = () => {
+    if (typeof window.screen?.orientation?.angle === 'number') {
+      return window.screen.orientation.angle;
+    }
+    if (typeof window.orientation === 'number') {
+      return window.orientation;
+    }
+    return 0;
+  };
+
+  const emitHeading = (rawDeg) => {
+    if (!Number.isFinite(rawDeg)) return;
+    const normalized = ((rawDeg % 360) + 360) % 360;
+    if (smoothed === null) {
+      smoothed = normalized;
+    } else {
+      const delta = ((normalized - smoothed + 540) % 360) - 180;
+      if (Math.abs(delta) < 1.5) return;
+      smoothed = ((smoothed + delta * 0.35) % 360 + 360) % 360;
+    }
+    onHeading(Math.round(smoothed));
+  };
+
+  const handleAbsolute = (e) => {
+    if (typeof e.alpha !== 'number') return;
+    receivedAbsolute = true;
+    emitHeading(360 - e.alpha + getScreenAngle());
+  };
+
+  const handleOrientation = (e) => {
+    if (receivedAbsolute) return;
+    if (typeof e.webkitCompassHeading === 'number' && !Number.isNaN(e.webkitCompassHeading)) {
+      emitHeading(e.webkitCompassHeading);
+      return;
+    }
+    if (typeof e.alpha === 'number') {
+      emitHeading(360 - e.alpha + getScreenAngle());
+    }
+  };
+
+  window.addEventListener('deviceorientationabsolute', handleAbsolute, true);
+  window.addEventListener('deviceorientation', handleOrientation, true);
+
+  return () => {
+    window.removeEventListener('deviceorientationabsolute', handleAbsolute, true);
+    window.removeEventListener('deviceorientation', handleOrientation, true);
+  };
+};
+
+/**
+ * Keep the screen awake during active turn-by-turn navigation via Screen Wake Lock API,
+ * preventing mobile auto-lock from pausing web GPS. Auto-reacquires on tab resume.
+ */
+export const acquireNavigationWakeLock = (onChange) => {
+  if (typeof navigator === 'undefined' || !('wakeLock' in navigator) || !navigator.wakeLock?.request) {
+    if (onChange) onChange(false);
+    return { supported: false, release: () => {} };
+  }
+
+  let sentinel = null;
+  let releasedByCaller = false;
+
+  const requestLock = async () => {
+    if (releasedByCaller || document.visibilityState !== 'visible') return;
+    try {
+      sentinel = await navigator.wakeLock.request('screen');
+      if (onChange) onChange(true);
+      sentinel.addEventListener('release', () => {
+        sentinel = null;
+        if (onChange && !releasedByCaller) onChange(false);
+      });
+    } catch {
+      if (onChange) onChange(false);
+    }
+  };
+
+  const handleVisibility = () => {
+    if (document.visibilityState === 'visible' && !releasedByCaller && !sentinel) {
+      requestLock();
+    }
+  };
+
+  document.addEventListener('visibilitychange', handleVisibility);
+  requestLock();
+
+  return {
+    supported: true,
+    release: () => {
+      releasedByCaller = true;
+      document.removeEventListener('visibilitychange', handleVisibility);
+      if (sentinel) {
+        sentinel.release().catch(() => {});
+        sentinel = null;
+      }
+      if (onChange) onChange(false);
+    },
   };
 };
 

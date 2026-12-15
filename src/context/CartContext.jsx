@@ -240,7 +240,7 @@ export const CartProvider = ({ children }) => {
   // TC17: Auto-remove voucher & recalculate whenever selectedSubtotal drops below minOrderValue
   useEffect(() => {
     if (!promoCode) return;
-    const platformCheck = promoService.validateVoucher(promoCode, subtotal, userEmail || '');
+    const platformCheck = promoService.validateVoucher(promoCode, subtotal, userEmail || '', 'shop');
     if (platformCheck.found) {
       if (!platformCheck.valid) {
         const removedCode = promoCode;
@@ -255,8 +255,8 @@ export const CartProvider = ({ children }) => {
       return;
     }
 
-    // Also auto-remove personal user voucher if it expired (outdated) or was used
-    const userVoucherCheck = validateUserVoucher(user, promoCode);
+    // Also auto-remove personal user voucher if it expired (outdated), was used, or is wrong category
+    const userVoucherCheck = validateUserVoucher(user, promoCode, 'shop');
     if (userVoucherCheck.found && !userVoucherCheck.valid) {
       const removedCode = promoCode;
       setPromoCode('');
@@ -271,8 +271,8 @@ export const CartProvider = ({ children }) => {
     const cleanCode = (code || '').trim().toUpperCase();
     setPromoAutoRemovedNotice('');
 
-    // 1. Check Admin-managed platform vouchers first
-    const platformCheck = promoService.validateVoucher(cleanCode, subtotal, userEmail || '');
+    // 1. Check Admin-managed platform vouchers first (Shop category ONLY)
+    const platformCheck = promoService.validateVoucher(cleanCode, subtotal, userEmail || '', 'shop');
     if (platformCheck.found) {
       if (!platformCheck.valid) {
         return { success: false, code: platformCheck.code, message: platformCheck.message };
@@ -282,8 +282,8 @@ export const CartProvider = ({ children }) => {
       return { success: true, message: platformCheck.message };
     }
 
-    // 2. Check personal user vouchers (enforces active vs used vs outdated & expiresAt!)
-    const userVoucherCheck = validateUserVoucher(user, cleanCode);
+    // 2. Check personal user vouchers (Shop category ONLY, enforces active vs used vs outdated & expiresAt!)
+    const userVoucherCheck = validateUserVoucher(user, cleanCode, 'shop');
     if (userVoucherCheck.found) {
       if (!userVoucherCheck.valid) {
         return {

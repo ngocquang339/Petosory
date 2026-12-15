@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   BellRing,
   CheckCircle2,
@@ -18,12 +18,21 @@ import {
   Settings2,
   Clock,
   Save,
+  Printer,
+  Repeat,
+  Scale,
 } from 'lucide-react';
 import { formatCurrency, getOrderStatusInfo } from '../../utils/helpers';
 import { orderService } from '../../services/orderService';
+import {
+  fulfillmentService,
+  computeOrderSlaStatus,
+} from '../../services/fulfillmentService';
 import Button from '../common/Button';
 import Modal from '../common/Modal';
 import Input from '../common/Input';
+import BulkAwbPrintModal from '../shop/BulkAwbPrintModal';
+import ShopFulfillmentTabs from '../shop/ShopFulfillmentTabs';
 
 const STATUS_TABS = [
   { id: 'ALL', label: 'Tất cả' },
@@ -31,6 +40,7 @@ const STATUS_TABS = [
   { id: 'PROCESSING', label: 'Đang đóng gói' },
   { id: 'SHIPPING', label: 'Đang giao' },
   { id: 'DELIVERED', label: 'Đã giao' },
+  { id: 'DELIVERY_FAILED', label: 'Giao thất bại / Hoàn' },
   { id: 'RETURN_REQUESTED', label: 'Đổi / Trả hàng' },
   { id: 'CANCELLED', label: 'Đã hủy' },
 ];
@@ -51,11 +61,33 @@ const CARRIER_OPTIONS = [
   'AhaMove',
 ];
 
-export const OrderManagement = ({ orders = [], onOrdersChanged }) => {
+export const OrderManagement = ({
+  orders = [],
+  onOrdersChanged,
+  shopId = 'shop-flagship',
+  shopName = 'Petosory Flagship Store',
+}) => {
+  const [subView, setSubView] = useState('orders'); // 'orders' | 'shipping' | 'autoship' | 'disputes'
+  const [fulfillmentState, setFulfillmentState] = useState(() => fulfillmentService.getStateSync());
+  const [selectedOrderIds, setSelectedOrderIds] = useState([]);
+  const [awbModalOpen, setAwbModalOpen] = useState(false);
+
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [processingId, setProcessingId] = useState(null);
   const [toast, setToast] = useState(null);
+
+  const refreshFulfillment = async () => {
+    const data = await fulfillmentService.getState();
+    setFulfillmentState(data);
+  };
+
+  useEffect(() => {
+    refreshFulfillment();
+    const onFul = () => refreshFulfillment();
+    window.addEventListener('petosory:fulfillment-updated', onFul);
+    return () => window.removeEventListener('petosory:fulfillment-updated', onFul);
+  }, []);
 
   // Handover to Shipping Modal
   const [shipModalOrder, setShipModalOrder] = useState(null);
@@ -97,6 +129,7 @@ export const OrderManagement = ({ orders = [], onOrdersChanged }) => {
       PROCESSING: 0,
       SHIPPING: 0,
       DELIVERED: 0,
+      DELIVERY_FAILED: 0,
       RETURN_REQUESTED: 0,
       CANCELLED: 0,
     };
@@ -202,9 +235,9 @@ export const OrderManagement = ({ orders = [], onOrdersChanged }) => {
   const handleOpenShipModal = (order) => {
     const autoCode = `PS-${String(order.id || '').replace('ORD-', '')}`;
     setShipForm({
-      carrier: 'Petosory Express 2H',
+      carrier: availableCarrierOptions[0] || 'Shop tự gọi tài xế hỏa tốc 2H (Nội thành)',
       trackingCode: autoCode,
-      shipperName: 'Nguyễn Minh Tài',
+      shipperName: 'Nguyễn Minh Tài (Tài xế/Bưu tá)',
       shipperPhone: '0986 554 321',
     });
     setShipModalOrder(order);
@@ -240,6 +273,81 @@ export const OrderManagement = ({ orders = [], onOrdersChanged }) => {
     }
   };
 
+  const handleMarkDeliveryFailed = async (order) => {
+    setProcessingId(order.id);
+    try {
+      await fulfillmentService.markOrderDeliveryFailed(
+        order.id,
+        'Giao thất bại (khách không nghe máy / từ chối nhận) — hoàn kiện về kho Shop'
+      );
+      if (onOrdersChanged) await onOrdersChanged();
+      showToast(`Đã đánh dấu Giao thất bại / Hoàn hàng cho đơn #${order.id} & hoàn tồn kho!`);
+    } catch (err) {
+      showToast(err.message || 'Không thể cập nhật Giao thất bại', 'error');
+    } finally {
+      setProcessingId(null);
+    }
+  };
+
+  const handleReviewCancelReq = async (order, decision) => {
+    setProcessingId(order.id);
+    try {
+      await fulfillmentService.reviewCancelRequest(order.id, { decision });
+      if (onOrdersChanged) await onOrdersChanged();
+      showToast(
+        decision === 'APPROVE'
+          ? `Đã chấp thuận yêu cầu hủy đơn #${order.id} của khách.`
+          : `Đã từ chối yêu cầu hủy đơn #${order.id}.`
+      );
+    } catch (err) {
+      showToast(err.message || 'Không thể xử lý yêu cầu hủy đơn', 'error');
+    } finally {
+      setProcessingId(null);
+    }
+  };
+
+  const toggleOrderSelection = (orderId) => {
+    setSelectedOrderIds((prev) =>
+      prev.includes(orderId) ? prev.filter((id) => id !== orderId) : [...prev, orderId]
+    );
+  };
+
+  const handleToggleSelectAllVisible = () => {
+    const visibleIds = filteredOrders.map((o) => o.id);
+    const allSelected = visibleIds.length > 0 && visibleIds.every((id) => selectedOrderIds.includes(id));
+    setSelectedOrderIds(allSelected ? [] : visibleIds);
+  };
+
+  const selectedOrdersForAwb = useMemo(() => {
+    if (selectedOrderIds.length > 0) {
+      return orders.filter((o) => selectedOrderIds.includes(o.id));
+    }
+    return filteredOrders.slice(0, 6);
+  }, [orders, selectedOrderIds, filteredOrders]);
+
+  const currentShopShippingConfig = useMemo(() => {
+    const list = fulfillmentState?.shopShippingConfigs || [];
+    return list.find((c) => c.shopId === shopId) || list[0] || null;
+  }, [fulfillmentState, shopId]);
+
+  const availableCarrierOptions = useMemo(() => {
+    const enabledIds = currentShopShippingConfig?.enabledCarriers || [];
+    const platformList = (fulfillmentState?.platformCarriers || []).filter(
+      (c) => c.apiContractStatus !== 'SUSPENDED'
+    );
+    const filtered = enabledIds.length > 0
+      ? platformList.filter((c) => enabledIds.includes(c.id))
+      : platformList;
+    const names = filtered.map((c) => c.name);
+    if (
+      currentShopShippingConfig?.express2hEnabled !== false &&
+      !names.some((n) => n.toLowerCase().includes('hỏa tốc 2h'))
+    ) {
+      names.unshift('Chủ Shop tự liên hệ & giao Hỏa tốc 2H');
+    }
+    return names.length > 0 ? names : CARRIER_OPTIONS;
+  }, [fulfillmentState, currentShopShippingConfig]);
+
   const handleOpenRejectModal = (order) => {
     setRejectModalOrder(order);
     setRejectReason(REJECT_PRESETS[0]);
@@ -269,6 +377,83 @@ export const OrderManagement = ({ orders = [], onOrdersChanged }) => {
 
   return (
     <div className="space-y-5 animate-fade-in">
+      {/* 4-Sub-Tab Shop Fulfillment Switcher */}
+      <div className="bg-white dark:bg-slate-800 p-2 rounded-2xl border border-slate-100 dark:border-slate-700 shadow-xs flex flex-wrap items-center gap-1.5">
+        {[
+          { id: 'orders', label: '1. Đơn hàng & In AWB hàng loạt', icon: Package, badge: counts.PENDING },
+          { id: 'shipping', label: '2. Vận chuyển & Hàng nặng 2H', icon: Truck, badge: 0 },
+          {
+            id: 'autoship',
+            label: '3. Đơn định kỳ (Auto-ship)',
+            icon: Repeat,
+            badge: (fulfillmentState?.autoships || []).filter((a) => a.status === 'ACTIVE').length,
+          },
+          {
+            id: 'disputes',
+            label: '4. Sai lệch cân & Khiếu nại ngược',
+            icon: Scale,
+            badge:
+              (fulfillmentState?.weightDisputes || []).filter((w) => w.status === 'OPEN').length +
+              (fulfillmentState?.arbitrationCases || []).filter((c) => c.status !== 'RESOLVED').length,
+          },
+        ].map((t) => {
+          const Icon = t.icon;
+          const active = subView === t.id;
+          return (
+            <button
+              key={t.id}
+              type="button"
+              data-testid={`shop-fulfill-subtab-${t.id}`}
+              onClick={() => setSubView(t.id)}
+              className={`px-3.5 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                active
+                  ? 'bg-orange-500 text-white shadow-xs'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'
+              }`}
+            >
+              <Icon className="w-3.5 h-3.5" />
+              <span>{t.label}</span>
+              {t.badge > 0 && (
+                <span
+                  className={`px-1.5 py-0.5 rounded-full text-[10px] font-black ${
+                    active ? 'bg-white/25 text-white' : 'bg-amber-500 text-white'
+                  }`}
+                >
+                  {t.badge}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Action Toast (shared across sub-views) */}
+      {toast && (
+        <div
+          role="status"
+          data-testid="shop-order-toast"
+          className={`p-3.5 rounded-2xl border text-xs font-bold flex items-center gap-2 ${
+            toast.type === 'error'
+              ? 'bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-800 text-rose-600 dark:text-rose-300'
+              : 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300'
+          }`}
+        >
+          <CheckCircle2 className="w-4 h-4 shrink-0" />
+          <span>{toast.msg}</span>
+        </div>
+      )}
+
+      {subView !== 'orders' ? (
+        <ShopFulfillmentTabs
+          view={subView}
+          fulfillmentState={fulfillmentState}
+          shopId={shopId}
+          shopName={shopName}
+          onUpdated={refreshFulfillment}
+          onNotify={showToast}
+        />
+      ) : (
+        <>
       {/* Shop Owner Return Policy Setup Panel */}
       <div className="bg-white dark:bg-slate-800 rounded-2xl border border-indigo-200/80 dark:border-indigo-800/60 p-4 shadow-xs space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -483,21 +668,6 @@ export const OrderManagement = ({ orders = [], onOrdersChanged }) => {
         </div>
       )}
 
-      {/* Action Toast */}
-      {toast && (
-        <div
-          role="status"
-          className={`p-3.5 rounded-2xl border text-xs font-bold flex items-center gap-2 ${
-            toast.type === 'error'
-              ? 'bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-800 text-rose-600 dark:text-rose-300'
-              : 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300'
-          }`}
-        >
-          <CheckCircle2 className="w-4 h-4 shrink-0" />
-          <span>{toast.msg}</span>
-        </div>
-      )}
-
       {/* Filter Tabs + Search Bar */}
       <div className="bg-white dark:bg-slate-800 p-4 rounded-2xl border border-slate-100 dark:border-slate-700 shadow-xs space-y-3">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
@@ -533,8 +703,28 @@ export const OrderManagement = ({ orders = [], onOrdersChanged }) => {
             })}
           </div>
 
-          <div className="flex items-center gap-2">
-            <div className="relative flex-1 lg:w-64">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              data-testid="shop-select-all-awb-btn"
+              onClick={handleToggleSelectAllVisible}
+              className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 hover:bg-slate-100 text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer"
+            >
+              {selectedOrderIds.length > 0 ? `Bỏ chọn (${selectedOrderIds.length})` : 'Chọn tất cả'}
+            </button>
+            <button
+              type="button"
+              data-testid="shop-open-bulk-awb-btn"
+              disabled={filteredOrders.length === 0}
+              onClick={() => setAwbModalOpen(true)}
+              className="px-3.5 py-2 rounded-xl bg-slate-900 dark:bg-orange-500 hover:bg-slate-800 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            >
+              <Printer className="w-3.5 h-3.5" />
+              <span>
+                In phiếu AWB hàng loạt ({selectedOrderIds.length || Math.min(filteredOrders.length, 6)})
+              </span>
+            </button>
+            <div className="relative flex-1 lg:w-56">
               <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
@@ -588,14 +778,44 @@ export const OrderManagement = ({ orders = [], onOrdersChanged }) => {
                 {/* Header Strip */}
                 <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100 dark:border-slate-700">
                   <div className="flex flex-wrap items-center gap-2.5">
+                    <input
+                      type="checkbox"
+                      aria-label={`Chọn in AWB cho đơn ${order.id}`}
+                      data-testid={`shop-select-order-${order.id}`}
+                      checked={selectedOrderIds.includes(order.id)}
+                      onChange={() => toggleOrderSelection(order.id)}
+                      className="rounded accent-orange-500 cursor-pointer"
+                    />
                     <span className="font-mono text-sm font-black text-slate-900 dark:text-white">
                       #{order.id}
                     </span>
+                    {order.isAutoship && (
+                      <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 text-[10px] font-black inline-flex items-center gap-1">
+                        <Repeat className="w-3 h-3" /> Auto-ship
+                      </span>
+                    )}
                     <span className="text-xs text-slate-400">• {order.orderDate}</span>
                     <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-900 text-[11px] font-semibold text-slate-600 dark:text-slate-300">
                       <CreditCard className="w-3 h-3 text-slate-400" />
                       {order.paymentMethod} ({order.paymentStatus})
                     </span>
+                    {(() => {
+                      const sla = computeOrderSlaStatus(order, fulfillmentState?.slaConfig);
+                      if (!sla.applicable) return null;
+                      return (
+                        <span
+                          data-testid={`shop-order-sla-${order.id}`}
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-bold ${
+                            sla.breached
+                              ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300'
+                              : 'bg-sky-50 text-sky-700 dark:bg-sky-950/50 dark:text-sky-300'
+                          }`}
+                        >
+                          <Clock className="w-3 h-3" />
+                          {sla.label}
+                        </span>
+                      );
+                    })()}
                   </div>
 
                   <span
@@ -604,6 +824,34 @@ export const OrderManagement = ({ orders = [], onOrdersChanged }) => {
                     {statusInfo.label}
                   </span>
                 </div>
+
+                {/* Customer Cancel Request Review Banner (before packing) */}
+                {order.cancelRequest?.status === 'PENDING' && (
+                  <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="text-rose-800 dark:text-rose-200 font-bold">
+                      ⚠️ Khách yêu cầu hủy đơn (chưa đóng gói): “{order.cancelRequest.reason}”
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        data-testid={`shop-approve-cancel-${order.id}`}
+                        disabled={isBusy}
+                        onClick={() => handleReviewCancelReq(order, 'APPROVE')}
+                        className="px-3 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold cursor-pointer"
+                      >
+                        Duyệt hủy đơn
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => handleReviewCancelReq(order, 'REJECT')}
+                        className="px-3 py-1 rounded-lg bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-[11px] font-bold cursor-pointer"
+                      >
+                        Từ chối hủy
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 {/* Body Grid: Items + Receiver & Shipping Info */}
                 <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
@@ -787,17 +1035,29 @@ export const OrderManagement = ({ orders = [], onOrdersChanged }) => {
                       </>
                     )}
 
-                    {/* SHIPPING -> Mark DELIVERED */}
+                    {/* SHIPPING -> Mark DELIVERED or DELIVERY_FAILED */}
                     {order.status === 'SHIPPING' && (
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        onClick={() => handleMarkDelivered(order)}
-                        className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold inline-flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer disabled:opacity-60"
-                      >
-                        <CheckCircle2 className="w-4 h-4" />
-                        <span>{isBusy ? 'Đang cập nhật...' : 'Xác nhận giao xong'}</span>
-                      </button>
+                      <>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => handleMarkDelivered(order)}
+                          className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold inline-flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer disabled:opacity-60"
+                        >
+                          <CheckCircle2 className="w-4 h-4" />
+                          <span>{isBusy ? 'Đang cập nhật...' : 'Xác nhận giao xong'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          data-testid={`shop-delivery-failed-${order.id}`}
+                          disabled={isBusy}
+                          onClick={() => handleMarkDeliveryFailed(order)}
+                          className="px-3.5 py-2 rounded-xl bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 text-rose-600 dark:text-rose-300 border border-rose-200 dark:border-rose-800 text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                        >
+                          <AlertTriangle className="w-4 h-4" />
+                          <span>Giao thất bại / Hoàn hàng</span>
+                        </button>
+                      </>
                     )}
 
                     {order.status === 'DELIVERED' && (
@@ -847,8 +1107,10 @@ export const OrderManagement = ({ orders = [], onOrdersChanged }) => {
           })}
         </div>
       )}
+        </>
+      )}
 
-      {/* Handover to Shipping Modal (Mã vận đơn / Shipper) */}
+      {/* Handover to Shipping Modal (Chủ Shop tự liên hệ ĐVVC / Tài xế) */}
       {shipModalOrder && (
         <Modal
           isOpen={Boolean(shipModalOrder)}
@@ -857,16 +1119,19 @@ export const OrderManagement = ({ orders = [], onOrdersChanged }) => {
           size="sm"
         >
           <form onSubmit={handleConfirmShip} className="space-y-3.5">
+            <div className="p-2.5 rounded-xl bg-sky-50 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-800 text-[11px] text-sky-800 dark:text-sky-200 leading-relaxed">
+              <strong>Lưu ý vận hành:</strong> Chủ Shop chủ động liên hệ ĐVVC đã bật hoặc tài xế giao hàng nội thành, sau đó điền mã vận đơn &amp; liên hệ giao nhận để khách hàng theo dõi.
+            </div>
             <div>
               <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                Đơn vị vận chuyển
+                Đơn vị vận chuyển / Hình thức Shop sắp xếp
               </label>
               <select
                 value={shipForm.carrier}
                 onChange={(e) => setShipForm({ ...shipForm, carrier: e.target.value })}
                 className="w-full text-xs p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
               >
-                {CARRIER_OPTIONS.map((c) => (
+                {availableCarrierOptions.map((c) => (
                   <option key={c} value={c}>
                     {c}
                   </option>
@@ -875,15 +1140,15 @@ export const OrderManagement = ({ orders = [], onOrdersChanged }) => {
             </div>
 
             <Input
-              label="Mã vận đơn"
+              label="Mã vận đơn / Mã chuyến giao"
               required
               value={shipForm.trackingCode}
               onChange={(e) => setShipForm({ ...shipForm, trackingCode: e.target.value })}
-              placeholder="VD: PS-889912"
+              placeholder="VD: PS-889912 hoặc AHAMOVE-2H"
             />
 
             <Input
-              label="Tên Shipper"
+              label="Tên bưu tá / Tài xế Shop liên hệ"
               required
               value={shipForm.shipperName}
               onChange={(e) => setShipForm({ ...shipForm, shipperName: e.target.value })}
@@ -891,7 +1156,7 @@ export const OrderManagement = ({ orders = [], onOrdersChanged }) => {
             />
 
             <Input
-              label="Số điện thoại Shipper"
+              label="SĐT liên hệ người giao hàng"
               required
               value={shipForm.shipperPhone}
               onChange={(e) => setShipForm({ ...shipForm, shipperPhone: e.target.value })}
@@ -914,7 +1179,7 @@ export const OrderManagement = ({ orders = [], onOrdersChanged }) => {
                 className="px-4 py-2 rounded-xl bg-purple-600 hover:bg-purple-700 text-white text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
               >
                 <Truck className="w-4 h-4" />
-                <span>{isShipping ? 'Đang bàn giao...' : 'Xác nhận Giao hàng'}</span>
+                <span>{isShipping ? 'Đang bàn giao...' : 'Xác nhận đã bàn giao'}</span>
               </button>
             </div>
           </form>
@@ -1083,6 +1348,14 @@ export const OrderManagement = ({ orders = [], onOrdersChanged }) => {
           </form>
         </Modal>
       )}
+      {/* Bulk AWB Print Modal */}
+      <BulkAwbPrintModal
+        isOpen={awbModalOpen}
+        onClose={() => setAwbModalOpen(false)}
+        orders={selectedOrdersForAwb}
+        shopName={shopName}
+        shippingConfig={currentShopShippingConfig}
+      />
     </div>
   );
 };

@@ -7,8 +7,10 @@ import {
   Award,
   CheckCircle2,
   Package,
+  Wallet,
 } from 'lucide-react';
 import { formatCurrency } from '../../utils/helpers';
+import { resolveTransactionFinance, resolveSettlementStatus } from '../../utils/commission';
 
 const MONTHLY_RETAIL_BASELINES = [
   { month: 'T1', revenue: 32500000, orders: 74 },
@@ -85,6 +87,20 @@ export const ShopAnalytics = ({ orders = [], products = [] }) => {
       .sort((a, b) => b.revenue - a.revenue)
       .slice(0, 5);
 
+    const shopSettlement = delivered.reduce(
+      (acc, o) => {
+        const fin = resolveTransactionFinance(o, 'standard');
+        const st = resolveSettlementStatus(o, 'order');
+        acc.listedGmv += fin.listedPrice;
+        acc.platformFee += fin.platformCommission;
+        acc.shopPayout += fin.partnerPayout;
+        if (st === 'SETTLED') acc.settledAmount += fin.partnerPayout;
+        else acc.readyAmount += fin.partnerPayout;
+        return acc;
+      },
+      { listedGmv: 0, platformFee: 0, shopPayout: 0, readyAmount: 0, settledAmount: 0 }
+    );
+
     return {
       annualRevenue,
       liveDeliveredRevenue,
@@ -96,6 +112,7 @@ export const ShopAnalytics = ({ orders = [], products = [] }) => {
       monthly,
       maxRevenue,
       topProducts,
+      shopSettlement,
     };
   }, [orders, products]);
 
@@ -211,6 +228,48 @@ export const ShopAnalytics = ({ orders = [], products = [] }) => {
                 {m.month}
               </span>
             ))}
+          </div>
+        </div>
+      </div>
+
+      {/* Shop Commission (10%) & Net Partner Payout (90%) */}
+      <div
+        data-testid="shop-commission-settlement-card"
+        className="bg-white dark:bg-slate-800 p-5 sm:p-6 rounded-2xl border border-slate-100 dark:border-slate-700 shadow-xs space-y-4"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm sm:text-base font-black text-slate-900 dark:text-white flex items-center gap-2">
+              <Wallet className="w-4 h-4 text-emerald-500" />
+              <span>Đối soát Hoa hồng sàn (10%) &amp; Thực nhận Pet Shop (90%)</span>
+            </h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              Chỉ khấu trừ 10% (7% phí nền tảng + 3% quỹ voucher khách hàng) trên đơn đã giao thành công (DELIVERED).
+            </p>
+          </div>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-700">
+            <p className="text-[11px] font-bold text-slate-500">Tổng giá trị đơn DELIVERED</p>
+            <p className="text-lg font-black text-slate-900 dark:text-white tabular-nums mt-1">
+              {formatCurrency(stats.shopSettlement.listedGmv)}
+            </p>
+          </div>
+          <div className="p-4 rounded-2xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-800/50">
+            <p className="text-[11px] font-bold text-amber-800 dark:text-amber-300">Phí sàn Petosory (10%)</p>
+            <p className="text-lg font-black text-amber-700 dark:text-amber-400 tabular-nums mt-1">
+              -{formatCurrency(stats.shopSettlement.platformFee)}
+            </p>
+          </div>
+          <div className="p-4 rounded-2xl bg-emerald-50/80 dark:bg-emerald-950/30 border border-emerald-200/80 dark:border-emerald-800/50">
+            <p className="text-[11px] font-bold text-emerald-800 dark:text-emerald-300">Pet Shop thực nhận (90%)</p>
+            <p className="text-lg font-black text-emerald-700 dark:text-emerald-400 tabular-nums mt-1">
+              {formatCurrency(stats.shopSettlement.shopPayout)}
+            </p>
+            <p className="text-[10.5px] text-emerald-700/80 dark:text-emerald-300/80 mt-0.5 tabular-nums">
+              Chờ chi: {formatCurrency(stats.shopSettlement.readyAmount)} • Đã chuyển:{' '}
+              {formatCurrency(stats.shopSettlement.settledAmount)}
+            </p>
           </div>
         </div>
       </div>

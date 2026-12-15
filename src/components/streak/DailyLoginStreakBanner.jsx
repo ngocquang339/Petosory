@@ -201,7 +201,21 @@ export const DailyLoginStreakBanner = () => {
     setTimeout(() => setCopiedCode(null), 2000);
   };
 
-  const handleUseVoucherNow = (code) => {
+  const handleUseVoucherNow = (voucher) => {
+    const code = typeof voucher === 'string' ? voucher : voucher?.code;
+    const isBooking =
+      typeof voucher === 'object' &&
+      (voucher?.voucherCategory === 'booking' || voucher?.voucher_category === 'booking');
+
+    if (isBooking) {
+      setAppliedNotice(`Voucher đặt lịch ${code} sẵn sàng — đang chuyển tới Bản đồ Spa & Thú y!`);
+      setTimeout(() => {
+        setAppliedNotice(null);
+        navigate('/map');
+      }, 650);
+      return;
+    }
+
     const res = applyPromoCode(code);
     setAppliedNotice(res.message);
     setTimeout(() => {
@@ -477,6 +491,8 @@ export const DailyLoginStreakBanner = () => {
                       ? 'text-emerald-700 dark:text-emerald-300'
                       : item.isGrandPrize
                       ? 'text-rose-600 dark:text-amber-300'
+                      : isVoucherDay && item.voucher?.voucherCategory === 'booking'
+                      ? 'text-violet-600 dark:text-violet-300'
                       : isVoucherDay
                       ? 'text-orange-600 dark:text-orange-300'
                       : 'text-slate-800 dark:text-slate-200'
@@ -484,6 +500,19 @@ export const DailyLoginStreakBanner = () => {
                 >
                   {item.shortLabel}
                 </span>
+
+                {isVoucherDay && (
+                  <span
+                    data-testid={`streak-day-${item.day}-category-${item.voucher?.voucherCategory || 'shop'}`}
+                    className={`px-1.5 py-0.5 rounded-full text-[9px] font-black uppercase tracking-tight ${
+                      item.voucher?.voucherCategory === 'booking'
+                        ? 'bg-violet-100 dark:bg-violet-500/20 text-violet-700 dark:text-violet-300'
+                        : 'bg-orange-100 dark:bg-orange-500/20 text-orange-700 dark:text-orange-300'
+                    }`}
+                  >
+                    {item.voucher?.voucherCategory === 'booking' ? 'Đặt lịch' : 'Mua hàng'}
+                  </span>
+                )}
               </button>
             );
           })}
@@ -502,7 +531,7 @@ export const DailyLoginStreakBanner = () => {
                 className="inline-flex items-center gap-1 text-xs font-bold text-orange-600 dark:text-orange-400 hover:underline"
               >
                 <ShoppingBag className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Dùng Pet Xu tại Giỏ hàng</span>
+                <span>Dùng Pet Xu tại Giỏ hàng &amp; Đặt lịch</span>
               </Link>
             </div>
 
@@ -523,6 +552,8 @@ export const DailyLoginStreakBanner = () => {
                   const isOutdated = v.status === 'outdated';
                   const isUsed = v.status === 'used';
                   const isInactive = isOutdated || isUsed;
+                  const isBookingVoucher =
+                    v.voucherCategory === 'booking' || v.voucher_category === 'booking';
 
                   return (
                     <div
@@ -531,20 +562,35 @@ export const DailyLoginStreakBanner = () => {
                       className={`p-3 rounded-2xl border flex flex-col justify-between gap-2.5 shadow-xs transition-all ${
                         isInactive
                           ? 'bg-slate-100/80 dark:bg-slate-900/50 border-slate-200 dark:border-slate-700/80 opacity-60 grayscale'
+                          : isBookingVoucher
+                          ? 'bg-white dark:bg-slate-900/90 border-violet-200 dark:border-violet-500/35'
                           : 'bg-white dark:bg-slate-900/90 border-orange-200 dark:border-orange-500/35'
                       }`}
                     >
                       <div>
-                        <div className="flex items-center justify-between gap-2">
-                          <span
-                            className={`px-2 py-0.5 rounded-md font-mono text-xs font-black ${
-                              isInactive
-                                ? 'bg-slate-200 dark:bg-slate-800 text-slate-500 line-through'
-                                : 'bg-orange-100 dark:bg-orange-500/20 text-orange-700 dark:text-orange-300'
-                            }`}
-                          >
-                            {v.code}
-                          </span>
+                        <div className="flex items-center justify-between gap-1.5 flex-wrap">
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              className={`px-2 py-0.5 rounded-md font-mono text-xs font-black ${
+                                isInactive
+                                  ? 'bg-slate-200 dark:bg-slate-800 text-slate-500 line-through'
+                                  : isBookingVoucher
+                                  ? 'bg-violet-100 dark:bg-violet-500/20 text-violet-700 dark:text-violet-300'
+                                  : 'bg-orange-100 dark:bg-orange-500/20 text-orange-700 dark:text-orange-300'
+                              }`}
+                            >
+                              {v.code}
+                            </span>
+                            <span
+                              className={`px-1.5 py-0.5 rounded-full text-[9px] font-black uppercase ${
+                                isBookingVoucher
+                                  ? 'bg-violet-100 dark:bg-violet-950/70 text-violet-700 dark:text-violet-300'
+                                  : 'bg-orange-100 dark:bg-orange-950/70 text-orange-700 dark:text-orange-300'
+                              }`}
+                            >
+                              {isBookingVoucher ? 'Đặt lịch' : 'Mua hàng'}
+                            </span>
+                          </div>
                           {isOutdated ? (
                             <span
                               data-testid={`wallet-voucher-badge-outdated-${v.code}`}
@@ -604,10 +650,20 @@ export const DailyLoginStreakBanner = () => {
                         <button
                           type="button"
                           disabled={isInactive}
-                          onClick={() => handleUseVoucherNow(v.code)}
-                          className="flex-1 py-1.5 px-2.5 rounded-xl bg-orange-500 hover:bg-orange-600 text-white text-[11px] font-bold cursor-pointer transition-colors disabled:bg-slate-300 dark:disabled:bg-slate-700 disabled:text-slate-500 disabled:cursor-not-allowed"
+                          onClick={() => handleUseVoucherNow(v)}
+                          className={`flex-1 py-1.5 px-2.5 rounded-xl text-white text-[11px] font-bold cursor-pointer transition-colors disabled:bg-slate-300 dark:disabled:bg-slate-700 disabled:text-slate-500 disabled:cursor-not-allowed ${
+                            isBookingVoucher
+                              ? 'bg-violet-600 hover:bg-violet-700'
+                              : 'bg-orange-500 hover:bg-orange-600'
+                          }`}
                         >
-                          {isOutdated ? 'Hết hạn' : isUsed ? 'Đã dùng' : 'Dùng ngay'}
+                          {isOutdated
+                            ? 'Hết hạn'
+                            : isUsed
+                            ? 'Đã dùng'
+                            : isBookingVoucher
+                            ? 'Đặt lịch ngay'
+                            : 'Dùng ngay'}
                         </button>
                       </div>
                     </div>

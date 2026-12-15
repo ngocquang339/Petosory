@@ -171,17 +171,17 @@ export const orderService = {
   async getMyOrders(statusFilter = 'ALL', user = null) {
     const localOrders = initOrdersStorage();
     let merged = localOrders;
+    const cleanEmail = user?.email ? String(user.email).trim().toLowerCase() : null;
 
-    if (isSupabaseConfigured) {
-      try {
-        let query = supabase.from('orders').select('*').order('created_at', { ascending: false });
-        const cleanEmail = user?.email ? String(user.email).trim().toLowerCase() : null;
-        if (cleanEmail) {
-          query = query.eq('customer_email', cleanEmail);
-        }
-        const { data, error } = await query;
-        if (!error && Array.isArray(data)) {
-          const cloudOrders = data.map(mapDbToOrder);
+    // 1. Merge authoritative live backend API orders first (captures Auto-ship, SLA auto-cancels, Delivery Failed, Cancel Requests)
+    try {
+      const url = cleanEmail
+        ? `/api/orders?customerEmail=${encodeURIComponent(cleanEmail)}`
+        : '/api/orders';
+      const res = await fetch(url);
+      if (res.ok) {
+        const apiOrders = await res.json();
+        if (Array.isArray(apiOrders) && apiOrders.length > 0) {
           const relevantLocal = cleanEmail
             ? localOrders.filter(
                 (o) =>
@@ -189,8 +189,25 @@ export const orderService = {
                   String(o.customerEmail).trim().toLowerCase() === cleanEmail
               )
             : localOrders;
-          merged = mergeCloudAndLocalOrders(cloudOrders, relevantLocal);
-          storage.set('orders', mergeCloudAndLocalOrders(cloudOrders, localOrders));
+          merged = mergeCloudAndLocalOrders(apiOrders, relevantLocal);
+          storage.set('orders', mergeCloudAndLocalOrders(apiOrders, localOrders));
+        }
+      }
+    } catch {
+      // ignore if backend unavailable
+    }
+
+    if (isSupabaseConfigured) {
+      try {
+        let query = supabase.from('orders').select('*').order('created_at', { ascending: false });
+        if (cleanEmail) {
+          query = query.eq('customer_email', cleanEmail);
+        }
+        const { data, error } = await query;
+        if (!error && Array.isArray(data)) {
+          const cloudOrders = data.map(mapDbToOrder);
+          merged = mergeCloudAndLocalOrders(merged, cloudOrders);
+          storage.set('orders', mergeCloudAndLocalOrders(merged, localOrders));
         }
       } catch (err) {
         console.warn('Supabase getMyOrders fallback to local:', err?.message || err);

@@ -13,6 +13,7 @@ Trước khi bắt tay vào **bất kỳ** công việc nào trong dự án `d:\
 
 ## Bản đồ Skill ưu tiên theo loại công việc
 
+- **Định vị & Tra cứu Mã nguồn (Bắt buộc dùng trước khi đọc toàn dự án)**: `graphify` (khi `graphify-out/graph.json` đã tồn tại, **ưu tiên tra cứu qua bản đồ** bằng `graphify outline <file>`, `graphify def <symbol>`, `graphify callers <symbol>`, `graphify importers <file>`, hoặc `graphify query "<câu hỏi>"` để định vị chính xác `file:line` cần sửa thay vì đọc dàn trải toàn bộ dự án; sau khi thêm/sửa nhiều file code thì chạy `graphify update` để đồng bộ bản đồ).
 - **Khởi đầu & Lập kế hoạch**: `using-superpowers`, `using-agent-skills`, `brainstorming`, `writing-plans`, `planning-and-task-breakdown`
 - **Thiết kế UI / UX & Giao diện**: `ui-ux-pro-max`, `frontend-ui-engineering`, `ui-styling`, `design-system`, `accessibility-engineering`
 - **Viết code & Tối giản**: `ponytail`, `incremental-implementation`, `api-and-interface-design`
@@ -20,5 +21,5 @@ Trước khi bắt tay vào **bất kỳ** công việc nào trong dự án `d:\
 - **Kiểm tra & Hoàn tất**: `verification-before-completion`, `code-review-and-quality`, `ponytail-review`, `git-workflow-and-versioning`
 
 ## Quy tắc phụ trợ
-- Không commit thư mục `.agents/` lên Git trừ khi người dùng yêu cầu.
+- Không commit thư mục `.agents/` và `graphify-out/` lên Git trừ khi người dùng yêu cầu.
 - Luôn chạy kiểm chứng thực tế (như `npm run build` hoặc test liên quan) trước khi kết luận hoàn thành.

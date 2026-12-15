@@ -14,20 +14,30 @@ import {
   Clock,
   Pencil,
   Sparkles,
+  AlertTriangle,
+  ShieldCheck,
+  ShoppingBag,
+  Stethoscope,
 } from 'lucide-react';
-import { promoService } from '../../services/promoService';
+import {
+  promoService,
+  VOUCHER_CATEGORIES,
+  normalizeVoucherCategory,
+} from '../../services/promoService';
 import {
   getStreakRewardConfig,
   saveStreakRewardConfig,
   resetStreakRewardConfig,
 } from '../../services/streakService';
 import { formatCurrency } from '../../utils/helpers';
+import { checkVoucherMarginSafety } from '../../utils/commission';
 import Button from '../common/Button';
 import Modal from '../common/Modal';
 
 const EMPTY_VOUCHER = {
   code: '',
   title: '',
+  voucherCategory: VOUCHER_CATEGORIES.SHOP, // 'shop' | 'booking'
   scope: 'platform', // 'platform' | 'streak'
   type: 'fixed',
   value: '30000',
@@ -37,6 +47,7 @@ const EMPTY_VOUCHER = {
   expiryMode: 'fixed', // 'fixed' | 'relative'
   validDays: '14',
   expiresAt: '2026-12-31',
+  isAcquisitionCampaign: false,
 };
 
 const formatVoucherExpiryLabel = (v) => {
@@ -49,6 +60,10 @@ const formatVoucherExpiryLabel = (v) => {
 
 const toStreakVoucherSnapshot = (voucher, tierKey, dayKey) => {
   if (!voucher) return null;
+  const voucherCategory = normalizeVoucherCategory(
+    voucher.voucherCategory ?? voucher.voucher_category
+  );
+  const isBooking = voucherCategory === VOUCHER_CATEGORIES.BOOKING;
   const discount =
     voucher.type === 'percent'
       ? Number(voucher.maxDiscount || voucher.value) || 15000
@@ -58,10 +73,16 @@ const toStreakVoucherSnapshot = (voucher, tierKey, dayKey) => {
   return {
     voucherId: voucher.id,
     code: voucher.code,
+    voucherCategory,
+    voucher_category: voucherCategory,
     discount,
-    title: voucher.title || `Voucher Giảm ${discount.toLocaleString('vi-VN')}₫`,
-    desc: `Quà mốc Ngày ${dayKey} (Tuần ${tierKey}) • Dùng tại Pet Shop`,
-    shortLabel: dayKey === 7 ? `VIP ${kLabel}` : `Mã ${kLabel}`,
+    title:
+      voucher.title ||
+      `Voucher ${isBooking ? 'Đặt lịch' : 'Mua hàng'} ${discount.toLocaleString('vi-VN')}₫`,
+    desc: `Quà mốc Ngày ${dayKey} (Tuần ${tierKey}) • ${
+      isBooking ? 'Dùng đặt lịch Spa / Thú y' : 'Dùng mua sắm tại Pet Shop'
+    }`,
+    shortLabel: dayKey === 7 ? `VIP ${kLabel}` : `${isBooking ? 'Spa' : 'Shop'} ${kLabel}`,
     expiryMode: voucher.expiryMode || 'fixed',
     validDays: voucher.validDays ?? null,
     expiresAt: voucher.expiresAt || null,
@@ -71,6 +92,7 @@ const toStreakVoucherSnapshot = (voucher, tierKey, dayKey) => {
 export const AdminPromotions = ({ vouchers = [], onVouchersChanged, onNotify }) => {
   const [subTab, setSubTab] = useState('vouchers'); // 'vouchers' | 'streak'
   const [scopeFilter, setScopeFilter] = useState('all'); // 'all' | 'platform' | 'streak'
+  const [categoryFilter, setCategoryFilter] = useState('all'); // 'all' | 'shop' | 'booking'
 
   // Create / Edit Voucher Modal state
   const [voucherModalOpen, setVoucherModalOpen] = useState(false);
@@ -86,10 +108,15 @@ export const AdminPromotions = ({ vouchers = [], onVouchersChanged, onNotify }) 
   const [savingStreak, setSavingStreak] = useState(false);
 
   const filteredVouchers = useMemo(() => {
-    if (scopeFilter === 'streak') return vouchers.filter((v) => v.scope === 'streak');
-    if (scopeFilter === 'platform') return vouchers.filter((v) => v.scope !== 'streak');
-    return vouchers;
-  }, [vouchers, scopeFilter]);
+    return vouchers.filter((v) => {
+      if (scopeFilter === 'streak' && v.scope !== 'streak') return false;
+      if (scopeFilter === 'platform' && v.scope === 'streak') return false;
+      const cat = normalizeVoucherCategory(v.voucherCategory ?? v.voucher_category);
+      if (categoryFilter === 'shop' && cat !== 'shop') return false;
+      if (categoryFilter === 'booking' && cat !== 'booking') return false;
+      return true;
+    });
+  }, [vouchers, scopeFilter, categoryFilter]);
 
   const streakPoolVouchers = useMemo(
     () => vouchers.filter((v) => v.isActive && v.scope === 'streak'),
@@ -121,6 +148,9 @@ export const AdminPromotions = ({ vouchers = [], onVouchersChanged, onNotify }) 
     setForm({
       code: voucher.code || '',
       title: voucher.title || '',
+      voucherCategory: normalizeVoucherCategory(
+        voucher.voucherCategory ?? voucher.voucher_category
+      ),
       scope: voucher.scope === 'streak' ? 'streak' : 'platform',
       type: voucher.type === 'percent' ? 'percent' : 'fixed',
       value: String(voucher.value ?? 30000),
@@ -339,38 +369,71 @@ export const AdminPromotions = ({ vouchers = [], onVouchersChanged, onNotify }) 
       {/* SECTION A: VOUCHER CATALOG */}
       {subTab === 'vouchers' ? (
         <div className="space-y-4">
-          {/* Scope filter pills */}
-          <div className="flex flex-wrap items-center gap-2">
-            {[
-              { id: 'all', label: `Tất cả (${vouchers.length})` },
-              {
-                id: 'platform',
-                label: `Mã toàn sàn (${vouchers.filter((v) => v.scope !== 'streak').length})`,
-              },
-              {
-                id: 'streak',
-                label: `Quà Chuỗi đăng nhập (${vouchers.filter((v) => v.scope === 'streak').length})`,
-              },
-            ].map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setScopeFilter(tab.id)}
-                className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-                  scopeFilter === tab.id
-                    ? 'bg-slate-900 dark:bg-orange-500 text-white'
-                    : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:border-orange-300'
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
+          {/* Scope & Category filter pills */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              {[
+                { id: 'all', label: `Tất cả (${vouchers.length})` },
+                {
+                  id: 'platform',
+                  label: `Mã toàn sàn (${vouchers.filter((v) => v.scope !== 'streak').length})`,
+                },
+                {
+                  id: 'streak',
+                  label: `Quà Chuỗi đăng nhập (${vouchers.filter((v) => v.scope === 'streak').length})`,
+                },
+              ].map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setScopeFilter(tab.id)}
+                  className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                    scopeFilter === tab.id
+                      ? 'bg-slate-900 dark:bg-orange-500 text-white'
+                      : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:border-orange-300'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              {[
+                { id: 'all', label: 'Mọi loại' },
+                {
+                  id: 'shop',
+                  label: `Mua hàng (${vouchers.filter((v) => normalizeVoucherCategory(v.voucherCategory) === 'shop').length})`,
+                },
+                {
+                  id: 'booking',
+                  label: `Đặt lịch (${vouchers.filter((v) => normalizeVoucherCategory(v.voucherCategory) === 'booking').length})`,
+                },
+              ].map((catTab) => (
+                <button
+                  key={catTab.id}
+                  type="button"
+                  data-testid={`admin-filter-cat-${catTab.id}`}
+                  onClick={() => setCategoryFilter(catTab.id)}
+                  className={`px-3 py-1.5 rounded-xl text-[11px] font-bold transition-all cursor-pointer ${
+                    categoryFilter === catTab.id
+                      ? catTab.id === 'booking'
+                        ? 'bg-violet-600 text-white'
+                        : 'bg-orange-500 text-white'
+                      : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:border-violet-300'
+                  }`}
+                >
+                  {catTab.label}
+                </button>
+              ))}
+            </div>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             {filteredVouchers.map((v) => {
               const pctUsed = Math.min(100, Math.round(((v.usedCount || 0) / (v.usageLimit || 1)) * 100));
               const isStreak = v.scope === 'streak';
+              const isBookingCat = normalizeVoucherCategory(v.voucherCategory ?? v.voucher_category) === 'booking';
               return (
                 <div
                   key={v.id}
@@ -384,7 +447,13 @@ export const AdminPromotions = ({ vouchers = [], onVouchersChanged, onNotify }) 
                   <div className="space-y-3">
                     <div className="flex items-start justify-between gap-2">
                       <div className="flex items-center gap-1.5 flex-wrap">
-                        <span className="px-3 py-1 rounded-xl bg-orange-50 dark:bg-orange-950/50 border border-dashed border-orange-300 dark:border-orange-700 text-orange-700 dark:text-orange-300 font-mono text-sm font-black tracking-wider">
+                        <span
+                          className={`px-3 py-1 rounded-xl border border-dashed font-mono text-sm font-black tracking-wider ${
+                            isBookingCat
+                              ? 'bg-violet-50 dark:bg-violet-950/50 border-violet-300 dark:border-violet-700 text-violet-700 dark:text-violet-300'
+                              : 'bg-orange-50 dark:bg-orange-950/50 border-orange-300 dark:border-orange-700 text-orange-700 dark:text-orange-300'
+                          }`}
+                        >
                           {v.code}
                         </span>
                         <button
@@ -410,21 +479,41 @@ export const AdminPromotions = ({ vouchers = [], onVouchersChanged, onNotify }) 
                         >
                           {v.isActive ? 'Đang chạy' : 'Tạm ngưng'}
                         </span>
-                        <span
-                          className={`text-[10px] font-bold px-2 py-0.5 rounded-full inline-flex items-center gap-1 ${
-                            isStreak
-                              ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
-                              : 'bg-sky-100 text-sky-700 dark:bg-sky-950/60 dark:text-sky-300'
-                          }`}
-                        >
-                          {isStreak ? (
-                            <>
-                              <Flame className="w-2.5 h-2.5" /> Quà Chuỗi
-                            </>
-                          ) : (
-                            'Toàn sàn'
-                          )}
-                        </span>
+                        <div className="flex items-center gap-1 flex-wrap justify-end">
+                          <span
+                            data-testid={`voucher-card-category-${v.code}`}
+                            className={`text-[10px] font-bold px-2 py-0.5 rounded-full inline-flex items-center gap-1 ${
+                              isBookingCat
+                                ? 'bg-violet-100 text-violet-700 dark:bg-violet-950/60 dark:text-violet-300'
+                                : 'bg-orange-100 text-orange-700 dark:bg-orange-950/60 dark:text-orange-300'
+                            }`}
+                          >
+                            {isBookingCat ? (
+                              <>
+                                <Stethoscope className="w-2.5 h-2.5" /> Đặt lịch
+                              </>
+                            ) : (
+                              <>
+                                <ShoppingBag className="w-2.5 h-2.5" /> Mua hàng
+                              </>
+                            )}
+                          </span>
+                          <span
+                            className={`text-[10px] font-bold px-2 py-0.5 rounded-full inline-flex items-center gap-1 ${
+                              isStreak
+                                ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                                : 'bg-sky-100 text-sky-700 dark:bg-sky-950/60 dark:text-sky-300'
+                            }`}
+                          >
+                            {isStreak ? (
+                              <>
+                                <Flame className="w-2.5 h-2.5" /> Quà Chuỗi
+                              </>
+                            ) : (
+                              'Toàn sàn'
+                            )}
+                          </span>
+                        </div>
                       </div>
                     </div>
 
@@ -695,6 +784,7 @@ export const AdminPromotions = ({ vouchers = [], onVouchersChanged, onNotify }) 
                             <optgroup label="Voucher Quà Chuỗi đăng nhập">
                               {streakPoolVouchers.map((v) => (
                                 <option key={v.id} value={v.code}>
+                                  [{normalizeVoucherCategory(v.voucherCategory) === 'booking' ? 'Đặt lịch' : 'Mua hàng'}]{' '}
                                   {v.code} •{' '}
                                   {v.type === 'percent'
                                     ? `Giảm ${v.value}%`
@@ -708,6 +798,7 @@ export const AdminPromotions = ({ vouchers = [], onVouchersChanged, onNotify }) 
                             <optgroup label="Voucher Toàn sàn">
                               {platformPoolVouchers.map((v) => (
                                 <option key={v.id} value={v.code}>
+                                  [{normalizeVoucherCategory(v.voucherCategory) === 'booking' ? 'Đặt lịch' : 'Mua hàng'}]{' '}
                                   {v.code} •{' '}
                                   {v.type === 'percent'
                                     ? `Giảm ${v.value}%`
@@ -724,9 +815,26 @@ export const AdminPromotions = ({ vouchers = [], onVouchersChanged, onNotify }) 
                     {displayVoucher ? (
                       <div className="p-3 rounded-xl bg-white dark:bg-slate-800 border border-orange-200/70 dark:border-slate-700 space-y-1">
                         <div className="flex items-center justify-between gap-2">
-                          <span className="font-mono text-xs font-black text-orange-600 dark:text-orange-400">
-                            {displayVoucher.code}
-                          </span>
+                          <div className="flex items-center gap-1.5">
+                            <span className="font-mono text-xs font-black text-orange-600 dark:text-orange-400">
+                              {displayVoucher.code}
+                            </span>
+                            <span
+                              className={`px-1.5 py-0.5 rounded-full text-[9px] font-black uppercase ${
+                                normalizeVoucherCategory(
+                                  displayVoucher.voucherCategory ?? displayVoucher.voucher_category
+                                ) === 'booking'
+                                  ? 'bg-violet-100 text-violet-700 dark:bg-violet-950/70 dark:text-violet-300'
+                                  : 'bg-orange-100 text-orange-700 dark:bg-orange-950/70 dark:text-orange-300'
+                              }`}
+                            >
+                              {normalizeVoucherCategory(
+                                displayVoucher.voucherCategory ?? displayVoucher.voucher_category
+                              ) === 'booking'
+                                ? 'Đặt lịch'
+                                : 'Mua hàng'}
+                            </span>
+                          </div>
                           <span className="text-xs font-black text-emerald-600 dark:text-emerald-400">
                             -
                             {formatCurrency(
@@ -778,6 +886,51 @@ export const AdminPromotions = ({ vouchers = [], onVouchersChanged, onNotify }) 
         }
       >
         <form onSubmit={handleSubmitVoucher} className="space-y-4">
+          {/* Voucher Category Selector (Mua hàng vs Đặt lịch) */}
+          <div className="space-y-1.5">
+            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
+              Loại Voucher (Phạm vi áp dụng) *
+            </label>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                data-testid="voucher-category-shop-btn"
+                onClick={() => setForm({ ...form, voucherCategory: VOUCHER_CATEGORIES.SHOP })}
+                className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
+                  form.voucherCategory === VOUCHER_CATEGORIES.SHOP
+                    ? 'border-orange-500 bg-orange-50/80 dark:bg-orange-950/35 ring-1 ring-orange-400/50'
+                    : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900'
+                }`}
+              >
+                <div className="text-xs font-black text-slate-900 dark:text-white flex items-center gap-1.5">
+                  <ShoppingBag className="w-3.5 h-3.5 text-orange-500" />
+                  Mua hàng (Pet Shop)
+                </div>
+                <p className="text-[10px] text-slate-500 mt-0.5">
+                  Chỉ dùng cho đơn mua sản phẩm tại Cửa hàng
+                </p>
+              </button>
+              <button
+                type="button"
+                data-testid="voucher-category-booking-btn"
+                onClick={() => setForm({ ...form, voucherCategory: VOUCHER_CATEGORIES.BOOKING })}
+                className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
+                  form.voucherCategory === VOUCHER_CATEGORIES.BOOKING
+                    ? 'border-violet-500 bg-violet-50/80 dark:bg-violet-950/35 ring-1 ring-violet-400/50'
+                    : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900'
+                }`}
+              >
+                <div className="text-xs font-black text-slate-900 dark:text-white flex items-center gap-1.5">
+                  <Stethoscope className="w-3.5 h-3.5 text-violet-500" />
+                  Đặt lịch (Spa / Thú y)
+                </div>
+                <p className="text-[10px] text-slate-500 mt-0.5">
+                  Chỉ dùng cho lịch hẹn chăm sóc Spa &amp; khám Thú y
+                </p>
+              </button>
+            </div>
+          </div>
+
           {/* Scope Selector */}
           <div className="grid grid-cols-2 gap-2">
             <button
@@ -794,7 +947,9 @@ export const AdminPromotions = ({ vouchers = [], onVouchersChanged, onNotify }) 
                 Mã toàn sàn
               </div>
               <p className="text-[10px] text-slate-500 mt-0.5">
-                Khách nhập trực tiếp tại Giỏ hàng
+                {form.voucherCategory === VOUCHER_CATEGORIES.BOOKING
+                  ? 'Khách nhập trực tiếp tại bảng Đặt lịch'
+                  : 'Khách nhập trực tiếp tại Giỏ hàng'}
               </p>
             </button>
             <button
@@ -915,6 +1070,49 @@ export const AdminPromotions = ({ vouchers = [], onVouchersChanged, onNotify }) 
               </div>
             )}
           </div>
+
+          {/* Voucher Cap Control & 7% Margin Guard (Checkpoint 3 — Section 2.6) */}
+          {(() => {
+            const safety = checkVoucherMarginSafety({
+              type: form.type,
+              value: form.value,
+              maxDiscount: form.maxDiscount,
+              isAcquisitionCampaign: Boolean(form.isAcquisitionCampaign),
+            });
+            return (
+              <div
+                data-testid="voucher-margin-guard"
+                className={`p-3 rounded-2xl border text-xs space-y-2 ${
+                  safety.safe
+                    ? 'bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200'
+                    : 'bg-amber-50 dark:bg-amber-950/40 border-amber-300 dark:border-amber-700 text-amber-900 dark:text-amber-200'
+                }`}
+              >
+                <div className="flex items-start gap-2">
+                  {safety.safe ? (
+                    <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                  ) : (
+                    <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                  )}
+                  <span className="leading-relaxed font-semibold">{safety.message}</span>
+                </div>
+                <label className="flex items-center gap-2 text-[11px] font-bold cursor-pointer pt-1">
+                  <input
+                    type="checkbox"
+                    data-testid="voucher-acquisition-toggle"
+                    checked={Boolean(form.isAcquisitionCampaign)}
+                    onChange={(e) =>
+                      setForm({ ...form, isAcquisitionCampaign: e.target.checked })
+                    }
+                    className="rounded accent-orange-500"
+                  />
+                  <span>
+                    Thuộc ngân sách Thu hút khách mới (First-Order / Acquisition Budget — tối đa 20%, trần 50k)
+                  </span>
+                </label>
+              </div>
+            );
+          })()}
 
           {/* Admin Expiry Mode Configuration */}
           <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-700 space-y-3">

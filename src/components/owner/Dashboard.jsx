@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   DollarSign,
   CalendarCheck,
@@ -11,14 +11,17 @@ import {
   Check,
   CheckCircle2,
   XCircle,
-  X,
   BellRing,
   HeartPulse,
   Phone,
   Stethoscope,
   CheckCheck,
+  ChevronLeft,
+  ChevronRight,
+  Play,
+  Home,
 } from 'lucide-react';
-import { formatCurrency } from '../../utils/helpers';
+import { assignSpaBookingCodes, formatBookingCode } from '../../utils/helpers';
 import { spaService } from '../../services/spaService';
 import { petStatusService } from '../../services/petStatusService';
 import Modal from '../common/Modal';
@@ -62,7 +65,30 @@ const formatTimeVi = (iso) => {
   }
 };
 
-export const Dashboard = ({ bookings = [], onConfirmBooking, onRejectBooking }) => {
+const VISIT_STATUS_META = {
+  NOT_ARRIVED: {
+    label: 'Chưa tới khám',
+    badgeClass:
+      'bg-sky-100 text-sky-800 dark:bg-sky-950/60 dark:text-sky-300 border-sky-300 dark:border-sky-800',
+  },
+  IN_PROGRESS: {
+    label: 'Đang khám',
+    badgeClass:
+      'bg-purple-100 text-purple-800 dark:bg-purple-950/60 dark:text-purple-300 border-purple-300 dark:border-purple-800',
+  },
+  RETURNED: {
+    label: 'Đã trả về chủ',
+    badgeClass:
+      'bg-teal-100 text-teal-800 dark:bg-teal-950/60 dark:text-teal-300 border-teal-300 dark:border-teal-800',
+  },
+};
+
+export const Dashboard = ({
+  bookings = [],
+  onConfirmBooking,
+  onRejectBooking,
+  onUpdateVisitStatus,
+}) => {
   const [localBookings, setLocalBookings] = useState(bookings);
   const [processingId, setProcessingId] = useState(null);
   const [successToast, setSuccessToast] = useState(null);
@@ -80,9 +106,35 @@ export const Dashboard = ({ bookings = [], onConfirmBooking, onRejectBooking }) 
   const [statusTick, setStatusTick] = useState(0);
   const [followUpBooking, setFollowUpBooking] = useState(null);
 
+  // Pagination state for bookings list
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize] = useState(5);
+
   useEffect(() => {
     setLocalBookings(bookings);
   }, [bookings]);
+
+  const codedBookings = useMemo(() => assignSpaBookingCodes(localBookings), [localBookings]);
+  const totalBookings = codedBookings.length;
+  const totalPages = Math.max(1, Math.ceil(totalBookings / pageSize));
+  const safePage = Math.min(currentPage, totalPages);
+  const startIdx = (safePage - 1) * pageSize;
+  const paginatedBookings = useMemo(
+    () => codedBookings.slice(startIdx, startIdx + pageSize),
+    [codedBookings, startIdx, pageSize]
+  );
+
+  const visiblePageNumbers = useMemo(() => {
+    const pages = [];
+    const maxButtons = 5;
+    let start = Math.max(1, safePage - 2);
+    let end = Math.min(totalPages, start + maxButtons - 1);
+    if (end - start + 1 < maxButtons) {
+      start = Math.max(1, end - maxButtons + 1);
+    }
+    for (let i = start; i <= end; i += 1) pages.push(i);
+    return pages;
+  }, [safePage, totalPages]);
 
   useEffect(() => {
     const syncStatus = () => {
@@ -99,8 +151,11 @@ export const Dashboard = ({ bookings = [], onConfirmBooking, onRejectBooking }) 
     petStatusService.markNotificationRead(notif.id);
     setPetNotifications(petStatusService.getSpaNotifications());
     const matchedBooking =
-      localBookings.find((b) => String(b.id) === String(notif.bookingId)) || {
+      codedBookings.find((b) => String(b.id) === String(notif.bookingId)) || {
         id: notif.bookingId || 'N/A',
+        bookingCode: formatBookingCode(notif.bookingId, codedBookings),
+        status: 'CONFIRMED',
+        visitStatus: 'RETURNED',
         contactName: notif.ownerName,
         contactPhone: notif.ownerPhone,
         petName: notif.petName,
@@ -126,12 +181,40 @@ export const Dashboard = ({ bookings = [], onConfirmBooking, onRejectBooking }) 
         await spaService.confirmSpaBooking(id);
       }
       setLocalBookings((prev) =>
-        prev.map((b) => (b.id === id ? { ...b, status: 'CONFIRMED' } : b))
+        prev.map((b) =>
+          b.id === id ? { ...b, status: 'CONFIRMED', visitStatus: b.visitStatus || 'NOT_ARRIVED' } : b
+        )
       );
-      setSuccessToast(`Đã xác nhận lịch hẹn #${id} thành công!`);
+      setSuccessToast(`Đã xác nhận lịch hẹn ${formatBookingCode(id, codedBookings)} thành công!`);
       setTimeout(() => setSuccessToast(null), 3500);
     } catch (err) {
       alert(err.message || 'Lỗi khi xác nhận lịch hẹn');
+    } finally {
+      setProcessingId(null);
+    }
+  };
+
+  const handleAdvanceVisitStatus = async (booking, nextVisitStatus) => {
+    const id = booking.id;
+    setProcessingId(id);
+    try {
+      if (onUpdateVisitStatus) {
+        await onUpdateVisitStatus(id, nextVisitStatus);
+      } else {
+        await spaService.updateVisitStatus(id, nextVisitStatus);
+      }
+      setLocalBookings((prev) =>
+        prev.map((b) => (b.id === id ? { ...b, visitStatus: nextVisitStatus } : b))
+      );
+      const code = formatBookingCode(booking, codedBookings);
+      const msg =
+        nextVisitStatus === 'IN_PROGRESS'
+          ? `Ca ${code} đã chuyển sang Đang khám / Chăm sóc Spa!`
+          : `Đã trả bé ca ${code} về với chủ — sẵn sàng theo dõi tình trạng hậu khám!`;
+      setSuccessToast(msg);
+      setTimeout(() => setSuccessToast(null), 3500);
+    } catch (err) {
+      alert(err.message || 'Lỗi khi cập nhật tiến trình ca khám');
     } finally {
       setProcessingId(null);
     }
@@ -173,7 +256,7 @@ export const Dashboard = ({ bookings = [], onConfirmBooking, onRejectBooking }) 
         )
       );
       setRejectModalBooking(null);
-      setSuccessToast(`Đã từ chối lịch hẹn #${id} (Lý do: "${finalReason}")`);
+      setSuccessToast(`Đã từ chối lịch hẹn ${formatBookingCode(id, codedBookings)} (Lý do: "${finalReason}")`);
       setTimeout(() => setSuccessToast(null), 4000);
     } catch (err) {
       alert(err.message || 'Lỗi khi từ chối lịch hẹn');
@@ -248,8 +331,11 @@ export const Dashboard = ({ bookings = [], onConfirmBooking, onRejectBooking }) 
 
       {/* Toast notification */}
       {successToast && (
-        <div className="fixed top-20 right-4 z-50 animate-scale-up">
-          <div className="p-4 rounded-2xl bg-emerald-950/90 border border-emerald-500/80 text-emerald-200 shadow-2xl backdrop-blur-md flex items-center gap-3 text-xs font-semibold">
+        <div
+          data-testid="spa-dashboard-toast"
+          className="fixed top-28 right-4 z-[1200] max-w-md animate-scale-up"
+        >
+          <div className="p-4 rounded-2xl bg-emerald-950/95 border border-emerald-500/80 text-emerald-100 shadow-2xl backdrop-blur-md flex items-center gap-3 text-xs font-semibold">
             <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />
             <span>{successToast}</span>
           </div>
@@ -339,7 +425,7 @@ export const Dashboard = ({ bookings = [], onConfirmBooking, onRejectBooking }) 
                       </span>
                       {n.bookingId && (
                         <span className="font-mono text-[10px] font-bold text-purple-600 dark:text-purple-400">
-                          #{n.bookingId}
+                          {formatBookingCode(n.bookingId, codedBookings)}
                         </span>
                       )}
                       <span
@@ -411,14 +497,16 @@ export const Dashboard = ({ bookings = [], onConfirmBooking, onRejectBooking }) 
           <>
             {/* Mobile Booking Cards (< md) */}
             <div className="md:hidden space-y-3">
-              {localBookings.map((b) => (
+              {paginatedBookings.map((b) => (
                 <div
                   key={b.id}
                   className="p-4 rounded-2xl border border-slate-200/80 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/70 space-y-3"
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div>
-                      <span className="font-mono text-xs font-extrabold text-orange-600">{b.id}</span>
+                      <span className="font-mono text-xs font-extrabold text-orange-600">
+                        {formatBookingCode(b)}
+                      </span>
                       <h4 className="text-sm font-bold text-slate-900 dark:text-white mt-0.5">
                         {b.contactName}
                       </h4>
@@ -467,6 +555,19 @@ export const Dashboard = ({ bookings = [], onConfirmBooking, onRejectBooking }) 
                         {b.serviceName}
                       </span>
                     </div>
+                    {b.status === 'CONFIRMED' && (
+                      <div className="col-span-2 pt-1 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2">
+                        <span className="text-[10px] text-slate-400">Tiến trình ca</span>
+                        <span
+                          className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                            (VISIT_STATUS_META[b.visitStatus || 'NOT_ARRIVED'] || VISIT_STATUS_META.NOT_ARRIVED)
+                              .badgeClass
+                          }`}
+                        >
+                          {(VISIT_STATUS_META[b.visitStatus || 'NOT_ARRIVED'] || VISIT_STATUS_META.NOT_ARRIVED).label}
+                        </span>
+                      </div>
+                    )}
                   </div>
 
                   {b.status === 'PENDING' && (
@@ -490,6 +591,30 @@ export const Dashboard = ({ bookings = [], onConfirmBooking, onRejectBooking }) 
                       </button>
                     </div>
                   )}
+
+                  {b.status === 'CONFIRMED' && (b.visitStatus || 'NOT_ARRIVED') === 'NOT_ARRIVED' && (
+                    <button
+                      type="button"
+                      onClick={() => handleAdvanceVisitStatus(b, 'IN_PROGRESS')}
+                      disabled={processingId === b.id}
+                      className="w-full py-2.5 px-3 rounded-xl bg-purple-600 hover:bg-purple-700 text-white text-xs font-bold shadow-sm flex items-center justify-center gap-1.5 disabled:opacity-50 cursor-pointer active:scale-95"
+                    >
+                      <Play className="w-3.5 h-3.5" />
+                      <span>{processingId === b.id ? 'Đang cập nhật...' : 'Bắt đầu khám'}</span>
+                    </button>
+                  )}
+
+                  {b.status === 'CONFIRMED' && b.visitStatus === 'IN_PROGRESS' && (
+                    <button
+                      type="button"
+                      onClick={() => handleAdvanceVisitStatus(b, 'RETURNED')}
+                      disabled={processingId === b.id}
+                      className="w-full py-2.5 px-3 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold shadow-sm flex items-center justify-center gap-1.5 disabled:opacity-50 cursor-pointer active:scale-95"
+                    >
+                      <Home className="w-3.5 h-3.5" />
+                      <span>{processingId === b.id ? 'Đang cập nhật...' : 'Đã trả bé về chủ'}</span>
+                    </button>
+                  )}
                 </div>
               ))}
             </div>
@@ -504,20 +629,37 @@ export const Dashboard = ({ bookings = [], onConfirmBooking, onRejectBooking }) 
                   <th className="pb-3 font-semibold">Bé cưng</th>
                   <th className="pb-3 font-semibold">Dịch vụ</th>
                   <th className="pb-3 font-semibold">Thời gian</th>
+                  <th className="pb-3 font-semibold">Tiến trình ca</th>
                   <th className="pb-3 font-semibold">Tình trạng hậu khám</th>
                   <th className="pb-3 font-semibold">Trạng thái</th>
-                  <th className="pb-3 font-semibold text-right pr-2">Thao tác duyệt</th>
+                  <th className="pb-3 font-semibold text-right pr-2">Thao tác</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-700">
-                {localBookings.map((b) => {
-                  const latestStatus = statusTick >= 0 ? petStatusService.getLatestLogForBooking(b) : null;
+                {paginatedBookings.map((b) => {
+                  const effectiveVisitStatus =
+                    b.status === 'CONFIRMED' ? b.visitStatus || 'NOT_ARRIVED' : null;
+                  const visitMeta = effectiveVisitStatus
+                    ? VISIT_STATUS_META[effectiveVisitStatus] || VISIT_STATUS_META.NOT_ARRIVED
+                    : null;
+                  const isReturnedToOwner =
+                    b.status === 'CONFIRMED' && effectiveVisitStatus === 'RETURNED';
+                  const latestStatus =
+                    isReturnedToOwner && statusTick >= 0
+                      ? petStatusService.getLatestLogForBooking(b)
+                      : null;
                   const moodInfo = latestStatus
                     ? MOOD_META[latestStatus.mood] || MOOD_META.happy
                     : null;
                   return (
-                  <tr key={b.id} className="hover:bg-slate-50 dark:hover:bg-slate-700/50">
-                    <td className="py-3 font-mono font-bold text-orange-600">{b.id}</td>
+                  <tr
+                    key={b.id}
+                    data-testid={`spa-booking-row-${b.id}`}
+                    className="hover:bg-slate-50 dark:hover:bg-slate-700/50"
+                  >
+                    <td className="py-3 font-mono font-bold text-orange-600">
+                      {formatBookingCode(b)}
+                    </td>
                     <td className="py-3">
                       <div className="font-bold text-slate-800 dark:text-white">{b.contactName}</div>
                       <div className="text-slate-400">{b.contactPhone}</div>
@@ -526,14 +668,41 @@ export const Dashboard = ({ bookings = [], onConfirmBooking, onRejectBooking }) 
                       <span className="font-semibold text-slate-700 dark:text-slate-200">{b.petName}</span> (
                       {b.petType === 'cat' ? 'Mèo' : 'Chó'})
                     </td>
-                    <td className="py-3 font-medium text-slate-700 dark:text-slate-300">
-                      {b.serviceName}
+                    <td className="py-3">
+                      <div className="font-medium text-slate-700 dark:text-slate-300">
+                        {b.serviceName}
+                      </div>
+                      {b.spaName && (
+                        <div className="text-[11px] text-slate-400 truncate max-w-[220px]" title={b.spaName}>
+                          {b.spaName}
+                        </div>
+                      )}
                     </td>
                     <td className="py-3 text-slate-600 dark:text-slate-300 font-medium">
                       {b.bookingTime} - {b.bookingDate}
                     </td>
-                    <td className="py-3">
-                      {latestStatus ? (
+                    <td className="py-3" data-testid={`spa-visit-status-${b.id}`}>
+                      {visitMeta ? (
+                        <span
+                          className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold border whitespace-nowrap ${visitMeta.badgeClass}`}
+                        >
+                          {effectiveVisitStatus === 'IN_PROGRESS' && (
+                            <span className="w-1.5 h-1.5 rounded-full bg-purple-500 animate-pulse" />
+                          )}
+                          {visitMeta.label}
+                        </span>
+                      ) : (
+                        <span className="text-[11px] text-slate-400">
+                          {b.status === 'PENDING' ? 'Chờ duyệt lịch' : '—'}
+                        </span>
+                      )}
+                    </td>
+                    <td className="py-3" data-testid={`spa-postvisit-cell-${b.id}`}>
+                      {!isReturnedToOwner ? (
+                        <span className="text-[11px] text-slate-400">
+                          {b.status === 'CONFIRMED' ? 'Chờ trả bé về chủ' : '—'}
+                        </span>
+                      ) : latestStatus ? (
                         <div className="space-y-1">
                           <span
                             className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border ${moodInfo.badgeClass}`}
@@ -563,7 +732,7 @@ export const Dashboard = ({ bookings = [], onConfirmBooking, onRejectBooking }) 
                           onClick={() => setFollowUpBooking(b)}
                           className="text-[11px] text-slate-400 hover:text-purple-500 cursor-pointer"
                         >
-                          Chưa có cập nhật
+                          Chưa có cập nhật từ chủ
                         </button>
                       )}
                     </td>
@@ -616,9 +785,33 @@ export const Dashboard = ({ bookings = [], onConfirmBooking, onRejectBooking }) 
                             Từ chối
                           </button>
                         </div>
+                      ) : b.status === 'CONFIRMED' && effectiveVisitStatus === 'NOT_ARRIVED' ? (
+                        <button
+                          type="button"
+                          data-testid={`spa-start-visit-${b.id}`}
+                          onClick={() => handleAdvanceVisitStatus(b, 'IN_PROGRESS')}
+                          disabled={processingId === b.id}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 text-[11px] font-bold rounded-xl bg-purple-600 hover:bg-purple-700 text-white shadow-sm transition disabled:opacity-50 cursor-pointer active:scale-95 whitespace-nowrap"
+                          title="Xác nhận khách đã đưa bé tới và bắt đầu khám"
+                        >
+                          <Play className="w-3 h-3" />
+                          {processingId === b.id ? 'Đang cập nhật...' : 'Bắt đầu khám'}
+                        </button>
+                      ) : b.status === 'CONFIRMED' && effectiveVisitStatus === 'IN_PROGRESS' ? (
+                        <button
+                          type="button"
+                          data-testid={`spa-return-pet-${b.id}`}
+                          onClick={() => handleAdvanceVisitStatus(b, 'RETURNED')}
+                          disabled={processingId === b.id}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 text-[11px] font-bold rounded-xl bg-teal-600 hover:bg-teal-700 text-white shadow-sm transition disabled:opacity-50 cursor-pointer active:scale-95 whitespace-nowrap"
+                          title="Hoàn tất ca khám và trả bé về với chủ"
+                        >
+                          <Home className="w-3 h-3" />
+                          {processingId === b.id ? 'Đang cập nhật...' : 'Đã trả bé'}
+                        </button>
                       ) : b.status === 'CONFIRMED' ? (
-                        <span className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 inline-flex items-center gap-1">
-                          ✓ Đã duyệt
+                        <span className="text-[11px] font-semibold text-teal-600 dark:text-teal-400 inline-flex items-center gap-1 whitespace-nowrap">
+                          ✓ Hoàn tất ca
                         </span>
                       ) : (
                         <span className="text-[11px] text-slate-400">
@@ -632,6 +825,78 @@ export const Dashboard = ({ bookings = [], onConfirmBooking, onRejectBooking }) 
               </tbody>
             </table>
             </div>
+
+            {/* Pagination Footer */}
+            <div
+              data-testid="spa-bookings-pagination"
+              className="mt-5 pt-4 border-t border-slate-100 dark:border-slate-700 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs"
+            >
+              <div className="flex flex-wrap items-center gap-3 text-slate-500 dark:text-slate-400">
+                <span data-testid="spa-bookings-page-info" className="tabular-nums">
+                  Hiển thị{' '}
+                  <strong className="text-slate-800 dark:text-slate-200">
+                    {startIdx + 1}–{Math.min(startIdx + pageSize, totalBookings)}
+                  </strong>{' '}
+                  / <strong className="text-slate-800 dark:text-slate-200">{totalBookings}</strong> ca
+                </span>
+                <label className="inline-flex items-center gap-1.5">
+                  <span>Mỗi trang:</span>
+                  <select
+                    data-testid="spa-bookings-page-size"
+                    value={pageSize}
+                    onChange={(e) => {
+                      setPageSize(Number(e.target.value));
+                      setCurrentPage(1);
+                    }}
+                    className="px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 font-bold text-xs cursor-pointer"
+                  >
+                    <option value={5}>5 ca</option>
+                    <option value={10}>10 ca</option>
+                    <option value={20}>20 ca</option>
+                  </select>
+                </label>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  data-testid="spa-bookings-prev-page"
+                  disabled={safePage <= 1}
+                  onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                  className="px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 font-bold inline-flex items-center gap-1 hover:border-orange-400 hover:text-orange-600 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer transition-colors"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                  <span>Trước</span>
+                </button>
+
+                {visiblePageNumbers.map((pageNum) => (
+                  <button
+                    key={pageNum}
+                    type="button"
+                    data-testid={`spa-bookings-page-${pageNum}`}
+                    onClick={() => setCurrentPage(pageNum)}
+                    className={`min-w-[32px] h-8 px-2 rounded-xl font-bold text-xs tabular-nums transition-colors cursor-pointer ${
+                      pageNum === safePage
+                        ? 'bg-orange-500 text-white shadow-xs'
+                        : 'bg-slate-100 dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-orange-50 dark:hover:bg-slate-700 hover:text-orange-600'
+                    }`}
+                  >
+                    {pageNum}
+                  </button>
+                ))}
+
+                <button
+                  type="button"
+                  data-testid="spa-bookings-next-page"
+                  disabled={safePage >= totalPages}
+                  onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                  className="px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 font-bold inline-flex items-center gap-1 hover:border-orange-400 hover:text-orange-600 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer transition-colors"
+                >
+                  <span>Sau</span>
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
           </>
         )}
       </div>
@@ -641,7 +906,7 @@ export const Dashboard = ({ bookings = [], onConfirmBooking, onRejectBooking }) 
         <Modal
           isOpen={Boolean(rejectModalBooking)}
           onClose={() => setRejectModalBooking(null)}
-          title={`Từ chối tiếp nhận lịch hẹn #${rejectModalBooking.id}`}
+          title={`Từ chối tiếp nhận lịch hẹn ${formatBookingCode(rejectModalBooking)}`}
           maxWidth="max-w-lg"
         >
           <div className="space-y-4">
@@ -731,7 +996,7 @@ export const Dashboard = ({ bookings = [], onConfirmBooking, onRejectBooking }) 
         <Modal
           isOpen={Boolean(followUpBooking)}
           onClose={() => setFollowUpBooking(null)}
-          title={`Theo dõi sức khỏe hậu khám • Bé ${followUpBooking.petName} (#${followUpBooking.id})`}
+          title={`Theo dõi sức khỏe hậu khám • Bé ${followUpBooking.petName} (${formatBookingCode(followUpBooking, codedBookings)})`}
           maxWidth="max-w-2xl"
         >
           {(() => {
@@ -743,7 +1008,7 @@ export const Dashboard = ({ bookings = [], onConfirmBooking, onRejectBooking }) 
                     <div className="text-xs font-black text-purple-900 dark:text-purple-200 flex items-center gap-1.5">
                       <Stethoscope className="w-4 h-4 text-purple-600" />
                       <span>
-                        Ca #{followUpBooking.id} • {followUpBooking.serviceName}
+                        Ca {formatBookingCode(followUpBooking, codedBookings)} • {followUpBooking.serviceName}
                       </span>
                     </div>
                     <p className="text-xs text-slate-600 dark:text-slate-300">

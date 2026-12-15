@@ -2,11 +2,27 @@ import { storage } from '../utils/storage';
 
 const VOUCHERS_KEY = 'platform_vouchers';
 
+export const VOUCHER_CATEGORIES = {
+  SHOP: 'shop',
+  BOOKING: 'booking',
+};
+
+export const normalizeVoucherCategory = (value) =>
+  String(value || '').trim().toLowerCase() === 'booking'
+    ? VOUCHER_CATEGORIES.BOOKING
+    : VOUCHER_CATEGORIES.SHOP;
+
+export const getVoucherCategoryLabel = (category) =>
+  normalizeVoucherCategory(category) === VOUCHER_CATEGORIES.BOOKING
+    ? 'Đặt lịch'
+    : 'Mua hàng';
+
 const INITIAL_VOUCHERS = [
   {
     id: 'vch-petosory20',
     code: 'PETOSORY20',
     title: 'Giảm 20.000₫ toàn sàn Petosory',
+    voucherCategory: 'shop',
     type: 'fixed', // 'fixed' | 'percent'
     value: 20000,
     maxDiscount: 20000,
@@ -14,6 +30,7 @@ const INITIAL_VOUCHERS = [
     usageLimit: 500,
     usedCount: 42,
     expiresAt: '2026-12-31',
+    scope: 'platform',
     isActive: true,
     createdAt: '01/10/2026',
   },
@@ -21,6 +38,7 @@ const INITIAL_VOUCHERS = [
     id: 'vch-freeship',
     code: 'FREESHIP',
     title: 'Miễn phí vận chuyển (tối đa 25.000₫)',
+    voucherCategory: 'shop',
     type: 'fixed',
     value: 25000,
     maxDiscount: 25000,
@@ -28,6 +46,7 @@ const INITIAL_VOUCHERS = [
     usageLimit: 1000,
     usedCount: 118,
     expiresAt: '2026-12-31',
+    scope: 'platform',
     isActive: true,
     createdAt: '01/10/2026',
   },
@@ -35,6 +54,7 @@ const INITIAL_VOUCHERS = [
     id: 'vch-petcare10',
     code: 'PETCARE10',
     title: 'Giảm 10% (tối đa 60.000₫) cho đơn từ 300K',
+    voucherCategory: 'shop',
     type: 'percent',
     value: 10,
     maxDiscount: 60000,
@@ -44,6 +64,43 @@ const INITIAL_VOUCHERS = [
     startsAt: '2025-01-01',
     expiresAt: '2027-12-31',
     assignedEmail: null,
+    scope: 'platform',
+    isActive: true,
+    createdAt: '15/11/2026',
+  },
+  {
+    id: 'vch-spabook15k',
+    code: 'SPABOOK15K',
+    title: 'Giảm 15.000₫ đặt lịch Spa / Thú y',
+    voucherCategory: 'booking',
+    type: 'fixed',
+    value: 15000,
+    maxDiscount: 15000,
+    minOrderValue: 100000,
+    usageLimit: 500,
+    usedCount: 12,
+    startsAt: '2025-01-01',
+    expiresAt: '2027-12-31',
+    assignedEmail: null,
+    scope: 'platform',
+    isActive: true,
+    createdAt: '15/11/2026',
+  },
+  {
+    id: 'vch-vetcare10',
+    code: 'VETCARE10',
+    title: 'Giảm 10% (tối đa 40.000₫) đặt lịch khám & Spa',
+    voucherCategory: 'booking',
+    type: 'percent',
+    value: 10,
+    maxDiscount: 40000,
+    minOrderValue: 150000,
+    usageLimit: 300,
+    usedCount: 8,
+    startsAt: '2025-01-01',
+    expiresAt: '2027-12-31',
+    assignedEmail: null,
+    scope: 'platform',
     isActive: true,
     createdAt: '15/11/2026',
   },
@@ -51,6 +108,7 @@ const INITIAL_VOUCHERS = [
     id: 'vch-expired',
     code: 'EXPIRED2025',
     title: 'Mã ưu đãi đã hết hạn',
+    voucherCategory: 'shop',
     type: 'fixed',
     value: 50000,
     maxDiscount: 50000,
@@ -60,6 +118,7 @@ const INITIAL_VOUCHERS = [
     startsAt: '2024-01-01',
     expiresAt: '2025-01-01',
     assignedEmail: null,
+    scope: 'platform',
     isActive: true,
     createdAt: '01/01/2024',
   },
@@ -67,6 +126,7 @@ const INITIAL_VOUCHERS = [
     id: 'vch-future',
     code: 'FUTURE2099',
     title: 'Mã ưu đãi chưa đến thời gian áp dụng',
+    voucherCategory: 'shop',
     type: 'fixed',
     value: 50000,
     maxDiscount: 50000,
@@ -76,6 +136,7 @@ const INITIAL_VOUCHERS = [
     startsAt: '2099-01-01',
     expiresAt: '2099-12-31',
     assignedEmail: null,
+    scope: 'platform',
     isActive: true,
     createdAt: '01/01/2026',
   },
@@ -83,6 +144,7 @@ const INITIAL_VOUCHERS = [
     id: 'vch-viponly',
     code: 'VIPONLY',
     title: 'Mã riêng dành cho tài khoản VIP',
+    voucherCategory: 'shop',
     type: 'fixed',
     value: 100000,
     maxDiscount: 100000,
@@ -92,6 +154,7 @@ const INITIAL_VOUCHERS = [
     startsAt: '2025-01-01',
     expiresAt: '2027-12-31',
     assignedEmail: 'vip@petosory.vn',
+    scope: 'platform',
     isActive: true,
     createdAt: '01/01/2026',
   },
@@ -99,6 +162,7 @@ const INITIAL_VOUCHERS = [
     id: 'vch-lastone',
     code: 'LASTONE',
     title: 'Mã Flash Sale chỉ còn 1 lượt cuối',
+    voucherCategory: 'shop',
     type: 'fixed',
     value: 30000,
     maxDiscount: 30000,
@@ -112,11 +176,12 @@ const INITIAL_VOUCHERS = [
     isActive: true,
     createdAt: '01/01/2026',
   },
-  // Default Streak Reward Vouchers (Admin can edit expiry or create new ones to assign to streak milestones)
+  // Default Alternating Streak Reward Vouchers (Shop <-> Booking)
   {
     id: 'vch-streak15k',
     code: 'STREAK15K',
-    title: 'Voucher Giảm 15.000₫ (Chuỗi Ngày 3 • Tuần 1)',
+    title: 'Voucher Mua hàng 15.000₫ (Chuỗi Ngày 3 • Tuần 1)',
+    voucherCategory: 'shop',
     type: 'fixed',
     value: 15000,
     maxDiscount: 15000,
@@ -131,9 +196,10 @@ const INITIAL_VOUCHERS = [
     createdAt: '01/10/2026',
   },
   {
-    id: 'vch-streak30k',
-    code: 'STREAK30K',
-    title: 'Voucher Giảm 30.000₫ (Chuỗi Ngày 5 • Tuần 1)',
+    id: 'vch-spabook30k',
+    code: 'SPABOOK30K',
+    title: 'Voucher Đặt lịch Spa/Thú y 30.000₫ (Chuỗi Ngày 5 • Tuần 1)',
+    voucherCategory: 'booking',
     type: 'fixed',
     value: 30000,
     maxDiscount: 30000,
@@ -150,7 +216,8 @@ const INITIAL_VOUCHERS = [
   {
     id: 'vch-petvip50k',
     code: 'PETVIP50K',
-    title: 'Siêu Voucher 50.000₫ (Chuỗi Ngày 7 • Tuần 1)',
+    title: 'Siêu Voucher Mua hàng 50.000₫ (Chuỗi Ngày 7 • Tuần 1)',
+    voucherCategory: 'shop',
     type: 'fixed',
     value: 50000,
     maxDiscount: 50000,
@@ -165,9 +232,10 @@ const INITIAL_VOUCHERS = [
     createdAt: '01/10/2026',
   },
   {
-    id: 'vch-streak20k',
-    code: 'STREAK20K',
-    title: 'Voucher Giảm 20.000₫ (Chuỗi Ngày 3 • Tuần 2)',
+    id: 'vch-spabook20k',
+    code: 'SPABOOK20K',
+    title: 'Voucher Đặt lịch Spa/Thú y 20.000₫ (Chuỗi Ngày 3 • Tuần 2)',
+    voucherCategory: 'booking',
     type: 'fixed',
     value: 20000,
     maxDiscount: 20000,
@@ -184,7 +252,8 @@ const INITIAL_VOUCHERS = [
   {
     id: 'vch-streak35k',
     code: 'STREAK35K',
-    title: 'Voucher Giảm 35.000₫ (Chuỗi Ngày 5 • Tuần 2)',
+    title: 'Voucher Mua hàng 35.000₫ (Chuỗi Ngày 5 • Tuần 2)',
+    voucherCategory: 'shop',
     type: 'fixed',
     value: 35000,
     maxDiscount: 35000,
@@ -199,9 +268,10 @@ const INITIAL_VOUCHERS = [
     createdAt: '01/10/2026',
   },
   {
-    id: 'vch-petvip60k',
-    code: 'PETVIP60K',
-    title: 'Siêu Voucher 60.000₫ (Chuỗi Ngày 7 • Tuần 2)',
+    id: 'vch-spavip60k',
+    code: 'SPAVIP60K',
+    title: 'Siêu Voucher Đặt lịch 60.000₫ (Chuỗi Ngày 7 • Tuần 2)',
+    voucherCategory: 'booking',
     type: 'fixed',
     value: 60000,
     maxDiscount: 60000,
@@ -218,7 +288,8 @@ const INITIAL_VOUCHERS = [
   {
     id: 'vch-streak25k',
     code: 'STREAK25K',
-    title: 'Voucher Giảm 25.000₫ (Chuỗi Ngày 3 • Tuần 3+)',
+    title: 'Voucher Mua hàng 25.000₫ (Chuỗi Ngày 3 • Tuần 3+)',
+    voucherCategory: 'shop',
     type: 'fixed',
     value: 25000,
     maxDiscount: 25000,
@@ -233,9 +304,10 @@ const INITIAL_VOUCHERS = [
     createdAt: '01/10/2026',
   },
   {
-    id: 'vch-streak40k',
-    code: 'STREAK40K',
-    title: 'Voucher Giảm 40.000₫ (Chuỗi Ngày 5 • Tuần 3+)',
+    id: 'vch-spabook40k',
+    code: 'SPABOOK40K',
+    title: 'Voucher Đặt lịch Spa/Thú y 40.000₫ (Chuỗi Ngày 5 • Tuần 3+)',
+    voucherCategory: 'booking',
     type: 'fixed',
     value: 40000,
     maxDiscount: 40000,
@@ -252,7 +324,8 @@ const INITIAL_VOUCHERS = [
   {
     id: 'vch-petvip70k',
     code: 'PETVIP70K',
-    title: 'Siêu Voucher 70.000₫ (Chuỗi Ngày 7 • Tuần 3+)',
+    title: 'Siêu Voucher Mua hàng 70.000₫ (Chuỗi Ngày 7 • Tuần 3+)',
+    voucherCategory: 'shop',
     type: 'fixed',
     value: 70000,
     maxDiscount: 70000,
@@ -268,16 +341,46 @@ const INITIAL_VOUCHERS = [
   },
 ];
 
+const SEED_CATEGORY_BY_CODE = new Map(
+  INITIAL_VOUCHERS.map((v) => [v.code, normalizeVoucherCategory(v.voucherCategory)])
+);
+
+const normalizeStoredVoucher = (v) => {
+  const code = String(v?.code || '').trim().toUpperCase();
+  const resolvedCategory = normalizeVoucherCategory(
+    v?.voucherCategory ?? v?.voucher_category ?? SEED_CATEGORY_BY_CODE.get(code) ?? 'shop'
+  );
+  return {
+    ...v,
+    voucherCategory: resolvedCategory,
+    voucher_category: resolvedCategory,
+  };
+};
+
 const initVouchersStorage = () => {
   let list = storage.get(VOUCHERS_KEY);
   if (!Array.isArray(list) || list.length === 0) {
-    storage.set(VOUCHERS_KEY, INITIAL_VOUCHERS);
-    list = INITIAL_VOUCHERS;
+    const seeded = INITIAL_VOUCHERS.map(normalizeStoredVoucher);
+    storage.set(VOUCHERS_KEY, seeded);
+    list = seeded;
   } else {
-    const existing = new Set(list.map((v) => v.code));
-    const missing = INITIAL_VOUCHERS.filter((v) => !existing.has(v.code));
+    let dirty = false;
+    const normalized = list.map((item) => {
+      const next = normalizeStoredVoucher(item);
+      if (item.voucherCategory !== next.voucherCategory || item.voucher_category !== next.voucher_category) {
+        dirty = true;
+      }
+      return next;
+    });
+    const existing = new Set(normalized.map((v) => v.code));
+    const missing = INITIAL_VOUCHERS.filter((v) => !existing.has(v.code)).map(normalizeStoredVoucher);
     if (missing.length > 0) {
-      list = [...list, ...missing];
+      list = [...normalized, ...missing];
+      dirty = true;
+    } else {
+      list = normalized;
+    }
+    if (dirty) {
       storage.set(VOUCHERS_KEY, list);
     }
   }
@@ -322,6 +425,9 @@ export const promoService = {
       throw new Error(`Mã voucher "${cleanCode}" đã tồn tại trên sàn`);
     }
 
+    const voucherCategory = normalizeVoucherCategory(
+      input.voucherCategory ?? input.voucher_category
+    );
     const maxDiscount =
       type === 'percent'
         ? Math.max(10000, Number(input.maxDiscount) || 50000)
@@ -339,16 +445,20 @@ export const promoService = {
         ? String(input.expiresAt || '2026-12-31').slice(0, 10)
         : String(input.expiresAt || '2027-12-31').slice(0, 10);
 
+    const catText = voucherCategory === 'booking' ? 'đặt lịch Spa / Thú y' : 'mua hàng Pet Shop';
+
     const newVoucher = {
       id: 'vch-' + Date.now(),
       code: cleanCode,
       title:
         String(input.title || '').trim() ||
         (type === 'percent'
-          ? `Giảm ${value}% (tối đa ${maxDiscount.toLocaleString('vi-VN')}₫)`
+          ? `Giảm ${value}% (tối đa ${maxDiscount.toLocaleString('vi-VN')}₫) ${catText}`
           : scope === 'streak'
-          ? `Voucher Quà Chuỗi giảm ${value.toLocaleString('vi-VN')}₫`
-          : `Giảm ${value.toLocaleString('vi-VN')}₫ toàn sàn`),
+          ? `Voucher Quà Chuỗi ${catText} giảm ${value.toLocaleString('vi-VN')}₫`
+          : `Giảm ${value.toLocaleString('vi-VN')}₫ ${catText}`),
+      voucherCategory,
+      voucher_category: voucherCategory,
       type,
       value,
       maxDiscount,
@@ -412,6 +522,11 @@ export const promoService = {
       throw new Error('Mức giảm theo phần trăm không được vượt quá 80%');
     }
 
+    const nextCategory =
+      updates.voucherCategory !== undefined || updates.voucher_category !== undefined
+        ? normalizeVoucherCategory(updates.voucherCategory ?? updates.voucher_category)
+        : normalizeVoucherCategory(prev.voucherCategory ?? prev.voucher_category);
+
     const nextMaxDiscount =
       nextType === 'percent'
         ? Math.max(10000, Number(updates.maxDiscount ?? prev.maxDiscount) || 50000)
@@ -451,6 +566,8 @@ export const promoService = {
       ...prev,
       code: nextCode,
       title: updates.title !== undefined ? String(updates.title).trim() || prev.title : prev.title,
+      voucherCategory: nextCategory,
+      voucher_category: nextCategory,
       type: nextType,
       value: nextValue,
       maxDiscount: nextMaxDiscount,
@@ -485,14 +602,41 @@ export const promoService = {
     return next;
   },
 
+  incrementVoucherUsage(code) {
+    const clean = String(code || '').trim().toUpperCase();
+    if (!clean) return;
+    const list = initVouchersStorage();
+    const idx = list.findIndex((v) => v.code === clean);
+    if (idx === -1) return;
+    list[idx] = { ...list[idx], usedCount: (Number(list[idx].usedCount) || 0) + 1 };
+    storage.set(VOUCHERS_KEY, list);
+    notifyVouchersUpdated();
+  },
+
   /**
-   * Validate and calculate discount for a platform voucher in CartContext
+   * Validate and calculate discount for a platform voucher in Shop Cart or Booking Modal.
+   * expectedCategory: 'shop' | 'booking' (defaults to 'shop' for backwards compatibility).
    */
-  validateVoucher(code, subtotal = 0, userEmail = '') {
+  validateVoucher(code, subtotal = 0, userEmail = '', expectedCategory = VOUCHER_CATEGORIES.SHOP) {
     const clean = String(code || '').trim().toUpperCase();
     const list = initVouchersStorage();
     const voucher = list.find((v) => v.code === clean);
     if (!voucher || voucher.scope === 'streak') return { found: false };
+
+    const actualCategory = normalizeVoucherCategory(
+      voucher.voucherCategory ?? voucher.voucher_category
+    );
+    if (expectedCategory && actualCategory !== normalizeVoucherCategory(expectedCategory)) {
+      return {
+        found: true,
+        valid: false,
+        code: 'VOUCHER_WRONG_CATEGORY',
+        message:
+          actualCategory === VOUCHER_CATEGORIES.BOOKING
+            ? `Mã ${clean} chỉ áp dụng cho Đặt lịch Spa / Thú y, không dùng cho mua hàng tại Pet Shop.`
+            : `Mã ${clean} chỉ áp dụng cho mua hàng tại Pet Shop, không dùng cho Đặt lịch Spa / Thú y.`,
+      };
+    }
 
     if (!voucher.isActive) {
       return { found: true, valid: false, code: 'VOUCHER_INACTIVE', message: `Mã ${clean} hiện đang tạm ngưng áp dụng.` };

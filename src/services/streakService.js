@@ -1,12 +1,43 @@
 import { storage } from '../utils/storage';
 import { supabase, isSupabaseConfigured } from './supabaseClient';
-import { promoService } from './promoService';
+import {
+  promoService,
+  VOUCHER_CATEGORIES,
+  normalizeVoucherCategory,
+} from './promoService';
 
 const STORAGE_PREFIX = 'petosory_login_streak_v3_';
 const LEGACY_V2_PREFIX = 'petosory_login_streak_v2_';
 const STREAK_CONFIG_KEY = 'petosory_streak_reward_config_v1';
 export const COIN_VALUE_VND = 10;
 export const DEFAULT_VOUCHER_TTL_DAYS = 14;
+
+const inferVoucherCategoryFromCatalog = (voucherOrCode) => {
+  if (voucherOrCode && typeof voucherOrCode === 'object') {
+    if (voucherOrCode.voucherCategory || voucherOrCode.voucher_category) {
+      return normalizeVoucherCategory(
+        voucherOrCode.voucherCategory ?? voucherOrCode.voucher_category
+      );
+    }
+  }
+  const code = String(
+    typeof voucherOrCode === 'string' ? voucherOrCode : voucherOrCode?.code || ''
+  )
+    .trim()
+    .toUpperCase();
+  if (!code) return VOUCHER_CATEGORIES.SHOP;
+  const catalog = promoService.getVouchersSync();
+  const hit = catalog.find(
+    (item) =>
+      (typeof voucherOrCode === 'object' && voucherOrCode?.voucherId && item.id === voucherOrCode.voucherId) ||
+      item.code === code
+  );
+  if (hit) {
+    return normalizeVoucherCategory(hit.voucherCategory ?? hit.voucher_category);
+  }
+  if (/^(SPA|VET|BOOK)/.test(code)) return VOUCHER_CATEGORIES.BOOKING;
+  return VOUCHER_CATEGORIES.SHOP;
+};
 
 export const computeVoucherExpiryIso = (fromDate = new Date(), ttlDays = DEFAULT_VOUCHER_TTL_DAYS) => {
   const baseMs = fromDate instanceof Date ? fromDate.getTime() : new Date(fromDate).getTime();
@@ -87,7 +118,8 @@ export const normalizeAndExpireVouchers = (rawVouchers = [], nowMs = Date.now())
     }
 
     const id = v.id || `uvch-${v.code || 'code'}-${idx}-${earnedIso.slice(0, 10)}`;
-    if (!v.id || !v.expiresAt || v.status !== status) {
+    const voucherCategory = inferVoucherCategoryFromCatalog(v);
+    if (!v.id || !v.expiresAt || v.status !== status || v.voucherCategory !== voucherCategory) {
       changed = true;
     }
 
@@ -95,6 +127,8 @@ export const normalizeAndExpireVouchers = (rawVouchers = [], nowMs = Date.now())
       ...v,
       id,
       code: String(v.code || '').trim().toUpperCase(),
+      voucherCategory,
+      voucher_category: voucherCategory,
       earnedAt: earnedIso,
       expiresAt: expiresIso,
       status,
@@ -256,23 +290,26 @@ const WEEKLY_TIER_CONFIG = {
     vouchersByDay: {
       3: {
         code: 'STREAK15K',
+        voucherCategory: 'shop',
         discount: 15000,
-        title: 'Voucher Giảm 15.000₫',
-        desc: 'Quà mốc Ngày 3 (Tuần 1) • Dùng tại Pet Shop',
-        shortLabel: 'Mã 15K',
+        title: 'Voucher Mua hàng 15.000₫',
+        desc: 'Quà mốc Ngày 3 (Tuần 1) • Dùng mua sắm tại Pet Shop',
+        shortLabel: 'Shop 15K',
       },
       5: {
-        code: 'STREAK30K',
+        code: 'SPABOOK30K',
+        voucherCategory: 'booking',
         discount: 30000,
-        title: 'Voucher Giảm 30.000₫',
-        desc: 'Quà mốc Ngày 5 (Tuần 1) • Dùng tại Pet Shop',
-        shortLabel: 'Mã 30K',
+        title: 'Voucher Đặt lịch 30.000₫',
+        desc: 'Quà mốc Ngày 5 (Tuần 1) • Dùng đặt lịch Spa / Thú y',
+        shortLabel: 'Spa 30K',
       },
       7: {
         code: 'PETVIP50K',
+        voucherCategory: 'shop',
         discount: 50000,
-        title: 'Siêu Voucher 50.000₫',
-        desc: 'Hoàn thành Tuần 1 (7 ngày liên tiếp)',
+        title: 'Siêu Voucher Mua hàng 50.000₫',
+        desc: 'Hoàn thành Tuần 1 (7 ngày liên tiếp) • Dùng tại Pet Shop',
         shortLabel: 'VIP 50K',
       },
     },
@@ -280,28 +317,31 @@ const WEEKLY_TIER_CONFIG = {
   2: {
     weekTier: 2,
     badge: 'Tuần 2 • Nâng cấp (+20% Xu)',
-    bonusText: '+20% Xu & Voucher nâng cấp',
+    bonusText: '+20% Xu & Voucher xen kẽ Shop / Đặt lịch',
     coinsByDay: [12, 18, 24, 30, 36, 48, 60],
     vouchersByDay: {
       3: {
-        code: 'STREAK20K',
+        code: 'SPABOOK20K',
+        voucherCategory: 'booking',
         discount: 20000,
-        title: 'Voucher Giảm 20.000₫',
-        desc: 'Quà nâng cấp Tuần 2 (Ngày 3) • Dùng tại Pet Shop',
-        shortLabel: 'Mã 20K',
+        title: 'Voucher Đặt lịch 20.000₫',
+        desc: 'Quà nâng cấp Tuần 2 (Ngày 3) • Dùng đặt lịch Spa / Thú y',
+        shortLabel: 'Spa 20K',
       },
       5: {
         code: 'STREAK35K',
+        voucherCategory: 'shop',
         discount: 35000,
-        title: 'Voucher Giảm 35.000₫',
-        desc: 'Quà nâng cấp Tuần 2 (Ngày 5) • Dùng tại Pet Shop',
-        shortLabel: 'Mã 35K',
+        title: 'Voucher Mua hàng 35.000₫',
+        desc: 'Quà nâng cấp Tuần 2 (Ngày 5) • Dùng mua sắm tại Pet Shop',
+        shortLabel: 'Shop 35K',
       },
       7: {
-        code: 'PETVIP60K',
+        code: 'SPAVIP60K',
+        voucherCategory: 'booking',
         discount: 60000,
-        title: 'Siêu Voucher 60.000₫',
-        desc: 'Hoàn thành Tuần 2 (14 ngày liên tiếp)',
+        title: 'Siêu Voucher Đặt lịch 60.000₫',
+        desc: 'Hoàn thành Tuần 2 (14 ngày liên tiếp) • Dùng đặt lịch Spa / Thú y',
         shortLabel: 'VIP 60K',
       },
     },
@@ -314,23 +354,26 @@ const WEEKLY_TIER_CONFIG = {
     vouchersByDay: {
       3: {
         code: 'STREAK25K',
+        voucherCategory: 'shop',
         discount: 25000,
-        title: 'Voucher Giảm 25.000₫',
-        desc: 'Quà hạng Thân Thiết Tuần 3+ (Ngày 3)',
-        shortLabel: 'Mã 25K',
+        title: 'Voucher Mua hàng 25.000₫',
+        desc: 'Quà hạng Thân Thiết Tuần 3+ (Ngày 3) • Dùng tại Pet Shop',
+        shortLabel: 'Shop 25K',
       },
       5: {
-        code: 'STREAK40K',
+        code: 'SPABOOK40K',
+        voucherCategory: 'booking',
         discount: 40000,
-        title: 'Voucher Giảm 40.000₫',
-        desc: 'Quà hạng Thân Thiết Tuần 3+ (Ngày 5)',
-        shortLabel: 'Mã 40K',
+        title: 'Voucher Đặt lịch 40.000₫',
+        desc: 'Quà hạng Thân Thiết Tuần 3+ (Ngày 5) • Dùng đặt lịch Spa / Thú y',
+        shortLabel: 'Spa 40K',
       },
       7: {
         code: 'PETVIP70K',
+        voucherCategory: 'shop',
         discount: 70000,
-        title: 'Siêu Voucher 70.000₫',
-        desc: 'Hoàn thành chu kỳ Tuần 3+ (21+ ngày liên tiếp)',
+        title: 'Siêu Voucher Mua hàng 70.000₫',
+        desc: 'Hoàn thành chu kỳ Tuần 3+ (21+ ngày liên tiếp) • Dùng tại Pet Shop',
         shortLabel: 'VIP 70K',
       },
     },
@@ -394,21 +437,31 @@ export const saveStreakRewardConfig = ({ coinValueVnd = COIN_VALUE_VND, tiers })
           .trim()
           .toUpperCase()
           .replace(/[^A-Z0-9_-]/g, '') || baseV?.code || 'STREAK15K';
+      const voucherCategory = inferVoucherCategoryFromCatalog({
+        ...incV,
+        code,
+        voucherCategory: incV.voucherCategory ?? incV.voucher_category ?? baseV?.voucherCategory,
+      });
       const kLabel = `${Math.round(discount / 1000)}K`;
+      const isBookingCat = voucherCategory === VOUCHER_CATEGORIES.BOOKING;
       vouchersByDay[dayKey] = {
         ...(baseV || {}),
         voucherId: incV.voucherId || null,
         code,
+        voucherCategory,
+        voucher_category: voucherCategory,
         discount,
         title:
           String(incV.title || '').trim() ||
           (dayKey === 7
-            ? `Siêu Voucher ${discount.toLocaleString('vi-VN')}₫`
-            : `Voucher Giảm ${discount.toLocaleString('vi-VN')}₫`),
+            ? `Siêu Voucher ${isBookingCat ? 'Đặt lịch' : 'Mua hàng'} ${discount.toLocaleString('vi-VN')}₫`
+            : `Voucher ${isBookingCat ? 'Đặt lịch' : 'Mua hàng'} ${discount.toLocaleString('vi-VN')}₫`),
         desc:
           String(incV.desc || baseV?.desc || '').trim() ||
-          `Quà mốc Ngày ${dayKey} (Tuần ${tierKey}) • Dùng tại Pet Shop`,
-        shortLabel: dayKey === 7 ? `VIP ${kLabel}` : `Mã ${kLabel}`,
+          `Quà mốc Ngày ${dayKey} (Tuần ${tierKey}) • ${
+            isBookingCat ? 'Dùng đặt lịch Spa / Thú y' : 'Dùng mua sắm tại Pet Shop'
+          }`,
+        shortLabel: dayKey === 7 ? `VIP ${kLabel}` : `${isBookingCat ? 'Spa' : 'Shop'} ${kLabel}`,
         expiryMode: incV.expiryMode || baseV?.expiryMode || 'relative',
         validDays: incV.validDays ?? baseV?.validDays ?? null,
         expiresAt: incV.expiresAt || baseV?.expiresAt || null,
@@ -461,16 +514,28 @@ export const getRewardsForWeek = (weekNumber = 1) => {
       if (live) {
         const discount = live.type === 'percent' ? live.maxDiscount || live.value : live.value;
         const kLabel = live.type === 'percent' ? `-${live.value}%` : `${Math.round(discount / 1000)}K`;
+        const liveCat = normalizeVoucherCategory(
+          live.voucherCategory ?? live.voucher_category ?? rawV.voucherCategory
+        );
         v = {
           ...rawV,
           voucherId: live.id,
           code: live.code,
+          voucherCategory: liveCat,
+          voucher_category: liveCat,
           discount,
           title: live.title || rawV.title,
-          shortLabel: day === 7 ? `VIP ${kLabel}` : `Mã ${kLabel}`,
+          shortLabel: day === 7 ? `VIP ${kLabel}` : `${liveCat === 'booking' ? 'Spa' : 'Shop'} ${kLabel}`,
           expiryMode: live.expiryMode || rawV.expiryMode || 'fixed',
           validDays: live.validDays ?? rawV.validDays ?? null,
           expiresAt: live.expiresAt || rawV.expiresAt || null,
+        };
+      } else {
+        const fallbackCat = inferVoucherCategoryFromCatalog(rawV);
+        v = {
+          ...rawV,
+          voucherCategory: fallbackCat,
+          voucher_category: fallbackCat,
         };
       }
     }
@@ -483,6 +548,8 @@ export const getRewardsForWeek = (weekNumber = 1) => {
         ? {
             voucherId: v.voucherId || null,
             code: v.code,
+            voucherCategory: normalizeVoucherCategory(v.voucherCategory ?? v.voucher_category),
+            voucher_category: normalizeVoucherCategory(v.voucherCategory ?? v.voucher_category),
             discount: v.discount,
             title: v.title,
             desc: v.desc,
@@ -598,6 +665,7 @@ const syncUserVouchersToTable = async (userOrKey, vouchers = []) => {
     code: v.code,
     title: v.title || `Voucher ${v.code}`,
     description: v.desc || v.description || '',
+    voucher_category: inferVoucherCategoryFromCatalog(v),
     discount: Number(v.discount) || 0,
     status: v.status || 'active',
     earned_at: v.earnedAt || new Date().toISOString(),
@@ -611,8 +679,15 @@ const syncUserVouchersToTable = async (userOrKey, vouchers = []) => {
 
   try {
     const { error } = await supabase.from('user_vouchers').upsert(rows, { onConflict: 'id' });
-    if (error && !String(error.message || '').includes('does not exist')) {
-      console.warn('[UserVouchers] Supabase upsert warning:', error.message);
+    if (error) {
+      const msg = String(error.message || '');
+      if (msg.includes('voucher_category')) {
+        // Live DB hasn't run the ALTER TABLE migration yet — safely retry without the new column
+        const legacyRows = rows.map(({ voucher_category: _omit, ...rest }) => rest);
+        await supabase.from('user_vouchers').upsert(legacyRows, { onConflict: 'id' });
+      } else if (!msg.includes('does not exist')) {
+        console.warn('[UserVouchers] Supabase upsert warning:', msg);
+      }
     }
   } catch (err) {
     console.warn('[UserVouchers] Supabase sync skipped:', err?.message || err);
@@ -627,21 +702,28 @@ const fetchUserVouchersFromTable = async (userKey) => {
       .select('*')
       .eq('user_key', userKey);
     if (error || !Array.isArray(data) || data.length === 0) return null;
-    return data.map((row) => ({
-      id: row.id,
-      code: row.code,
-      title: row.title,
-      desc: row.description || '',
-      discount: Number(row.discount) || 0,
-      status: row.status || 'active',
-      earnedAt: row.earned_at,
-      expiresAt: row.expires_at,
-      usedAt: row.used_at || null,
-      usedOrderId: row.used_order_id || null,
-      dayUnlocked: row.day_unlocked || 3,
-      weekUnlocked: row.week_unlocked || 1,
-      quantity: 1,
-    }));
+    return data.map((row) => {
+      const cat = normalizeVoucherCategory(
+        row.voucher_category || inferVoucherCategoryFromCatalog(row.code)
+      );
+      return {
+        id: row.id,
+        code: row.code,
+        title: row.title,
+        desc: row.description || '',
+        voucherCategory: cat,
+        voucher_category: cat,
+        discount: Number(row.discount) || 0,
+        status: row.status || 'active',
+        earnedAt: row.earned_at,
+        expiresAt: row.expires_at,
+        usedAt: row.used_at || null,
+        usedOrderId: row.used_order_id || null,
+        dayUnlocked: row.day_unlocked || 3,
+        weekUnlocked: row.week_unlocked || 1,
+        quantity: 1,
+      };
+    });
   } catch {
     return null;
   }
@@ -950,17 +1032,51 @@ export const findStreakVoucherByCode = (code) => {
   return null;
 };
 
+export const getCoinValueVnd = () => getStreakRewardConfig().coinValueVnd || COIN_VALUE_VND;
+
+export const getUserVouchersByCategory = (userOrKey, category = null, { onlyActive = false } = {}) => {
+  const state = getStreakState(userOrKey);
+  const targetCat = category ? normalizeVoucherCategory(category) : null;
+  return (state.vouchers || []).filter((v) => {
+    const cat = normalizeVoucherCategory(v.voucherCategory ?? v.voucher_category);
+    if (targetCat && cat !== targetCat) return false;
+    if (onlyActive && v.status !== 'active') return false;
+    return true;
+  });
+};
+
 /**
- * Validate a personal user voucher (checks ownership, active vs used vs outdated status & expiresAt)
+ * Validate a personal user voucher (checks ownership, category, active vs used vs outdated status & expiresAt)
+ * expectedCategory: null | 'shop' | 'booking'
  */
-export const validateUserVoucher = (userOrKey, code) => {
+export const validateUserVoucher = (userOrKey, code, expectedCategory = null) => {
   const clean = String(code || '').trim().toUpperCase();
   if (!clean) return { found: false };
 
+  const targetCat = expectedCategory ? normalizeVoucherCategory(expectedCategory) : null;
   const state = getStreakState(userOrKey);
   const matching = (state.vouchers || []).filter((v) => v.code === clean);
   if (matching.length > 0) {
-    const activeMatch = matching.find((v) => v.status === 'active');
+    const categoryMatched = targetCat
+      ? matching.filter((v) => normalizeVoucherCategory(v.voucherCategory ?? v.voucher_category) === targetCat)
+      : matching;
+
+    if (targetCat && categoryMatched.length === 0) {
+      const actualCat = normalizeVoucherCategory(
+        matching[0].voucherCategory ?? matching[0].voucher_category
+      );
+      return {
+        found: true,
+        valid: false,
+        code: 'VOUCHER_WRONG_CATEGORY',
+        message:
+          actualCat === VOUCHER_CATEGORIES.BOOKING
+            ? `Voucher ${clean} chỉ áp dụng cho Đặt lịch Spa / Thú y, không dùng cho mua hàng tại Pet Shop.`
+            : `Voucher ${clean} chỉ áp dụng cho mua hàng tại Pet Shop, không dùng cho Đặt lịch Spa / Thú y.`,
+      };
+    }
+
+    const activeMatch = categoryMatched.find((v) => v.status === 'active');
     if (activeMatch) {
       return {
         found: true,
@@ -969,7 +1085,7 @@ export const validateUserVoucher = (userOrKey, code) => {
         message: `Áp dụng ${activeMatch.title} (${activeMatch.code}) thành công!`,
       };
     }
-    const outdatedMatch = matching.find((v) => v.status === 'outdated');
+    const outdatedMatch = categoryMatched.find((v) => v.status === 'outdated');
     if (outdatedMatch) {
       return {
         found: true,
@@ -989,6 +1105,18 @@ export const validateUserVoucher = (userOrKey, code) => {
   // Known streak code but user hasn't unlocked it yet
   const catalogMatch = findStreakVoucherByCode(clean);
   if (catalogMatch) {
+    const cat = inferVoucherCategoryFromCatalog(catalogMatch);
+    if (targetCat && cat !== targetCat) {
+      return {
+        found: true,
+        valid: false,
+        code: 'VOUCHER_WRONG_CATEGORY',
+        message:
+          cat === VOUCHER_CATEGORIES.BOOKING
+            ? `Voucher ${clean} chỉ áp dụng cho Đặt lịch Spa / Thú y, không dùng cho mua hàng tại Pet Shop.`
+            : `Voucher ${clean} chỉ áp dụng cho mua hàng tại Pet Shop, không dùng cho Đặt lịch Spa / Thú y.`,
+      };
+    }
     return {
       found: true,
       valid: false,
@@ -1053,6 +1181,8 @@ export const streakService = {
   resetStreakDemo,
   spendStreakCoins,
   findStreakVoucherByCode,
+  getCoinValueVnd,
+  getUserVouchersByCategory,
   validateUserVoucher,
   markUserVoucherUsed,
 };

@@ -4,6 +4,49 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createClient } from '@supabase/supabase-js';
 import { REAL_HANOI_PET_PLACES } from '../src/data/realHanoiPetPlaces.js';
+import { calculateTransactionFinance, getCommissionTier } from '../src/utils/commission.js';
+import {
+  SEED_SHOP_PROFILES,
+  detectOffPlatformViolations,
+  SUB_ACCOUNT_ROLES,
+  SHOP_BADGE_META,
+  SHIPPING_CARRIERS,
+} from '../src/services/shopProfileService.js';
+import {
+  DEFAULT_NEAR_EXPIRY_DAYS,
+  DEFAULT_MASTER_BRANDS,
+  DEFAULT_BANNED_KEYWORDS,
+  CSV_TEMPLATE_COLUMNS,
+  PET_SPECIES,
+  PET_LIFE_STAGES,
+  PET_HEALTH_TAGS,
+  MAJOR_FIELD_LABELS,
+  SEED_CATALOG_PROPOSALS,
+  SEED_OPERATIONAL_PENALTIES,
+  classifyProductEdit,
+  scanBannedKeywords,
+  analyzeProductExpiry,
+  parseVariantsShorthand,
+} from '../src/services/catalogGovernanceService.js';
+import {
+  DEFAULT_SLA_CONFIG,
+  DEFAULT_PLATFORM_CARRIERS,
+  SEED_SHOP_SHIPPING_CONFIGS,
+  SEED_AUTOSHIP_SUBSCRIPTIONS,
+  SEED_WEIGHT_DISPUTES,
+  SEED_ARBITRATION_CASES,
+  computeOrderSlaStatus,
+} from '../src/services/fulfillmentService.js';
+import {
+  DEFAULT_FINANCE_CONFIG,
+  SEED_SELLER_WALLETS,
+  SEED_ESCROW_ENTRIES,
+  SEED_WALLET_LEDGER,
+  SEED_WITHDRAWALS,
+  SEED_VAT_INVOICES,
+  SEED_SHIPPING_CLAIMS,
+  calculateOrderFeeBreakdown,
+} from '../src/services/financeService.js';
 
 // Load optional .env entries into process.env without external dependencies
 try {
@@ -58,9 +101,12 @@ export const SHIPPING_REGIONS = {
   remote: { id: 'remote', label: 'Vùng xa / Miền núi / Hải đảo', fee: 60000, freeThreshold: null },
 };
 
+const addDaysIso = (days) => new Date(Date.now() + days * 86400000).toISOString().slice(0, 10);
+
 const SEED_PRODUCTS = [
   {
     id: 'prod-1',
+    sku: 'SKU-RC-PUPPY',
     name: 'Thức ăn hạt Royal Canin Mini Puppy cho chó con',
     category: 'food',
     petType: 'dog',
@@ -69,15 +115,36 @@ const SEED_PRODUCTS = [
     rating: 4.9,
     reviewCount: 142,
     stock: 45,
+    safetyStock: 12,
+    reservedStock: 2,
     image: 'https://images.unsplash.com/photo-1589924691995-400dc9ecc119?w=600&auto=format&fit=crop&q=80',
     brand: 'Royal Canin',
     shopName: 'Petosory Flagship Store',
+    ingredients: 'Protein gia cầm khử nước, gạo, mỡ động vật, dầu cá giàu DHA, FOS, khoáng chất thiết yếu',
+    variants: [
+      { id: 'v-rc-1', label: 'Túi 800g', sku: 'SKU-RC-PUPPY-800G', price: 185000, stock: 15 },
+      { id: 'v-rc-2', label: 'Túi 2kg', sku: 'SKU-RC-PUPPY-2KG', price: 385000, stock: 20 },
+      { id: 'v-rc-3', label: 'Bao 8kg', sku: 'SKU-RC-PUPPY-8KG', price: 1290000, stock: 10 },
+    ],
+    petAttributes: {
+      species: 'dog',
+      breed: 'Poodle, Chihuahua, Corgi, Pomeranian',
+      lifeStage: 'baby',
+      healthTags: ['sensitive_stomach', 'skin_coat'],
+    },
+    batches: [
+      { id: 'lot-rc-1', batchCode: 'LOT-RC2612', expiryDate: addDaysIso(240), quantity: 45 },
+    ],
+    isNearExpiryClearance: false,
     isHidden: false,
     isDeleted: false,
     moderationStatus: 'APPROVED',
+    pendingChanges: null,
+    reapprovalReason: null,
   },
   {
     id: 'prod-2',
+    sku: 'SKU-MEO-SALMON',
     name: 'Pate Me-O vị cá hồi thơm ngon cho mèo',
     category: 'treats',
     petType: 'cat',
@@ -86,15 +153,36 @@ const SEED_PRODUCTS = [
     rating: 4.8,
     reviewCount: 96,
     stock: 120,
+    safetyStock: 20,
+    reservedStock: 4,
     image: 'https://images.unsplash.com/photo-1548767797-d8c844163c4c?w=600&auto=format&fit=crop&q=80',
     brand: 'Me-O',
     shopName: 'Petosory Flagship Store',
+    ingredients: 'Thịt cá hồi tươi 45%, cá ngừ đại dương, taurine, dầu cá omega-3, vitamin E',
+    variants: [
+      { id: 'v-meo-1', label: 'Vị Cá hồi 80g', sku: 'SKU-MEO-SAL-80', price: 22000, stock: 70 },
+      { id: 'v-meo-2', label: 'Vị Cá ngừ 80g', sku: 'SKU-MEO-TUNA-80', price: 22000, stock: 50 },
+    ],
+    petAttributes: {
+      species: 'cat',
+      breed: 'Mèo Anh lông ngắn, Ba Tư, Mèo Ta',
+      lifeStage: 'adult',
+      healthTags: ['skin_coat', 'urinary_care'],
+    },
+    batches: [
+      { id: 'lot-meo-1', batchCode: 'LOT-MEO-CLR', expiryDate: addDaysIso(24), quantity: 30 },
+      { id: 'lot-meo-2', batchCode: 'LOT-MEO-NEW', expiryDate: addDaysIso(195), quantity: 90 },
+    ],
+    isNearExpiryClearance: true,
     isHidden: false,
     isDeleted: false,
     moderationStatus: 'APPROVED',
+    pendingChanges: null,
+    reapprovalReason: null,
   },
   {
     id: 'prod-3',
+    sku: 'SKU-CATTREE-3T',
     name: 'Cây cào móng tích hợp nhà cây Cat Tree cao cấp 3 tầng',
     category: 'accessories',
     petType: 'cat',
@@ -103,15 +191,33 @@ const SEED_PRODUCTS = [
     rating: 4.9,
     reviewCount: 58,
     stock: 15,
+    safetyStock: 5,
+    reservedStock: 1,
     image: 'https://images.unsplash.com/photo-1545249390-6bdfa286032f?w=600&auto=format&fit=crop&q=80',
     brand: 'Petosory Home',
     shopName: 'Paws & Whiskers Cầu Giấy',
+    ingredients: 'Gỗ thông ép tự nhiên, dây thừng sisal nguyên chất, nỉ nhung mềm',
+    variants: [
+      { id: 'v-ct-1', label: 'Màu Kem 3 tầng', sku: 'SKU-CATTREE-CREAM', price: 650000, stock: 9 },
+      { id: 'v-ct-2', label: 'Màu Xám ghi 3 tầng', sku: 'SKU-CATTREE-GRAY', price: 670000, stock: 6 },
+    ],
+    petAttributes: {
+      species: 'cat',
+      breed: 'Mọi giống mèo',
+      lifeStage: 'all',
+      healthTags: ['weight_control'],
+    },
+    batches: [],
+    isNearExpiryClearance: false,
     isHidden: false,
     isDeleted: false,
     moderationStatus: 'APPROVED',
+    pendingChanges: null,
+    reapprovalReason: null,
   },
   {
     id: 'prod-4',
+    sku: 'SKU-SOS-SHAMP',
     name: 'Sữa tắm SOS chuyên dụng làm mềm mượt lông chó mèo',
     category: 'hygiene',
     petType: 'both',
@@ -120,15 +226,35 @@ const SEED_PRODUCTS = [
     rating: 4.7,
     reviewCount: 215,
     stock: 80,
+    safetyStock: 15,
+    reservedStock: 0,
     image: 'https://images.unsplash.com/photo-1583337130417-3346a1be7dee?w=600&auto=format&fit=crop&q=80',
     brand: 'SOS',
     shopName: 'Petosory Flagship Store',
+    ingredients: 'Chiết xuất yến mạch, tinh dầu trà xanh, vitamin B5, dịu nhẹ không gây kích ứng da',
+    variants: [
+      { id: 'v-sos-1', label: 'Chai Xanh (Dưỡng lông) 530ml', sku: 'SKU-SOS-BLUE', price: 145000, stock: 45 },
+      { id: 'v-sos-2', label: 'Chai Đen (Kháng khuẩn) 530ml', sku: 'SKU-SOS-BLACK', price: 155000, stock: 35 },
+    ],
+    petAttributes: {
+      species: 'both',
+      breed: 'Poodle, Bichon, Mèo Ba Tư, Golden',
+      lifeStage: 'all',
+      healthTags: ['skin_coat'],
+    },
+    batches: [
+      { id: 'lot-sos-1', batchCode: 'LOT-SOS2610', expiryDate: addDaysIso(310), quantity: 80 },
+    ],
+    isNearExpiryClearance: false,
     isHidden: false,
     isDeleted: false,
     moderationStatus: 'APPROVED',
+    pendingChanges: null,
+    reapprovalReason: null,
   },
   {
     id: 'prod-5',
+    sku: 'SKU-NOURSE-21',
     name: 'Gel dinh dưỡng Nourse 21 tăng cân hồi sức cho chó mèo',
     category: 'health',
     petType: 'both',
@@ -137,15 +263,35 @@ const SEED_PRODUCTS = [
     rating: 4.9,
     reviewCount: 88,
     stock: 60,
+    safetyStock: 10,
+    reservedStock: 1,
     image: 'https://images.unsplash.com/photo-1535268647677-300dbf3d78d1?w=600&auto=format&fit=crop&q=80',
     brand: 'Nourse',
     shopName: 'Petosory Flagship Store',
+    ingredients: 'Vitamin A, D3, E, B1-B12, Taurine, Canxi hữu cơ, dầu gan cá tuyết tinh khiết',
+    variants: [
+      { id: 'v-nr-1', label: 'Tuýp 120g', sku: 'SKU-NOURSE-120G', price: 165000, stock: 60 },
+    ],
+    petAttributes: {
+      species: 'both',
+      breed: 'Mọi giống chó mèo',
+      lifeStage: 'all',
+      healthTags: ['pregnant', 'sensitive_stomach', 'weight_control'],
+    },
+    batches: [
+      { id: 'lot-nr-1', batchCode: 'LOT-NR2601', expiryDate: addDaysIso(18), quantity: 15 },
+      { id: 'lot-nr-2', batchCode: 'LOT-NR2608', expiryDate: addDaysIso(220), quantity: 45 },
+    ],
+    isNearExpiryClearance: false,
     isHidden: false,
     isDeleted: false,
     moderationStatus: 'APPROVED',
+    pendingChanges: null,
+    reapprovalReason: null,
   },
   {
     id: 'prod-6',
+    sku: 'SKU-BONE-TOY',
     name: 'Đồ chơi gặm nhấm hình xương cao su phát tiếng kêu',
     category: 'accessories',
     petType: 'dog',
@@ -154,15 +300,33 @@ const SEED_PRODUCTS = [
     rating: 4.6,
     reviewCount: 42,
     stock: 95,
+    safetyStock: 15,
+    reservedStock: 0,
     image: 'https://images.unsplash.com/photo-1576201836106-db1758fd1c97?w=600&auto=format&fit=crop&q=80',
     brand: 'PetToy',
     shopName: 'Petosory Flagship Store',
+    ingredients: 'Cao su thiên nhiên TPR an toàn thực phẩm, không BPA',
+    variants: [
+      { id: 'v-ty-1', label: 'Size S (Cún < 5kg)', sku: 'SKU-BONE-S', price: 49000, stock: 50 },
+      { id: 'v-ty-2', label: 'Size L (Cún > 5kg)', sku: 'SKU-BONE-L', price: 65000, stock: 45 },
+    ],
+    petAttributes: {
+      species: 'dog',
+      breed: 'Mọi giống chó',
+      lifeStage: 'baby',
+      healthTags: [],
+    },
+    batches: [],
+    isNearExpiryClearance: false,
     isHidden: false,
     isDeleted: false,
     moderationStatus: 'APPROVED',
+    pendingChanges: null,
+    reapprovalReason: null,
   },
   {
     id: 'prod-7',
+    sku: 'SKU-CATURE-6L',
     name: 'Cát vệ sinh đậu nành Cature Tofu hút mùi siêu nhanh 6L',
     category: 'hygiene',
     petType: 'cat',
@@ -171,15 +335,35 @@ const SEED_PRODUCTS = [
     rating: 4.8,
     reviewCount: 310,
     stock: 150,
+    safetyStock: 25,
+    reservedStock: 3,
     image: 'https://images.unsplash.com/photo-1514888286974-6c03e2ca1dba?w=600&auto=format&fit=crop&q=80',
     brand: 'Cature',
     shopName: 'Meow House Tây Hồ',
+    ingredients: '100% bã đậu phụ tự nhiên nguyên chất, tinh bột ngô thực phẩm, trà xanh khử mùi',
+    variants: [
+      { id: 'v-ctu-1', label: 'Hương Trà xanh 6L', sku: 'SKU-CATURE-TEA', price: 135000, stock: 80 },
+      { id: 'v-ctu-2', label: 'Hương Sữa nguyên bản 6L', sku: 'SKU-CATURE-MILK', price: 135000, stock: 70 },
+    ],
+    petAttributes: {
+      species: 'cat',
+      breed: 'Mọi giống mèo',
+      lifeStage: 'all',
+      healthTags: ['sterilized', 'sensitive_stomach'],
+    },
+    batches: [
+      { id: 'lot-cat-1', batchCode: 'LOT-CT2609', expiryDate: addDaysIso(290), quantity: 150 },
+    ],
+    isNearExpiryClearance: false,
     isHidden: false,
     isDeleted: false,
     moderationStatus: 'APPROVED',
+    pendingChanges: null,
+    reapprovalReason: null,
   },
   {
     id: 'prod-8',
+    sku: 'SKU-HARNESS-REF',
     name: 'Dây dắt kèm yếm ngực phản quang dạ quang an toàn ban đêm',
     category: 'accessories',
     petType: 'dog',
@@ -188,12 +372,30 @@ const SEED_PRODUCTS = [
     rating: 4.7,
     reviewCount: 77,
     stock: 50,
+    safetyStock: 10,
+    reservedStock: 0,
     image: 'https://images.unsplash.com/photo-1601758228041-f3b2795255f1?w=600&auto=format&fit=crop&q=80',
     brand: 'Petosory Safe',
     shopName: 'Petosory Flagship Store',
+    ingredients: 'Vải lưới tổ ong thoáng khí, sợi phản quang 3M, móc khóa hợp kim chống rỉ',
+    variants: [
+      { id: 'v-hr-1', label: 'Size S (< 5kg)', sku: 'SKU-HARNESS-S', price: 110000, stock: 20 },
+      { id: 'v-hr-2', label: 'Size M (5-12kg)', sku: 'SKU-HARNESS-M', price: 120000, stock: 20 },
+      { id: 'v-hr-3', label: 'Size L (> 12kg)', sku: 'SKU-HARNESS-L', price: 135000, stock: 10 },
+    ],
+    petAttributes: {
+      species: 'dog',
+      breed: 'Corgi, Shiba, Poodle, Golden Retriever',
+      lifeStage: 'adult',
+      healthTags: ['joint_care'],
+    },
+    batches: [],
+    isNearExpiryClearance: false,
     isHidden: false,
     isDeleted: false,
     moderationStatus: 'APPROVED',
+    pendingChanges: null,
+    reapprovalReason: null,
   },
 ];
 
@@ -202,6 +404,7 @@ const SEED_VOUCHERS = [
     id: 'vch-petosory20',
     code: 'PETOSORY20',
     title: 'Giảm 20.000₫ toàn sàn Petosory',
+    voucherCategory: 'shop',
     type: 'fixed',
     value: 20000,
     maxDiscount: 20000,
@@ -217,6 +420,7 @@ const SEED_VOUCHERS = [
     id: 'vch-freeship',
     code: 'FREESHIP',
     title: 'Miễn phí vận chuyển (tối đa 25.000₫)',
+    voucherCategory: 'shop',
     type: 'fixed',
     value: 25000,
     maxDiscount: 25000,
@@ -232,6 +436,7 @@ const SEED_VOUCHERS = [
     id: 'vch-petcare10',
     code: 'PETCARE10',
     title: 'Giảm 10% (tối đa 60.000₫) cho đơn từ 300K',
+    voucherCategory: 'shop',
     type: 'percent',
     value: 10,
     maxDiscount: 60000,
@@ -244,9 +449,42 @@ const SEED_VOUCHERS = [
     isActive: true,
   },
   {
+    id: 'vch-spabook15k',
+    code: 'SPABOOK15K',
+    title: 'Giảm 15.000₫ đặt lịch Spa / Thú y',
+    voucherCategory: 'booking',
+    type: 'fixed',
+    value: 15000,
+    maxDiscount: 15000,
+    minOrderValue: 100000,
+    usageLimit: 500,
+    usedCount: 0,
+    startsAt: '2025-01-01T00:00:00Z',
+    expiresAt: '2027-12-31T23:59:59Z',
+    assignedEmail: null,
+    isActive: true,
+  },
+  {
+    id: 'vch-vetcare10',
+    code: 'VETCARE10',
+    title: 'Giảm 10% (tối đa 40.000₫) đặt lịch khám & Spa',
+    voucherCategory: 'booking',
+    type: 'percent',
+    value: 10,
+    maxDiscount: 40000,
+    minOrderValue: 150000,
+    usageLimit: 300,
+    usedCount: 0,
+    startsAt: '2025-01-01T00:00:00Z',
+    expiresAt: '2027-12-31T23:59:59Z',
+    assignedEmail: null,
+    isActive: true,
+  },
+  {
     id: 'vch-expired',
     code: 'EXPIRED2025',
     title: 'Mã ưu đãi đã hết hạn',
+    voucherCategory: 'shop',
     type: 'fixed',
     value: 50000,
     maxDiscount: 50000,
@@ -262,6 +500,7 @@ const SEED_VOUCHERS = [
     id: 'vch-future',
     code: 'FUTURE2099',
     title: 'Mã ưu đãi chưa đến thời gian áp dụng',
+    voucherCategory: 'shop',
     type: 'fixed',
     value: 50000,
     maxDiscount: 50000,
@@ -277,6 +516,7 @@ const SEED_VOUCHERS = [
     id: 'vch-viponly',
     code: 'VIPONLY',
     title: 'Mã riêng dành cho tài khoản VIP',
+    voucherCategory: 'shop',
     type: 'fixed',
     value: 100000,
     maxDiscount: 100000,
@@ -292,6 +532,7 @@ const SEED_VOUCHERS = [
     id: 'vch-lastone',
     code: 'LASTONE',
     title: 'Mã Flash Sale chỉ còn 1 lượt cuối',
+    voucherCategory: 'shop',
     type: 'fixed',
     value: 30000,
     maxDiscount: 30000,
@@ -620,6 +861,7 @@ let supabaseHydrated = false;
 
 const mapDbRowToProduct = (row) => ({
   id: row.id,
+  sku: row.sku || undefined,
   name: row.name,
   category: row.category || 'food',
   petType: row.pet_type || 'all',
@@ -628,30 +870,56 @@ const mapDbRowToProduct = (row) => ({
   rating: Number(row.rating) || 5.0,
   reviewCount: Number(row.review_count) || 0,
   stock: Number.isFinite(Number(row.stock)) ? Number(row.stock) : 0,
+  safetyStock: Number.isFinite(Number(row.safety_stock)) ? Number(row.safety_stock) : undefined,
+  reservedStock: Number.isFinite(Number(row.reserved_stock)) ? Number(row.reserved_stock) : undefined,
   image:
     row.image_url ||
     'https://images.unsplash.com/photo-1589924691995-400dc9ecc119?w=600&auto=format&fit=crop&q=80',
   brand: row.brand || 'Petosory',
   shopName: row.shop_name || 'Petosory Flagship Store',
+  ingredients: row.ingredients ?? undefined,
+  variants: Array.isArray(row.variants) && row.variants.length > 0 ? row.variants : undefined,
+  petAttributes:
+    row.pet_attributes && typeof row.pet_attributes === 'object' && Object.keys(row.pet_attributes).length > 0
+      ? row.pet_attributes
+      : undefined,
+  batches: Array.isArray(row.batches) && row.batches.length > 0 ? row.batches : undefined,
+  isNearExpiryClearance:
+    row.is_near_expiry_clearance !== undefined ? Boolean(row.is_near_expiry_clearance) : undefined,
   isHidden: Boolean(row.is_hidden),
   isDeleted: false,
   moderationStatus: row.moderation_status || 'APPROVED',
+  violationReason: row.violation_reason || null,
+  pendingChanges: row.pending_changes || null,
+  reapprovalReason: row.reapproval_reason || null,
 });
 
 const mapProductToDbRow = (p) => ({
   id: p.id,
+  sku: p.sku || null,
   name: p.name,
   category: p.category || 'food',
   pet_type: p.petType || 'all',
   brand: p.brand || 'Petosory',
+  shop_name: p.shopName || 'Petosory Flagship Store',
   price: Number(p.price) || 0,
   original_price: p.originalPrice ? Number(p.originalPrice) : null,
   stock: Math.max(0, Math.floor(Number(p.stock) || 0)),
+  safety_stock: Math.max(0, Math.floor(Number(p.safetyStock ?? 10))),
+  reserved_stock: Math.max(0, Math.floor(Number(p.reservedStock ?? 0))),
   rating: Number(p.rating) || 5.0,
   review_count: Number(p.reviewCount) || 0,
   image_url: p.image || '',
+  ingredients: p.ingredients || '',
+  variants: Array.isArray(p.variants) ? p.variants : [],
+  pet_attributes: p.petAttributes || {},
+  batches: Array.isArray(p.batches) ? p.batches : [],
+  is_near_expiry_clearance: Boolean(p.isNearExpiryClearance),
   is_hidden: Boolean(p.isHidden),
   moderation_status: p.moderationStatus || 'APPROVED',
+  violation_reason: p.violationReason || null,
+  pending_changes: p.pendingChanges || null,
+  reapproval_reason: p.reapprovalReason || null,
   updated_at: new Date().toISOString(),
 });
 
@@ -733,23 +1001,682 @@ async function persistOrderToSupabase(order) {
   }
 }
 
+const formatIsoToVi = (iso) => {
+  if (!iso) return null;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return String(iso);
+  return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(
+    2,
+    '0'
+  )}/${d.getFullYear()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(
+    2,
+    '0'
+  )}`;
+};
+
+const toIsoOrNull = (val) => {
+  if (!val) return null;
+  const d = new Date(val);
+  return Number.isNaN(d.getTime()) ? new Date().toISOString() : d.toISOString();
+};
+
+const VALID_KYC_STATUSES = new Set(['UNVERIFIED', 'PENDING_REVIEW', 'APPROVED', 'REJECTED', 'SUSPENDED']);
+const VALID_TRUST_BADGES = new Set(['NONE', 'VERIFIED', 'OFFICIAL_MALL']);
+const VALID_ACTOR_TYPES = new Set(['SHOP_OWNER', 'SUB_ACCOUNT', 'ADMIN']);
+
+const mapShopProfileToDbRow = (shop) => {
+  const kycStatus = VALID_KYC_STATUSES.has(shop.kyc?.status) ? shop.kyc.status : 'UNVERIFIED';
+  const trustBadge = VALID_TRUST_BADGES.has(shop.kyc?.badge) ? shop.kyc.badge : 'NONE';
+  return {
+    id: shop.id,
+    owner_email: shop.ownerEmail || 'shop@petosory.vn',
+    shop_name: shop.shopName || 'Petosory Shop',
+    kyc_status: kycStatus,
+    trust_badge: trustBadge,
+    kyc_payload: shop.kyc || {},
+    decoration_payload: shop.decoration || {},
+    operations_payload: shop.operations || {},
+    hidden_from_search: Boolean(shop.operations?.vacationMode?.hiddenFromSearchByAdmin),
+    updated_at: new Date().toISOString(),
+  };
+};
+
+const mapDbRowsToShopProfile = (row, warehouses = [], subAccounts = [], auditLogs = []) => {
+  const kycPayload = row.kyc_payload && typeof row.kyc_payload === 'object' ? row.kyc_payload : {};
+  const opsPayload =
+    row.operations_payload && typeof row.operations_payload === 'object' ? row.operations_payload : {};
+  const vacPayload =
+    opsPayload.vacationMode && typeof opsPayload.vacationMode === 'object'
+      ? opsPayload.vacationMode
+      : {};
+  return {
+    id: row.id,
+    ownerEmail: row.owner_email,
+    shopName: row.shop_name,
+    kyc: {
+      ...kycPayload,
+      status: row.kyc_status || kycPayload.status || 'UNVERIFIED',
+      badge: row.trust_badge || kycPayload.badge || 'NONE',
+    },
+    decoration:
+      row.decoration_payload && typeof row.decoration_payload === 'object'
+        ? row.decoration_payload
+        : { customCategories: [], featuredBanners: [], policyWarnings: [] },
+    warehouses: warehouses.map((w) => ({
+      id: w.id,
+      name: w.name,
+      address: w.address,
+      district: w.district || 'Quận Đống Đa',
+      city: w.city || 'Hà Nội',
+      contactName: w.contact_name || '',
+      contactPhone: w.contact_phone || '',
+      lat: Number(w.lat) || 21.0172,
+      lng: Number(w.lng) || 105.8224,
+      isDefault: Boolean(w.is_default),
+      carrierSyncStatus: w.carrier_sync_status === 'SYNCED' ? 'SYNCED' : 'PENDING_SYNC',
+      syncedCarriers: Array.isArray(w.synced_carriers) ? w.synced_carriers : [],
+      carrierSyncedAt: w.carrier_synced_at ? formatIsoToVi(w.carrier_synced_at) : null,
+    })),
+    operations: {
+      openTime: opsPayload.openTime || '08:00',
+      closeTime: opsPayload.closeTime || '21:00',
+      workingDays: Array.isArray(opsPayload.workingDays)
+        ? opsPayload.workingDays
+        : ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'],
+      vacationMode: {
+        enabled: Boolean(vacPayload.enabled),
+        startDate: vacPayload.startDate || '',
+        endDate: vacPayload.endDate || '',
+        reason: vacPayload.reason || '',
+        enabledAt: vacPayload.enabledAt || null,
+        daysOnVacation: Number(vacPayload.daysOnVacation) || 0,
+        hiddenFromSearchByAdmin: Boolean(row.hidden_from_search ?? vacPayload.hiddenFromSearchByAdmin),
+      },
+    },
+    subAccounts: subAccounts.map((s) => ({
+      id: s.id,
+      fullName: s.full_name,
+      email: s.email,
+      phone: s.phone || '',
+      staffRole: s.staff_role || 'PACKER',
+      isActive: s.is_active !== false,
+      createdAt: formatIsoToVi(s.created_at) || '',
+    })),
+    auditLogs: auditLogs.map((a) => ({
+      id: a.id,
+      actorType: a.actor_type || 'SHOP_OWNER',
+      actorName: a.actor_name || 'Hệ thống',
+      actorEmail: a.actor_email || '',
+      actorRole: a.actor_role || 'SHOP_OWNER',
+      action: a.action,
+      module: a.module,
+      detail: a.detail,
+      createdAt: formatIsoToVi(a.created_at) || '',
+    })),
+  };
+};
+
+let shopPersistChain = Promise.resolve();
+
+function persistShopProfileToSupabase(shop, latestAuditEntry = null, { syncAllAudits = false } = {}) {
+  if (!supabase || sandboxMode || !shop?.id) return Promise.resolve();
+  const snapshot = structuredClone(shop);
+  const auditSnapshot = latestAuditEntry ? structuredClone(latestAuditEntry) : null;
+
+  const task = async () => {
+    try {
+      const { error: profErr } = await supabase
+        .from('shop_profiles')
+        .upsert(mapShopProfileToDbRow(snapshot), { onConflict: 'id' });
+      if (profErr) {
+        console.warn('[Supabase shop_profiles upsert warning]:', profErr.message);
+        return;
+      }
+
+      // Sync shop_warehouses (upsert current + remove deleted rows)
+      const whRows = (snapshot.warehouses || []).map((w) => ({
+        id: w.id,
+        shop_id: snapshot.id,
+        name: w.name,
+        address: w.address,
+        district: w.district || 'Quận Đống Đa',
+        city: w.city || 'Hà Nội',
+        contact_name: w.contactName || '',
+        contact_phone: w.contactPhone || '',
+        lat: Number(w.lat) || 21.0172,
+        lng: Number(w.lng) || 105.8224,
+        is_default: Boolean(w.isDefault),
+        carrier_sync_status: w.carrierSyncStatus === 'SYNCED' ? 'SYNCED' : 'PENDING_SYNC',
+        synced_carriers: Array.isArray(w.syncedCarriers) ? w.syncedCarriers : [],
+        carrier_synced_at: w.carrierSyncStatus === 'SYNCED' ? toIsoOrNull(w.carrierSyncedAt) : null,
+        updated_at: new Date().toISOString(),
+      }));
+      if (whRows.length > 0) {
+        const { error: whErr } = await supabase
+          .from('shop_warehouses')
+          .upsert(whRows, { onConflict: 'id' });
+        if (whErr) console.warn('[Supabase shop_warehouses upsert warning]:', whErr.message);
+      }
+      const { data: existingWh } = await supabase
+        .from('shop_warehouses')
+        .select('id')
+        .eq('shop_id', snapshot.id);
+      if (Array.isArray(existingWh)) {
+        const keepWhIds = new Set(whRows.map((w) => w.id));
+        const removedWhIds = existingWh.map((r) => r.id).filter((id) => !keepWhIds.has(id));
+        if (removedWhIds.length > 0) {
+          await supabase.from('shop_warehouses').delete().in('id', removedWhIds);
+        }
+      }
+
+      // Sync shop_sub_accounts (upsert current + remove deleted rows)
+      const subRows = (snapshot.subAccounts || []).map((s) => ({
+        id: s.id,
+        shop_id: snapshot.id,
+        full_name: s.fullName,
+        email: s.email,
+        phone: s.phone || '',
+        staff_role: SUB_ACCOUNT_ROLES[s.staffRole] ? s.staffRole : 'PACKER',
+        permissions: SUB_ACCOUNT_ROLES[s.staffRole]?.allowedTabs || ['orders'],
+        is_active: s.isActive !== false,
+      }));
+      if (subRows.length > 0) {
+        const { error: subErr } = await supabase
+          .from('shop_sub_accounts')
+          .upsert(subRows, { onConflict: 'id' });
+        if (subErr) console.warn('[Supabase shop_sub_accounts upsert warning]:', subErr.message);
+      }
+      const { data: existingSubs } = await supabase
+        .from('shop_sub_accounts')
+        .select('id')
+        .eq('shop_id', snapshot.id);
+      if (Array.isArray(existingSubs)) {
+        const keepSubIds = new Set(subRows.map((s) => s.id));
+        const removedSubIds = existingSubs.map((r) => r.id).filter((id) => !keepSubIds.has(id));
+        if (removedSubIds.length > 0) {
+          await supabase.from('shop_sub_accounts').delete().in('id', removedSubIds);
+        }
+      }
+
+      // Persist latest audit entry (or full seed trail on initial seed)
+      const auditsToWrite = syncAllAudits
+        ? snapshot.auditLogs || []
+        : auditSnapshot
+        ? [auditSnapshot]
+        : [];
+      if (auditsToWrite.length > 0) {
+        const auditRows = auditsToWrite.map((a) => ({
+          id: a.id,
+          shop_id: snapshot.id,
+          actor_type: VALID_ACTOR_TYPES.has(a.actorType) ? a.actorType : 'SHOP_OWNER',
+          actor_name: a.actorName || 'Hệ thống',
+          actor_email: a.actorEmail || '',
+          actor_role: a.actorRole || 'SHOP_OWNER',
+          action: a.action || 'SHOP_ACTION',
+          module: a.module || 'Vận hành',
+          detail: a.detail || '',
+        }));
+        const { error: audErr } = await supabase
+          .from('shop_audit_logs')
+          .upsert(auditRows, { onConflict: 'id' });
+        if (audErr) console.warn('[Supabase shop_audit_logs upsert warning]:', audErr.message);
+      }
+    } catch (err) {
+      console.warn('[Supabase shop_profiles persist skipped]:', err?.message || err);
+    }
+  };
+
+  shopPersistChain = shopPersistChain.then(task, task);
+  return shopPersistChain;
+}
+
+async function persistCatalogConfigToSupabase(config) {
+  if (!supabase || sandboxMode || !config) return;
+  try {
+    const { error } = await supabase.from('catalog_governance_config').upsert(
+      {
+        id: 'default',
+        near_expiry_threshold_days: Number(config.nearExpiryThresholdDays) || DEFAULT_NEAR_EXPIRY_DAYS,
+        banned_keywords: Array.isArray(config.bannedKeywords) ? config.bannedKeywords : DEFAULT_BANNED_KEYWORDS,
+        master_brands: Array.isArray(config.masterBrands) ? config.masterBrands : DEFAULT_MASTER_BRANDS,
+        master_attributes: {
+          petSpecies: config.petSpecies || PET_SPECIES,
+          lifeStages: config.lifeStages || PET_LIFE_STAGES,
+          healthTags: config.healthTags || PET_HEALTH_TAGS,
+          csvTemplateColumns: config.csvTemplateColumns || CSV_TEMPLATE_COLUMNS,
+        },
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'id' }
+    );
+    if (error) console.warn('[Supabase catalog_governance_config upsert warning]:', error.message);
+  } catch (err) {
+    console.warn('[Supabase catalog_governance_config skipped]:', err?.message || err);
+  }
+}
+
+async function persistProposalToSupabase(proposal) {
+  if (!supabase || sandboxMode || !proposal?.id) return;
+  try {
+    const { error } = await supabase.from('catalog_proposals').upsert(
+      {
+        id: proposal.id,
+        proposal_type: proposal.proposalType,
+        proposed_name: proposal.proposedName,
+        proposed_slug: proposal.proposedSlug || null,
+        shop_id: proposal.shopId || null,
+        shop_name: proposal.shopName || 'Petosory Flagship Store',
+        owner_email: proposal.ownerEmail || null,
+        description: proposal.description || '',
+        proof_url: proposal.proofUrl || '',
+        status: proposal.status || 'PENDING',
+        admin_note: proposal.adminNote || null,
+        reviewed_by: proposal.reviewedBy || null,
+        reviewed_at: proposal.reviewedAt ? toIsoOrNull(proposal.reviewedAt) : null,
+      },
+      { onConflict: 'id' }
+    );
+    if (error) console.warn('[Supabase catalog_proposals upsert warning]:', error.message);
+  } catch (err) {
+    console.warn('[Supabase catalog_proposals skipped]:', err?.message || err);
+  }
+}
+
+async function persistPenaltyToSupabase(penalty) {
+  if (!supabase || sandboxMode || !penalty?.id) return;
+  try {
+    const { error } = await supabase.from('shop_operational_penalties').upsert(
+      {
+        id: penalty.id,
+        shop_id: penalty.shopId,
+        shop_name: penalty.shopName,
+        points_deducted: Number(penalty.pointsDeducted) || 5,
+        reason: penalty.reason,
+        order_id: penalty.orderId || null,
+        issued_by: penalty.issuedBy || 'Quản trị viên Petosory',
+      },
+      { onConflict: 'id' }
+    );
+    if (error) console.warn('[Supabase shop_operational_penalties upsert warning]:', error.message);
+  } catch (err) {
+    console.warn('[Supabase shop_operational_penalties skipped]:', err?.message || err);
+  }
+}
+
+async function persistFulfillmentConfigToSupabase(slaConfig, platformCarriers) {
+  if (!supabase || sandboxMode) return;
+  try {
+    const { error } = await supabase.from('fulfillment_governance_config').upsert(
+      {
+        id: 'default',
+        sla_confirm_hours: Number(slaConfig?.confirmHours) || 24,
+        sla_handover_hours: Number(slaConfig?.handoverHours) || 48,
+        sla_late_penalty_points: Number(slaConfig?.latePenaltyPoints) || 5,
+        autoship_lead_days: Number(slaConfig?.autoshipLeadDays) || 3,
+        platform_carriers: Array.isArray(platformCarriers) ? platformCarriers : DEFAULT_PLATFORM_CARRIERS,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'id' }
+    );
+    if (error) console.warn('[Supabase fulfillment_governance_config warning]:', error.message);
+  } catch (err) {
+    console.warn('[Supabase fulfillment_governance_config skipped]:', err?.message || err);
+  }
+}
+
+async function persistShopShippingConfigToSupabase(cfg) {
+  if (!supabase || sandboxMode || !cfg?.shopId) return;
+  try {
+    const { error } = await supabase.from('shop_shipping_configs').upsert(
+      {
+        shop_id: cfg.shopId,
+        shop_name: cfg.shopName,
+        enabled_carriers: Array.isArray(cfg.enabledCarriers) ? cfg.enabledCarriers : ['ghn', 'self_express'],
+        express_2h_enabled: Boolean(cfg.express2hEnabled),
+        express_2h_fee: Number(cfg.express2hFee) || 35000,
+        heavy_threshold_kg: Number(cfg.heavyThresholdKg) || 10,
+        bulky_surcharge: Number(cfg.bulkySurcharge) || 20000,
+        default_length_cm: Number(cfg.defaultLengthCm) || 35,
+        default_width_cm: Number(cfg.defaultWidthCm) || 25,
+        default_height_cm: Number(cfg.defaultHeightCm) || 20,
+        default_weight_kg: Number(cfg.defaultWeightKg) || 2.5,
+        self_arrange_note: cfg.selfArrangeNote || '',
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'shop_id' }
+    );
+    if (error) console.warn('[Supabase shop_shipping_configs warning]:', error.message);
+  } catch (err) {
+    console.warn('[Supabase shop_shipping_configs skipped]:', err?.message || err);
+  }
+}
+
+async function persistAutoshipToSupabase(sub) {
+  if (!supabase || sandboxMode || !sub?.id) return;
+  try {
+    const { error } = await supabase.from('autoship_subscriptions').upsert(
+      {
+        id: sub.id,
+        customer_email: sub.customerEmail,
+        customer_name: sub.customerName,
+        customer_phone: sub.customerPhone || '',
+        shipping_address: sub.shippingAddress || '',
+        shop_id: sub.shopId || 'shop-flagship',
+        shop_name: sub.shopName || 'Petosory Flagship Store',
+        product_id: sub.productId,
+        product_name: sub.productName,
+        product_image: sub.productImage || '',
+        variant_label: sub.variantLabel || null,
+        unit_price: Number(sub.unitPrice) || 0,
+        discount_percent: Number(sub.discountPercent) || 5,
+        quantity: Number(sub.quantity) || 1,
+        interval_days: Number(sub.intervalDays) || 30,
+        next_delivery_date: sub.nextDeliveryDate,
+        status: sub.status || 'ACTIVE',
+        payment_method: sub.paymentMethod || 'VNPAY',
+        payment_reminder_sent_at: sub.paymentReminderSentAt ? toIsoOrNull(sub.paymentReminderSentAt) : null,
+        last_order_id: sub.lastOrderId || null,
+        last_dispatched_at: sub.lastDispatchedAt ? toIsoOrNull(sub.lastDispatchedAt) : null,
+      },
+      { onConflict: 'id' }
+    );
+    if (error) console.warn('[Supabase autoship_subscriptions warning]:', error.message);
+  } catch (err) {
+    console.warn('[Supabase autoship_subscriptions skipped]:', err?.message || err);
+  }
+}
+
+async function persistWeightDisputeToSupabase(wd) {
+  if (!supabase || sandboxMode || !wd?.id) return;
+  try {
+    const { error } = await supabase.from('shipping_weight_disputes').upsert(
+      {
+        id: wd.id,
+        order_id: wd.orderId,
+        shop_id: wd.shopId,
+        shop_name: wd.shopName,
+        carrier_name: wd.carrierName,
+        tracking_code: wd.trackingCode || '',
+        declared_weight_kg: Number(wd.declaredWeightKg) || 0,
+        carrier_weight_kg: Number(wd.carrierWeightKg) || 0,
+        extra_fee_vnd: Number(wd.extraFeeVnd) || 0,
+        shop_evidence_note: wd.shopEvidenceNote || '',
+        status: wd.status || 'OPEN',
+        admin_resolution_note: wd.adminResolutionNote || null,
+        resolved_by: wd.resolvedBy || null,
+        resolved_at: wd.resolvedAt ? toIsoOrNull(wd.resolvedAt) : null,
+      },
+      { onConflict: 'id' }
+    );
+    if (error) console.warn('[Supabase shipping_weight_disputes warning]:', error.message);
+  } catch (err) {
+    console.warn('[Supabase shipping_weight_disputes skipped]:', err?.message || err);
+  }
+}
+
+async function persistArbitrationCaseToSupabase(c) {
+  if (!supabase || sandboxMode || !c?.id) return;
+  try {
+    const { error } = await supabase.from('dispute_arbitration_cases').upsert(
+      {
+        id: c.id,
+        order_id: c.orderId,
+        return_id: c.returnId || null,
+        shop_id: c.shopId,
+        shop_name: c.shopName,
+        customer_email: c.customerEmail,
+        customer_name: c.customerName,
+        order_amount: Number(c.orderAmount) || 0,
+        customer_claim_reason: c.customerClaimReason || '',
+        customer_unboxing_video: c.customerUnboxingVideo || null,
+        shop_counter_reason: c.shopCounterReason || '',
+        shop_packing_video: c.shopPackingVideo || null,
+        evidence_requested_at: c.evidenceRequestedAt ? toIsoOrNull(c.evidenceRequestedAt) : null,
+        evidence_request_note: c.evidenceRequestNote || null,
+        status: c.status || 'PENDING_ARBITRATION',
+        verdict: c.verdict || null,
+        verdict_note: c.verdictNote || null,
+        resolved_by: c.resolvedBy || null,
+        resolved_at: c.resolvedAt ? toIsoOrNull(c.resolvedAt) : null,
+      },
+      { onConflict: 'id' }
+    );
+    if (error) console.warn('[Supabase dispute_arbitration_cases warning]:', error.message);
+  } catch (err) {
+    console.warn('[Supabase dispute_arbitration_cases skipped]:', err?.message || err);
+  }
+}
+
+// ==================== FEATURE #4: SELLER FINANCE & ESCROW SUPABASE PERSISTENCE ====================
+async function persistFinanceConfigToSupabase(cfg) {
+  if (!supabase || sandboxMode || !cfg) return;
+  try {
+    await supabase.from('seller_finance_config').upsert(
+      {
+        id: 'default',
+        escrow_hold_days: Number(cfg.escrowHoldDays) || 7,
+        auto_payout_limit_vnd: Number(cfg.autoPayoutLimitVnd) || 5000000,
+        min_withdrawal_vnd: Number(cfg.minWithdrawalVnd) || 100000,
+        vat_rate_percent: Number(cfg.vatRatePercent) || 10,
+        category_commissions: cfg.categoryCommissions || {},
+        payment_gateway_fees: cfg.paymentGatewayFees || {},
+        promo_service_fee_percent: Number(cfg.promoServiceFeePercent) || 1.5,
+        shop_commission_overrides: cfg.shopCommissionOverrides || {},
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip if table not yet created
+  }
+}
+
+async function persistSellerWalletToSupabase(w) {
+  if (!supabase || sandboxMode || !w?.shopId) return;
+  try {
+    await supabase.from('seller_wallets').upsert(
+      {
+        shop_id: w.shopId,
+        shop_name: w.shopName,
+        pending_balance: Number(w.pendingBalance) || 0,
+        available_balance: Number(w.availableBalance) || 0,
+        total_withdrawn: Number(w.totalWithdrawn) || 0,
+        total_platform_fees: Number(w.totalPlatformFees) || 0,
+        is_frozen: Boolean(w.isFrozen),
+        frozen_reason: w.frozenReason || null,
+        frozen_by: w.frozenBy || null,
+        frozen_at: w.frozenAt ? toIsoOrNull(w.frozenAt) : null,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'shop_id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+async function persistEscrowEntryToSupabase(e) {
+  if (!supabase || sandboxMode || !e?.id) return;
+  try {
+    await supabase.from('seller_escrow_entries').upsert(
+      {
+        id: e.id,
+        order_id: e.orderId,
+        shop_id: e.shopId,
+        shop_name: e.shopName,
+        category: e.category || 'food',
+        payment_method: e.paymentMethod || 'VNPAY',
+        gross_amount: Number(e.grossAmount) || 0,
+        commission_rate: Number(e.commissionRate) || 5,
+        commission_fee: Number(e.commissionFee) || 0,
+        payment_fee_rate: Number(e.paymentFeeRate) || 1.8,
+        payment_fee: Number(e.paymentFee) || 0,
+        promo_service_fee: Number(e.promoServiceFee) || 0,
+        shipping_diff_fee: Number(e.shippingDiffFee) || 0,
+        penalty_fee: Number(e.penaltyFee) || 0,
+        total_fees: Number(e.totalFees) || 0,
+        net_payout: Number(e.netPayout) || 0,
+        status: e.status || 'HOLDING',
+        delivered_at: e.deliveredAt || null,
+        release_at: e.releaseAt || null,
+        released_at: e.releasedAt ? toIsoOrNull(e.releasedAt) : null,
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+async function persistWalletLedgerToSupabase(l) {
+  if (!supabase || sandboxMode || !l?.id) return;
+  try {
+    await supabase.from('seller_wallet_ledger').upsert(
+      {
+        id: l.id,
+        shop_id: l.shopId,
+        shop_name: l.shopName,
+        order_id: l.orderId || null,
+        entry_type: l.entryType,
+        bucket: l.bucket || 'AVAILABLE',
+        amount: Number(l.amount) || 0,
+        balance_after: Number(l.balanceAfter) || 0,
+        description: l.description || '',
+        actor: l.actor || null,
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+async function persistWithdrawalToSupabase(wd) {
+  if (!supabase || sandboxMode || !wd?.id) return;
+  try {
+    await supabase.from('seller_withdrawals').upsert(
+      {
+        id: wd.id,
+        shop_id: wd.shopId,
+        shop_name: wd.shopName,
+        amount: Number(wd.amount) || 0,
+        bank_name: wd.bankName,
+        account_number: wd.accountNumber,
+        account_holder: wd.accountHolder,
+        status: wd.status,
+        requires_admin_approval: Boolean(wd.requiresAdminApproval),
+        bank_ref_code: wd.bankRefCode || null,
+        admin_note: wd.adminNote || null,
+        failure_reason: wd.failureReason || null,
+        processed_by: wd.processedBy || null,
+        processed_at: wd.processedAt ? toIsoOrNull(wd.processedAt) : null,
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+async function persistVatInvoiceToSupabase(inv) {
+  if (!supabase || sandboxMode || !inv?.id) return;
+  try {
+    await supabase.from('seller_vat_invoices').upsert(
+      {
+        id: inv.id,
+        invoice_number: inv.invoiceNumber,
+        shop_id: inv.shopId,
+        shop_name: inv.shopName,
+        legal_entity_name: inv.legalEntityName || null,
+        tax_code: inv.taxCode || null,
+        billing_period: inv.billingPeriod,
+        order_count: Number(inv.orderCount) || 0,
+        total_commission_fee: Number(inv.totalCommissionFee) || 0,
+        total_payment_fee: Number(inv.totalPaymentFee) || 0,
+        total_promo_fee: Number(inv.totalPromoFee) || 0,
+        total_other_fee: Number(inv.totalOtherFee) || 0,
+        subtotal_fee: Number(inv.subtotalFee) || 0,
+        vat_rate: Number(inv.vatRate) || 10,
+        vat_amount: Number(inv.vatAmount) || 0,
+        total_invoice_amount: Number(inv.totalInvoiceAmount) || 0,
+        status: inv.status || 'ISSUED',
+        issued_by: inv.issuedBy || null,
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+async function persistShippingClaimToSupabase(cl) {
+  if (!supabase || sandboxMode || !cl?.id) return;
+  try {
+    await supabase.from('shipping_compensation_claims').upsert(
+      {
+        id: cl.id,
+        order_id: cl.orderId,
+        shop_id: cl.shopId,
+        shop_name: cl.shopName,
+        carrier_name: cl.carrierName,
+        tracking_code: cl.trackingCode || null,
+        claim_type: cl.claimType || 'DAMAGED_IN_TRANSIT',
+        claimed_amount: Number(cl.claimedAmount) || 0,
+        approved_amount: Number(cl.approvedAmount) || 0,
+        description: cl.description || '',
+        evidence_file: cl.evidenceFile || null,
+        status: cl.status || 'OPEN',
+        admin_note: cl.adminNote || null,
+        resolved_by: cl.resolvedBy || null,
+        resolved_at: cl.resolvedAt ? toIsoOrNull(cl.resolvedAt) : null,
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+const stripUndefined = (obj) => {
+  const out = {};
+  Object.entries(obj || {}).forEach(([k, v]) => {
+    if (v !== undefined) out[k] = v;
+  });
+  return out;
+};
+
 async function hydrateFromSupabase() {
   if (!supabase) return;
   try {
-    const [{ data: prodRows, error: prodErr }, { data: ordRows, error: ordErr }] =
-      await Promise.all([
-        supabase.from('products').select('*'),
-        supabase.from('orders').select('*').order('created_at', { ascending: false }),
-      ]);
+    const [
+      { data: prodRows, error: prodErr },
+      { data: ordRows, error: ordErr },
+      { data: shopRows, error: shopErr },
+      { data: whRows, error: whErr },
+      { data: subRows, error: subErr },
+      { data: audRows, error: audErr },
+      { data: cfgRows, error: cfgErr },
+      { data: propRows, error: propErr },
+      { data: penRows, error: penErr },
+    ] = await Promise.all([
+      supabase.from('products').select('*'),
+      supabase.from('orders').select('*').order('created_at', { ascending: false }),
+      supabase.from('shop_profiles').select('*'),
+      supabase.from('shop_warehouses').select('*'),
+      supabase.from('shop_sub_accounts').select('*').order('created_at', { ascending: false }),
+      supabase.from('shop_audit_logs').select('*').order('created_at', { ascending: false }),
+      supabase.from('catalog_governance_config').select('*').eq('id', 'default'),
+      supabase.from('catalog_proposals').select('*').order('created_at', { ascending: false }),
+      supabase.from('shop_operational_penalties').select('*').order('created_at', { ascending: false }),
+    ]);
 
     if (!prodErr && Array.isArray(prodRows)) {
       if (prodRows.length > 0) {
         prodRows.forEach((row) => {
           const prev = state.products.get(row.id) || {};
-          state.products.set(row.id, { ...prev, ...mapDbRowToProduct(row) });
+          state.products.set(row.id, { ...prev, ...stripUndefined(mapDbRowToProduct(row)) });
         });
       } else {
-        // Auto-seed initial products into public.products if table exists & is empty
         await Promise.all(
           Array.from(state.products.values()).map((p) => persistProductToSupabase(p))
         );
@@ -771,9 +1698,433 @@ async function hydrateFromSupabase() {
       console.warn('[Supabase orders load warning]:', ordErr.message);
     }
 
+    if (!shopErr && Array.isArray(shopRows)) {
+      if (shopRows.length > 0) {
+        const whByShop = new Map();
+        (!whErr && Array.isArray(whRows) ? whRows : []).forEach((w) => {
+          if (!whByShop.has(w.shop_id)) whByShop.set(w.shop_id, []);
+          whByShop.get(w.shop_id).push(w);
+        });
+        const subByShop = new Map();
+        (!subErr && Array.isArray(subRows) ? subRows : []).forEach((s) => {
+          if (!subByShop.has(s.shop_id)) subByShop.set(s.shop_id, []);
+          subByShop.get(s.shop_id).push(s);
+        });
+        const audByShop = new Map();
+        (!audErr && Array.isArray(audRows) ? audRows : []).forEach((a) => {
+          if (!audByShop.has(a.shop_id)) audByShop.set(a.shop_id, []);
+          audByShop.get(a.shop_id).push(a);
+        });
+        state.shopProfiles.clear();
+        shopRows.forEach((row) => {
+          state.shopProfiles.set(
+            row.id,
+            mapDbRowsToShopProfile(
+              row,
+              whByShop.get(row.id) || [],
+              subByShop.get(row.id) || [],
+              audByShop.get(row.id) || []
+            )
+          );
+        });
+      } else {
+        for (const seedShop of state.shopProfiles.values()) {
+          await persistShopProfileToSupabase(seedShop, null, { syncAllAudits: true });
+        }
+      }
+      supabaseHydrated = true;
+    } else if (shopErr) {
+      console.warn('[Supabase shop_profiles load warning]:', shopErr.message);
+    }
+
+    if (!cfgErr && Array.isArray(cfgRows)) {
+      if (cfgRows.length > 0) {
+        const c = cfgRows[0];
+        state.catalogConfig = {
+          ...state.catalogConfig,
+          nearExpiryThresholdDays: Number(c.near_expiry_threshold_days) || DEFAULT_NEAR_EXPIRY_DAYS,
+          bannedKeywords: Array.isArray(c.banned_keywords) && c.banned_keywords.length > 0
+            ? c.banned_keywords
+            : state.catalogConfig.bannedKeywords,
+          masterBrands: Array.isArray(c.master_brands) && c.master_brands.length > 0
+            ? c.master_brands
+            : state.catalogConfig.masterBrands,
+        };
+      } else {
+        await persistCatalogConfigToSupabase(state.catalogConfig);
+      }
+    }
+
+    if (!propErr && Array.isArray(propRows)) {
+      if (propRows.length > 0) {
+        state.catalogProposals = propRows.map((p) => ({
+          id: p.id,
+          proposalType: p.proposal_type,
+          proposedName: p.proposed_name,
+          proposedSlug: p.proposed_slug || '',
+          shopId: p.shop_id || '',
+          shopName: p.shop_name,
+          ownerEmail: p.owner_email || '',
+          description: p.description || '',
+          proofUrl: p.proof_url || '',
+          status: p.status || 'PENDING',
+          adminNote: p.admin_note || null,
+          reviewedBy: p.reviewed_by || null,
+          reviewedAt: p.reviewed_at ? formatIsoToVi(p.reviewed_at) : null,
+          createdAt: formatIsoToVi(p.created_at) || '',
+        }));
+      } else {
+        for (const p of state.catalogProposals) {
+          await persistProposalToSupabase(p);
+        }
+      }
+    }
+
+    if (!penErr && Array.isArray(penRows)) {
+      if (penRows.length > 0) {
+        state.operationalPenalties = penRows.map((p) => ({
+          id: p.id,
+          shopId: p.shop_id,
+          shopName: p.shop_name,
+          pointsDeducted: Number(p.points_deducted) || 5,
+          reason: p.reason,
+          orderId: p.order_id || null,
+          issuedBy: p.issued_by || 'Quản trị viên Petosory',
+          createdAt: formatIsoToVi(p.created_at) || '',
+        }));
+      } else {
+        for (const pen of state.operationalPenalties) {
+          await persistPenaltyToSupabase(pen);
+        }
+      }
+    }
+
     console.log(
-      `[Petosory Checkout API] Supabase hydrated: ${state.products.size} products, ${state.orders.size} orders`
+      `[Petosory Checkout API] Supabase hydrated: ${state.products.size} products, ${state.orders.size} orders, ${state.shopProfiles.size} shop_profiles`
     );
+
+    // Hydrate Feature #3 tables cleanly (skipped gracefully if supabase_fulfillment_governance.sql not yet run)
+    const [
+      { data: fulCfgRows, error: fulCfgErr },
+      { data: shipCfgRows, error: shipCfgErr },
+      { data: asRows, error: asErr },
+      { data: wdRows, error: wdErr },
+      { data: arbRows, error: arbErr },
+    ] = await Promise.all([
+      supabase.from('fulfillment_governance_config').select('*').eq('id', 'default'),
+      supabase.from('shop_shipping_configs').select('*'),
+      supabase.from('autoship_subscriptions').select('*').order('created_at', { ascending: false }),
+      supabase.from('shipping_weight_disputes').select('*').order('created_at', { ascending: false }),
+      supabase.from('dispute_arbitration_cases').select('*').order('created_at', { ascending: false }),
+    ]);
+
+    if (!fulCfgErr && Array.isArray(fulCfgRows)) {
+      if (fulCfgRows.length > 0) {
+        const fc = fulCfgRows[0];
+        state.slaConfig = {
+          confirmHours: Number(fc.sla_confirm_hours) || 24,
+          handoverHours: Number(fc.sla_handover_hours) || 48,
+          latePenaltyPoints: Number(fc.sla_late_penalty_points) || 5,
+          autoshipLeadDays: Number(fc.autoship_lead_days) || 3,
+        };
+        if (Array.isArray(fc.platform_carriers) && fc.platform_carriers.length > 0) {
+          state.platformCarriers = fc.platform_carriers;
+        }
+      } else {
+        await persistFulfillmentConfigToSupabase(state.slaConfig, state.platformCarriers);
+      }
+    }
+
+    if (!shipCfgErr && Array.isArray(shipCfgRows)) {
+      if (shipCfgRows.length > 0) {
+        state.shopShippingConfigs.clear();
+        shipCfgRows.forEach((r) => {
+          state.shopShippingConfigs.set(r.shop_id, {
+            shopId: r.shop_id,
+            shopName: r.shop_name,
+            enabledCarriers: Array.isArray(r.enabled_carriers) ? r.enabled_carriers : ['ghn', 'self_express'],
+            express2hEnabled: Boolean(r.express_2h_enabled),
+            express2hFee: Number(r.express_2h_fee) || 35000,
+            heavyThresholdKg: Number(r.heavy_threshold_kg) || 10,
+            bulkySurcharge: Number(r.bulky_surcharge) || 20000,
+            defaultLengthCm: Number(r.default_length_cm) || 35,
+            defaultWidthCm: Number(r.default_width_cm) || 25,
+            defaultHeightCm: Number(r.default_height_cm) || 20,
+            defaultWeightKg: Number(r.default_weight_kg) || 2.5,
+            selfArrangeNote: r.self_arrange_note || '',
+          });
+        });
+      } else {
+        for (const cfg of state.shopShippingConfigs.values()) {
+          await persistShopShippingConfigToSupabase(cfg);
+        }
+      }
+    }
+
+    if (!asErr && Array.isArray(asRows)) {
+      if (asRows.length > 0) {
+        state.autoships = asRows.map((a) => ({
+          id: a.id,
+          customerEmail: a.customer_email,
+          customerName: a.customer_name,
+          customerPhone: a.customer_phone || '',
+          shippingAddress: a.shipping_address || '',
+          shopId: a.shop_id || 'shop-flagship',
+          shopName: a.shop_name || 'Petosory Flagship Store',
+          productId: a.product_id,
+          productName: a.product_name,
+          productImage: a.product_image || '',
+          variantLabel: a.variant_label || null,
+          unitPrice: Number(a.unit_price) || 0,
+          discountPercent: Number(a.discount_percent) || 5,
+          quantity: Number(a.quantity) || 1,
+          intervalDays: Number(a.interval_days) || 30,
+          nextDeliveryDate: String(a.next_delivery_date || '').slice(0, 10),
+          status: a.status || 'ACTIVE',
+          paymentMethod: a.payment_method || 'VNPAY',
+          paymentReminderSentAt: a.payment_reminder_sent_at ? formatIsoToVi(a.payment_reminder_sent_at) : null,
+          lastOrderId: a.last_order_id || null,
+          lastDispatchedAt: a.last_dispatched_at ? formatIsoToVi(a.last_dispatched_at) : null,
+          createdAt: formatIsoToVi(a.created_at) || '',
+        }));
+      } else {
+        for (const sub of state.autoships) await persistAutoshipToSupabase(sub);
+      }
+    }
+
+    if (!wdErr && Array.isArray(wdRows)) {
+      if (wdRows.length > 0) {
+        state.weightDisputes = wdRows.map((w) => ({
+          id: w.id,
+          orderId: w.order_id,
+          shopId: w.shop_id,
+          shopName: w.shop_name,
+          carrierName: w.carrier_name,
+          trackingCode: w.tracking_code || '',
+          declaredWeightKg: Number(w.declared_weight_kg) || 0,
+          carrierWeightKg: Number(w.carrier_weight_kg) || 0,
+          extraFeeVnd: Number(w.extra_fee_vnd) || 0,
+          shopEvidenceNote: w.shop_evidence_note || '',
+          status: w.status || 'OPEN',
+          adminResolutionNote: w.admin_resolution_note || null,
+          resolvedBy: w.resolved_by || null,
+          resolvedAt: w.resolved_at ? formatIsoToVi(w.resolved_at) : null,
+          createdAt: formatIsoToVi(w.created_at) || '',
+        }));
+      } else {
+        for (const wd of state.weightDisputes) await persistWeightDisputeToSupabase(wd);
+      }
+    }
+
+    if (!arbErr && Array.isArray(arbRows)) {
+      if (arbRows.length > 0) {
+        state.arbitrationCases = arbRows.map((c) => ({
+          id: c.id,
+          orderId: c.order_id,
+          returnId: c.return_id || null,
+          shopId: c.shop_id,
+          shopName: c.shop_name,
+          customerEmail: c.customer_email,
+          customerName: c.customer_name,
+          orderAmount: Number(c.order_amount) || 0,
+          customerClaimReason: c.customer_claim_reason || '',
+          customerUnboxingVideo: c.customer_unboxing_video || null,
+          shopCounterReason: c.shop_counter_reason || '',
+          shopPackingVideo: c.shop_packing_video || null,
+          evidenceRequestedAt: c.evidence_requested_at ? formatIsoToVi(c.evidence_requested_at) : null,
+          evidenceRequestNote: c.evidence_request_note || null,
+          status: c.status || 'PENDING_ARBITRATION',
+          verdict: c.verdict || null,
+          verdictNote: c.verdict_note || null,
+          resolvedBy: c.resolved_by || null,
+          resolvedAt: c.resolved_at ? formatIsoToVi(c.resolved_at) : null,
+          createdAt: formatIsoToVi(c.created_at) || '',
+        }));
+      } else {
+        for (const c of state.arbitrationCases) await persistArbitrationCaseToSupabase(c);
+      }
+    }
+
+    // Hydrate Feature #4 Seller Finance tables if present in Supabase
+    const [
+      { data: finCfgRows, error: finCfgErr },
+      { data: walRows, error: walErr },
+      { data: escRows, error: escErr },
+      { data: ledRows, error: ledErr },
+      { data: wdlRows, error: wdlErr },
+      { data: vatRows, error: vatErr },
+      { data: clmRows, error: clmErr },
+    ] = await Promise.all([
+      supabase.from('seller_finance_config').select('*').eq('id', 'default'),
+      supabase.from('seller_wallets').select('*'),
+      supabase.from('seller_escrow_entries').select('*').order('created_at', { ascending: false }),
+      supabase.from('seller_wallet_ledger').select('*').order('created_at', { ascending: false }),
+      supabase.from('seller_withdrawals').select('*').order('created_at', { ascending: false }),
+      supabase.from('seller_vat_invoices').select('*').order('issued_at', { ascending: false }),
+      supabase.from('shipping_compensation_claims').select('*').order('created_at', { ascending: false }),
+    ]);
+
+    if (!finCfgErr && Array.isArray(finCfgRows)) {
+      if (finCfgRows.length > 0) {
+        const r = finCfgRows[0];
+        state.financeConfig = {
+          escrowHoldDays: Number(r.escrow_hold_days) || 7,
+          autoPayoutLimitVnd: Number(r.auto_payout_limit_vnd) || 5000000,
+          minWithdrawalVnd: Number(r.min_withdrawal_vnd) || 100000,
+          vatRatePercent: Number(r.vat_rate_percent) || 10,
+          categoryCommissions: r.category_commissions || state.financeConfig.categoryCommissions,
+          paymentGatewayFees: r.payment_gateway_fees || state.financeConfig.paymentGatewayFees,
+          promoServiceFeePercent: Number(r.promo_service_fee_percent ?? 1.5),
+          shopCommissionOverrides: r.shop_commission_overrides || {},
+        };
+      } else {
+        await persistFinanceConfigToSupabase(state.financeConfig);
+      }
+    }
+    if (!walErr && Array.isArray(walRows)) {
+      if (walRows.length > 0) {
+        state.sellerWallets.clear();
+        walRows.forEach((w) => {
+          state.sellerWallets.set(w.shop_id, {
+            shopId: w.shop_id,
+            shopName: w.shop_name,
+            pendingBalance: Number(w.pending_balance) || 0,
+            availableBalance: Number(w.available_balance) || 0,
+            totalWithdrawn: Number(w.total_withdrawn) || 0,
+            totalPlatformFees: Number(w.total_platform_fees) || 0,
+            isFrozen: Boolean(w.is_frozen),
+            frozenReason: w.frozen_reason || null,
+            frozenBy: w.frozen_by || null,
+            frozenAt: w.frozen_at ? formatIsoToVi(w.frozen_at) : null,
+            updatedAt: formatIsoToVi(w.updated_at) || '',
+          });
+        });
+      } else {
+        for (const w of state.sellerWallets.values()) await persistSellerWalletToSupabase(w);
+      }
+    }
+    if (!escErr && Array.isArray(escRows)) {
+      if (escRows.length > 0) {
+        state.escrowEntries = escRows.map((e) => ({
+          id: e.id,
+          orderId: e.order_id,
+          shopId: e.shop_id,
+          shopName: e.shop_name,
+          category: e.category || 'food',
+          paymentMethod: e.payment_method || 'VNPAY',
+          grossAmount: Number(e.gross_amount) || 0,
+          commissionRate: Number(e.commission_rate) || 5,
+          commissionFee: Number(e.commission_fee) || 0,
+          paymentFeeRate: Number(e.payment_fee_rate) || 1.8,
+          paymentFee: Number(e.payment_fee) || 0,
+          promoServiceFee: Number(e.promo_service_fee) || 0,
+          shippingDiffFee: Number(e.shipping_diff_fee) || 0,
+          penaltyFee: Number(e.penalty_fee) || 0,
+          totalFees: Number(e.total_fees) || 0,
+          netPayout: Number(e.net_payout) || 0,
+          status: e.status || 'HOLDING',
+          deliveredAt: e.delivered_at || null,
+          releaseAt: e.release_at || null,
+          releasedAt: e.released_at ? formatIsoToVi(e.released_at) : null,
+          createdAt: formatIsoToVi(e.created_at) || '',
+        }));
+      } else {
+        for (const e of state.escrowEntries) await persistEscrowEntryToSupabase(e);
+      }
+    }
+    if (!ledErr && Array.isArray(ledRows)) {
+      if (ledRows.length > 0) {
+        state.walletLedger = ledRows.map((l) => ({
+          id: l.id,
+          shopId: l.shop_id,
+          shopName: l.shop_name,
+          orderId: l.order_id || null,
+          entryType: l.entry_type,
+          bucket: l.bucket || 'AVAILABLE',
+          amount: Number(l.amount) || 0,
+          balanceAfter: Number(l.balance_after) || 0,
+          description: l.description || '',
+          actor: l.actor || null,
+          createdAt: formatIsoToVi(l.created_at) || '',
+        }));
+      } else {
+        for (const l of state.walletLedger) await persistWalletLedgerToSupabase(l);
+      }
+    }
+    if (!wdlErr && Array.isArray(wdlRows)) {
+      if (wdlRows.length > 0) {
+        state.withdrawals = wdlRows.map((w) => ({
+          id: w.id,
+          shopId: w.shop_id,
+          shopName: w.shop_name,
+          amount: Number(w.amount) || 0,
+          bankName: w.bank_name,
+          accountNumber: w.account_number,
+          accountHolder: w.account_holder,
+          status: w.status,
+          requiresAdminApproval: Boolean(w.requires_admin_approval),
+          bankRefCode: w.bank_ref_code || null,
+          adminNote: w.admin_note || null,
+          failureReason: w.failure_reason || null,
+          processedBy: w.processed_by || null,
+          processedAt: w.processed_at ? formatIsoToVi(w.processed_at) : null,
+          createdAt: formatIsoToVi(w.created_at) || '',
+        }));
+      } else {
+        for (const w of state.withdrawals) await persistWithdrawalToSupabase(w);
+      }
+    }
+    if (!vatErr && Array.isArray(vatRows)) {
+      if (vatRows.length > 0) {
+        state.vatInvoices = vatRows.map((v) => ({
+          id: v.id,
+          invoiceNumber: v.invoice_number,
+          shopId: v.shop_id,
+          shopName: v.shop_name,
+          legalEntityName: v.legal_entity_name || null,
+          taxCode: v.tax_code || null,
+          billingPeriod: v.billing_period,
+          orderCount: Number(v.order_count) || 0,
+          totalCommissionFee: Number(v.total_commission_fee) || 0,
+          totalPaymentFee: Number(v.total_payment_fee) || 0,
+          totalPromoFee: Number(v.total_promo_fee) || 0,
+          totalOtherFee: Number(v.total_other_fee) || 0,
+          subtotalFee: Number(v.subtotal_fee) || 0,
+          vatRate: Number(v.vat_rate) || 10,
+          vatAmount: Number(v.vat_amount) || 0,
+          totalInvoiceAmount: Number(v.total_invoice_amount) || 0,
+          status: v.status || 'ISSUED',
+          issuedBy: v.issued_by || null,
+          issuedAt: formatIsoToVi(v.issued_at) || '',
+        }));
+      } else {
+        for (const v of state.vatInvoices) await persistVatInvoiceToSupabase(v);
+      }
+    }
+    if (!clmErr && Array.isArray(clmRows)) {
+      if (clmRows.length > 0) {
+        state.shippingClaims = clmRows.map((c) => ({
+          id: c.id,
+          orderId: c.order_id,
+          shopId: c.shop_id,
+          shopName: c.shop_name,
+          carrierName: c.carrier_name,
+          trackingCode: c.tracking_code || '',
+          claimType: c.claim_type || 'DAMAGED_IN_TRANSIT',
+          claimedAmount: Number(c.claimed_amount) || 0,
+          approvedAmount: Number(c.approved_amount) || 0,
+          description: c.description || '',
+          evidenceFile: c.evidence_file || null,
+          status: c.status || 'OPEN',
+          adminNote: c.admin_note || null,
+          resolvedBy: c.resolved_by || null,
+          resolvedAt: c.resolved_at ? formatIsoToVi(c.resolved_at) : null,
+          createdAt: formatIsoToVi(c.created_at) || '',
+        }));
+      } else {
+        for (const c of state.shippingClaims) await persistShippingClaimToSupabase(c);
+      }
+    }
   } catch (err) {
     console.warn('[Supabase hydrate skipped]:', err?.message || err);
   }
@@ -825,6 +2176,8 @@ function createFreshState() {
       isOpen: s.isOpen !== false,
       acceptingBookings: s.acceptingBookings !== false,
       slotCapacity: Number(s.slotCapacity) || 1,
+      commissionTier: s.commissionTier || 'standard',
+      sponsoredPin: Boolean(s.sponsoredPin),
       gallery: buildDefaultGallery(s),
       services: (s.services || []).map((srv, idx) => ({
         ...srv,
@@ -842,6 +2195,37 @@ function createFreshState() {
     pets: new Map(SEED_PETS.map((p) => [p.id, structuredClone(p)])),
     spas: spasMap,
     spaReviews: spaReviewsMap,
+    shopProfiles: new Map(
+      SEED_SHOP_PROFILES.map((sp) => [sp.id, structuredClone(sp)])
+    ),
+    catalogConfig: {
+      nearExpiryThresholdDays: DEFAULT_NEAR_EXPIRY_DAYS,
+      bannedKeywords: [...DEFAULT_BANNED_KEYWORDS],
+      masterBrands: [...DEFAULT_MASTER_BRANDS],
+      csvTemplateColumns: [...CSV_TEMPLATE_COLUMNS],
+      petSpecies: PET_SPECIES,
+      lifeStages: PET_LIFE_STAGES,
+      healthTags: PET_HEALTH_TAGS,
+    },
+    catalogProposals: structuredClone(SEED_CATALOG_PROPOSALS),
+    operationalPenalties: structuredClone(SEED_OPERATIONAL_PENALTIES),
+    slaConfig: { ...DEFAULT_SLA_CONFIG },
+    platformCarriers: structuredClone(DEFAULT_PLATFORM_CARRIERS),
+    shopShippingConfigs: new Map(
+      SEED_SHOP_SHIPPING_CONFIGS.map((cfg) => [cfg.shopId, structuredClone(cfg)])
+    ),
+    autoships: structuredClone(SEED_AUTOSHIP_SUBSCRIPTIONS),
+    weightDisputes: structuredClone(SEED_WEIGHT_DISPUTES),
+    arbitrationCases: structuredClone(SEED_ARBITRATION_CASES),
+    financeConfig: structuredClone(DEFAULT_FINANCE_CONFIG),
+    sellerWallets: new Map(
+      SEED_SELLER_WALLETS.map((w) => [w.shopId, structuredClone(w)])
+    ),
+    escrowEntries: structuredClone(SEED_ESCROW_ENTRIES),
+    walletLedger: structuredClone(SEED_WALLET_LEDGER),
+    withdrawals: structuredClone(SEED_WITHDRAWALS),
+    vatInvoices: structuredClone(SEED_VAT_INVOICES),
+    shippingClaims: structuredClone(SEED_SHIPPING_CLAIMS),
     bookings: new Map(),
     bookingIdempotency: new Map(),
     loginAttempts: new Map(),
@@ -1098,7 +2482,7 @@ const calculateShippingFee = (regionId, subtotal) => {
   return region.fee;
 };
 
-const validateVoucherLogic = (code, subtotal, userEmail = '') => {
+const validateVoucherLogic = (code, subtotal, userEmail = '', expectedCategory = 'shop') => {
   const clean = String(code || '').trim().toUpperCase();
   if (!clean) return { valid: true, discount: 0, voucher: null };
 
@@ -1108,6 +2492,20 @@ const validateVoucherLogic = (code, subtotal, userEmail = '') => {
       valid: false,
       code: 'VOUCHER_INVALID',
       message: `Mã giảm giá "${clean}" không tồn tại.`,
+    };
+  }
+  const actualCategory =
+    String(voucher.voucherCategory || voucher.voucher_category || 'shop').toLowerCase() === 'booking'
+      ? 'booking'
+      : 'shop';
+  if (expectedCategory && actualCategory !== expectedCategory) {
+    return {
+      valid: false,
+      code: 'VOUCHER_WRONG_CATEGORY',
+      message:
+        actualCategory === 'booking'
+          ? `Mã "${clean}" chỉ áp dụng cho Đặt lịch Spa / Thú y, không dùng cho mua hàng tại Pet Shop.`
+          : `Mã "${clean}" chỉ áp dụng cho mua hàng tại Pet Shop, không dùng cho Đặt lịch Spa / Thú y.`,
     };
   }
   if (!voucher.isActive) {
@@ -1217,13 +2615,15 @@ const authenticateRequest = (req) => {
         return { ok: true, user: u };
       }
     }
+    const roleHeader = String(req.headers['x-user-role'] || '').trim().toLowerCase();
+    const allowedRoles = new Set(['customer', 'spa_owner', 'shop_owner', 'admin']);
     return {
       ok: true,
       user: {
         id: idHeader || `usr-${crypto.createHash('md5').update(emailHeader).digest('hex').slice(0, 8)}`,
         email: emailHeader,
         fullName: emailHeader.split('@')[0],
-        role: 'customer',
+        role: allowedRoles.has(roleHeader) ? roleHeader : 'customer',
         banned: false,
       },
     };
@@ -1245,7 +2645,7 @@ const sendJson = (res, statusCode, payload) => {
     'Access-Control-Allow-Origin': '*',
     'Access-Control-Allow-Methods': 'GET, POST, PATCH, PUT, DELETE, OPTIONS',
     'Access-Control-Allow-Headers':
-      'Content-Type, Authorization, Idempotency-Key, x-user-email, x-user-id',
+      'Content-Type, Authorization, Idempotency-Key, x-user-email, x-user-id, x-user-role',
   });
   res.end(JSON.stringify(payload));
 };
@@ -1271,11 +2671,14 @@ const readBody = (req) =>
   });
 
 const restoreOrderReservations = (order) => {
-  if (!order || !order.reservedStock || order.stockRestored) return;
+  if (!order || (!order.reservedStock && !order.stockDeducted) || order.stockRestored) return;
   for (const item of order.items || []) {
     const prod = state.products.get(item.id);
     if (prod) {
-      prod.stock += Number(item.quantity) || 0;
+      const qty = Number(item.quantity) || 0;
+      prod.stock += qty;
+      prod.reservedStock = Math.max(0, (Number(prod.reservedStock) || 0) - qty);
+      persistProductToSupabase(prod);
     }
   }
   if (order.voucherCode) {
@@ -1291,7 +2694,7 @@ const server = http.createServer(async (req, res) => {
       'Access-Control-Allow-Origin': '*',
       'Access-Control-Allow-Methods': 'GET, POST, PATCH, PUT, DELETE, OPTIONS',
       'Access-Control-Allow-Headers':
-        'Content-Type, Authorization, Idempotency-Key, x-user-email, x-user-id',
+        'Content-Type, Authorization, Idempotency-Key, x-user-email, x-user-id, x-user-role',
     });
     res.end();
     return;
@@ -2276,8 +3679,111 @@ const server = http.createServer(async (req, res) => {
         const bookingId = 'BK-' + crypto.randomInt(100000, 999999);
         const nowIso = new Date().toISOString();
 
+        // Sequential 4-digit case counter (SPA-0001, SPA-0002, ...) — strictly unique across bookings
+        let maxSpaSeq = 0;
+        for (const existing of state.bookings.values()) {
+          const seq = Number(existing.spaSequence) || 0;
+          if (seq > maxSpaSeq) maxSpaSeq = seq;
+        }
+        const spaSequence = maxSpaSeq + 1;
+        const bookingCode = `SPA-${String(spaSequence).padStart(4, '0')}`;
+
+        const rawPaymentMethod = String(body.paymentMethod || 'DEPOSIT_VIETQR').toUpperCase();
+        const paymentMethod = rawPaymentMethod === 'VIETQR' ? 'VIETQR' : 'DEPOSIT_VIETQR';
+        const isDepositMode = paymentMethod === 'DEPOSIT_VIETQR';
+        const applyWebDiscount = !isDepositMode && (paymentMethod === 'VIETQR' || body.applyWebDiscount === true);
+        const baseFinance = calculateTransactionFinance({
+          listedPrice: estimate.price,
+          tierId: liveSpa.commissionTier || 'standard',
+          applyWebDiscount,
+          paymentMode: paymentMethod,
+        });
+
+        // Booking Voucher & Pet Xu redemption (strictly blocks 'shop' vouchers; promos exclusive to Full 100% VietQR!)
+        const cleanVoucherCode = String(body.voucherCode || '').trim().toUpperCase();
+        let resolvedVoucherDiscount = 0;
+        let consumedCatalogVoucher = null;
+
+        if (cleanVoucherCode) {
+          if (state.vouchers.has(cleanVoucherCode)) {
+            const vCheck = validateVoucherLogic(
+              cleanVoucherCode,
+              estimate.price,
+              authedUser.email,
+              'booking'
+            );
+            if (!vCheck.valid) {
+              return {
+                status: vCheck.code === 'VOUCHER_EXHAUSTED' ? 409 : 400,
+                body: { code: vCheck.code, message: vCheck.message },
+              };
+            }
+            if (!isDepositMode) {
+              resolvedVoucherDiscount = vCheck.discount || 0;
+              consumedCatalogVoucher = vCheck.voucher;
+            }
+          } else if (!isDepositMode) {
+            // Personal streak / Admin client-created booking voucher (Full VietQR only)
+            resolvedVoucherDiscount = Math.max(0, Math.floor(Number(body.voucherDiscount) || 0));
+          }
+        }
+
+        const webDiscount = isDepositMode ? 0 : baseFinance.customerDiscount;
+        const remainingAfterWeb = Math.max(0, baseFinance.listedPrice - webDiscount);
+        const safeVoucherDiscount = isDepositMode ? 0 : Math.min(remainingAfterWeb, resolvedVoucherDiscount);
+        const remainingAfterVoucher = Math.max(0, remainingAfterWeb - safeVoucherDiscount);
+        const safeCoinDiscount = isDepositMode
+          ? 0
+          : Math.max(0, Math.min(remainingAfterVoucher, Math.floor(Number(body.coinDiscount) || 0)));
+        const safeCoinsUsed =
+          !isDepositMode && safeCoinDiscount > 0 ? Math.max(0, Math.floor(Number(body.coinsUsed) || 0)) : 0;
+        const totalDiscount = webDiscount + safeVoucherDiscount + safeCoinDiscount;
+        const finalPayable = Math.max(0, baseFinance.listedPrice - totalDiscount);
+        const depositRate = isDepositMode ? baseFinance.commissionRate : 1;
+        const depositAmount = isDepositMode ? baseFinance.depositAmount : 0;
+        const payAtCounterAmount = isDepositMode ? baseFinance.payAtCounterAmount : 0;
+        const onlinePayableAmount = isDepositMode ? depositAmount : finalPayable;
+
+        if (consumedCatalogVoucher) {
+          consumedCatalogVoucher.usedCount += 1;
+        }
+
+        const finance = {
+          ...baseFinance,
+          webDiscount,
+          voucherDiscount: safeVoucherDiscount,
+          coinDiscount: safeCoinDiscount,
+          customerDiscount: totalDiscount,
+          customerPaid: finalPayable,
+          depositRate,
+          depositAmount,
+          payAtCounterAmount,
+          onlinePayableAmount,
+          platformPayoutToPartner: isDepositMode ? 0 : baseFinance.partnerPayout,
+        };
+
+        const isFullyDiscountedQr = !isDepositMode && finalPayable === 0;
+        const summaryExtras = [];
+        if (isDepositMode) {
+          summaryExtras.push(
+            `Cọc VietQR ${Math.round(depositRate * 100)}% (${depositAmount.toLocaleString('vi-VN')}₫) • Trả ${payAtCounterAmount.toLocaleString('vi-VN')}₫ tại Spa`
+          );
+        } else {
+          if (webDiscount > 0) {
+            summaryExtras.push(`VietQR 100% -${Math.round(baseFinance.discountRate * 100)}%`);
+          }
+          if (cleanVoucherCode && safeVoucherDiscount > 0) {
+            summaryExtras.push(`Voucher ${cleanVoucherCode} -${safeVoucherDiscount.toLocaleString('vi-VN')}₫`);
+          }
+          if (safeCoinsUsed > 0 && safeCoinDiscount > 0) {
+            summaryExtras.push(`${safeCoinsUsed} Pet Xu -${safeCoinDiscount.toLocaleString('vi-VN')}₫`);
+          }
+        }
+
         const newBooking = {
           id: bookingId,
+          bookingCode,
+          spaSequence,
           userId: authedUser.id,
           customerEmail: authedUser.email,
           spaId: liveSpa.id,
@@ -2286,7 +3792,27 @@ const server = http.createServer(async (req, res) => {
           spaAddress: liveSpa.address,
           spaPhone: liveSpa.phone || '1900 6868',
           serviceName: matchedService.name,
-          price: estimate.price,
+          listedPrice: finance.listedPrice,
+          price: finalPayable,
+          discountAmount: totalDiscount,
+          webDiscount,
+          voucherCode: !isDepositMode && cleanVoucherCode ? cleanVoucherCode : null,
+          voucherDiscount: safeVoucherDiscount,
+          coinsUsed: safeCoinsUsed,
+          coinDiscount: safeCoinDiscount,
+          depositRate,
+          depositAmount,
+          payAtCounterAmount,
+          onlinePayableAmount,
+          commissionTier: finance.tierId,
+          finance,
+          paymentMethod,
+          paymentStatus: isFullyDiscountedQr ? 'PAID' : 'PENDING_PAYMENT',
+          paidAt: isFullyDiscountedQr ? nowIso : null,
+          paymentRef: isFullyDiscountedQr ? 'FULL-DISCOUNT-0VND' : null,
+          settlementStatus: 'PENDING_COMPLETION',
+          settledAt: null,
+          settlementRef: null,
           estimatedDurationMinutes: estimate.estimatedDurationMinutes,
           pricingBreakdown: estimate.breakdown,
           petIds: resolvedPets.map((p) => p.id).filter(Boolean),
@@ -2311,7 +3837,10 @@ const server = http.createServer(async (req, res) => {
               date: bookingDate,
               time: bookingTime,
               at: nowIso,
-              summary: `Tạo lịch hẹn lúc ${bookingTime} ngày ${bookingDate}`,
+              summary:
+                summaryExtras.length > 0
+                  ? `Tạo lịch hẹn lúc ${bookingTime} ngày ${bookingDate} (${summaryExtras.join(' • ')})`
+                  : `Tạo lịch hẹn lúc ${bookingTime} ngày ${bookingDate}`,
             },
           ],
         };
@@ -2492,6 +4021,7 @@ const server = http.createServer(async (req, res) => {
 
         const nowIso = new Date().toISOString();
         booking.status = 'CANCELLED';
+        booking.settlementStatus = 'VOID';
         booking.cancelledAt = nowIso;
         booking.cancelReason = sanitizeText(body.reason || 'Khách hàng yêu cầu hủy lịch', 300);
         booking.cancelledBy = 'CUSTOMER';
@@ -2515,17 +4045,646 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, txResult.status, txResult.body);
     }
 
-    // GET /api/products
+    // POST /api/bookings/:id/confirm (Spa Owner / Admin approves booking)
+    const confirmBookingMatch = pathname.match(/^\/api\/bookings\/([^/]+)\/confirm$/);
+    if (req.method === 'POST' && confirmBookingMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'spa_owner' && auth.user.role !== 'admin') {
+        return sendJson(res, 403, {
+          code: 'FORBIDDEN_BOOKING',
+          message: 'Chỉ Chủ Spa hoặc Quản trị viên mới có quyền xác nhận lịch hẹn.',
+        });
+      }
+      const bookingId = decodeURIComponent(confirmBookingMatch[1]);
+
+      const txResult = await withTransactionLock(async () => {
+        const booking = state.bookings.get(bookingId);
+        if (!booking) {
+          return { status: 404, body: { code: 'BOOKING_NOT_FOUND', message: 'Không tìm thấy lịch hẹn.' } };
+        }
+        if (booking.status === 'CANCELLED') {
+          return {
+            status: 400,
+            body: { code: 'ALREADY_CANCELLED', message: 'Không thể xác nhận lịch hẹn đã bị hủy.' },
+          };
+        }
+        if (booking.status === 'CONFIRMED') {
+          return { status: 200, body: booking };
+        }
+
+        const nowIso = new Date().toISOString();
+        booking.status = 'CONFIRMED';
+        booking.visitStatus = booking.visitStatus || 'NOT_ARRIVED';
+        booking.confirmedAt = nowIso;
+        booking.confirmedBy = auth.user.role === 'admin' ? 'ADMIN' : 'SPA_OWNER';
+        booking.history = Array.isArray(booking.history) ? booking.history : [];
+        booking.history.push({
+          action: 'CONFIRMED',
+          at: nowIso,
+          summary: 'Chủ Spa xác nhận tiếp nhận lịch hẹn',
+        });
+
+        return { status: 200, body: booking };
+      });
+
+      return sendJson(res, txResult.status, txResult.body);
+    }
+
+    // PATCH /api/bookings/:id/visit-status (Spa Owner / Admin advances visit: NOT_ARRIVED -> IN_PROGRESS -> RETURNED)
+    const visitStatusMatch = pathname.match(/^\/api\/bookings\/([^/]+)\/visit-status$/);
+    if (req.method === 'PATCH' && visitStatusMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'spa_owner' && auth.user.role !== 'admin') {
+        return sendJson(res, 403, {
+          code: 'FORBIDDEN_BOOKING',
+          message: 'Chỉ Chủ Spa hoặc Quản trị viên mới có quyền cập nhật tiến trình ca khám.',
+        });
+      }
+      const bookingId = decodeURIComponent(visitStatusMatch[1]);
+      const body = await readBody(req);
+      const nextVisitStatus = String(body.visitStatus || '').trim().toUpperCase();
+      const allowedVisitStatuses = new Set(['NOT_ARRIVED', 'IN_PROGRESS', 'RETURNED']);
+      if (!allowedVisitStatuses.has(nextVisitStatus)) {
+        return sendJson(res, 400, {
+          code: 'INVALID_VISIT_STATUS',
+          message: 'Trạng thái tiến trình ca khám không hợp lệ (chỉ nhận NOT_ARRIVED, IN_PROGRESS, RETURNED).',
+        });
+      }
+
+      const txResult = await withTransactionLock(async () => {
+        const booking = state.bookings.get(bookingId);
+        if (!booking) {
+          return { status: 404, body: { code: 'BOOKING_NOT_FOUND', message: 'Không tìm thấy lịch hẹn.' } };
+        }
+        if (booking.status !== 'CONFIRMED') {
+          return {
+            status: 400,
+            body: {
+              code: 'BOOKING_NOT_CONFIRMED',
+              message: 'Chỉ có thể cập nhật tiến trình khám sau khi lịch hẹn đã được xác nhận.',
+            },
+          };
+        }
+
+        const nowIso = new Date().toISOString();
+        booking.visitStatus = nextVisitStatus;
+        if (nextVisitStatus === 'IN_PROGRESS') {
+          booking.startedAt = nowIso;
+        } else if (nextVisitStatus === 'RETURNED') {
+          booking.returnedAt = nowIso;
+          if (booking.settlementStatus !== 'SETTLED') {
+            if (booking.paymentMethod === 'DEPOSIT_VIETQR' && booking.paymentStatus === 'PAID') {
+              // Deposit already covered Petosory's exact commission; Spa collected 90%/88%/85% directly at counter
+              booking.settlementStatus = 'SETTLED';
+              booking.settledAt = nowIso;
+              booking.settlementRef = 'AUTO-DEPOSIT';
+            } else {
+              booking.settlementStatus = 'READY_FOR_PAYOUT';
+            }
+          }
+          if (booking.paymentStatus === 'PAY_AT_COUNTER') {
+            booking.paymentStatus = 'PAID_AT_COUNTER';
+          }
+        }
+        const summaryMap = {
+          NOT_ARRIVED: 'Cập nhật tiến trình: Chưa tới khám',
+          IN_PROGRESS: 'Bé đã tới cơ sở — Đang khám / Chăm sóc Spa',
+          RETURNED: 'Đã hoàn tất chăm sóc & trả bé về với chủ',
+        };
+        booking.history = Array.isArray(booking.history) ? booking.history : [];
+        booking.history.push({
+          action: `VISIT_${nextVisitStatus}`,
+          at: nowIso,
+          summary: summaryMap[nextVisitStatus],
+        });
+
+        return { status: 200, body: booking };
+      });
+
+      return sendJson(res, txResult.status, txResult.body);
+    }
+
+    // POST /api/bookings/:id/reject (Spa Owner / Admin rejects booking with reason)
+    const rejectBookingMatch = pathname.match(/^\/api\/bookings\/([^/]+)\/reject$/);
+    if (req.method === 'POST' && rejectBookingMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'spa_owner' && auth.user.role !== 'admin') {
+        return sendJson(res, 403, {
+          code: 'FORBIDDEN_BOOKING',
+          message: 'Chỉ Chủ Spa hoặc Quản trị viên mới có quyền từ chối lịch hẹn.',
+        });
+      }
+      const bookingId = decodeURIComponent(rejectBookingMatch[1]);
+      const body = await readBody(req);
+
+      const txResult = await withTransactionLock(async () => {
+        const booking = state.bookings.get(bookingId);
+        if (!booking) {
+          return { status: 404, body: { code: 'BOOKING_NOT_FOUND', message: 'Không tìm thấy lịch hẹn.' } };
+        }
+        if (booking.status === 'CANCELLED') {
+          return { status: 200, body: booking };
+        }
+
+        const nowIso = new Date().toISOString();
+        const reason = sanitizeText(body.reason || 'Quán có việc bận nên đóng cửa', 300);
+        booking.status = 'CANCELLED';
+        booking.settlementStatus = 'VOID';
+        booking.cancelledAt = nowIso;
+        booking.cancelReason = reason;
+        booking.cancelledBy = 'SPA_OWNER';
+        booking.rejectedBySpa = true;
+        booking.history = Array.isArray(booking.history) ? booking.history : [];
+        booking.history.push({
+          action: 'REJECTED_BY_SPA',
+          at: nowIso,
+          summary: `Spa từ chối tiếp nhận (${reason})`,
+        });
+
+        return { status: 200, body: booking };
+      });
+
+      return sendJson(res, txResult.status, txResult.body);
+    }
+
+    // GET /api/bookings/:id/payment-status — Lightweight poll for Booking VietQR auto-confirm
+    const bookingPayStatusMatch = pathname.match(/^\/api\/bookings\/([^/]+)\/payment-status$/);
+    if (req.method === 'GET' && bookingPayStatusMatch) {
+      const bookingId = decodeURIComponent(bookingPayStatusMatch[1]);
+      const booking = state.bookings.get(bookingId);
+      if (!booking) {
+        return sendJson(res, 404, { code: 'BOOKING_NOT_FOUND', message: 'Không tìm thấy lịch hẹn.' });
+      }
+      const onlineAmount =
+        booking.onlinePayableAmount !== undefined
+          ? booking.onlinePayableAmount
+          : booking.paymentMethod === 'DEPOSIT_VIETQR'
+          ? booking.depositAmount || 0
+          : booking.price;
+      return sendJson(res, 200, {
+        bookingId: booking.id,
+        bookingCode: booking.bookingCode,
+        paymentMethod: booking.paymentMethod,
+        paymentStatus: booking.paymentStatus,
+        paid: booking.paymentStatus === 'PAID' || Boolean(booking.paidAt),
+        paidAt: booking.paidAt || null,
+        paymentRef: booking.paymentRef || null,
+        amount: onlineAmount,
+        booking,
+      });
+    }
+
+    // POST /api/bookings/:id/pay-vietqr — Confirm Shared VietQR payment for a Spa booking
+    const bookingPayMatch = pathname.match(/^\/api\/bookings\/([^/]+)\/pay-vietqr$/);
+    if (req.method === 'POST' && bookingPayMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      const bookingId = decodeURIComponent(bookingPayMatch[1]);
+      const body = await readBody(req);
+
+      const txResult = await withTransactionLock(async () => {
+        const booking = state.bookings.get(bookingId);
+        if (!booking) {
+          return { status: 404, body: { code: 'BOOKING_NOT_FOUND', message: 'Không tìm thấy lịch hẹn.' } };
+        }
+        if (booking.status === 'CANCELLED') {
+          return { status: 400, body: { code: 'ALREADY_CANCELLED', message: 'Lịch hẹn đã bị hủy.' } };
+        }
+        if (booking.paidAt && booking.paymentStatus === 'PAID') {
+          return { status: 200, body: booking };
+        }
+
+        const nowIso = new Date().toISOString();
+        const refId = sanitizeText(body.referenceCode || `VQR-${Date.now()}`, 80);
+        const gateway = sanitizeText(body.gateway || 'MB Bank VietQR', 40);
+        const isDeposit = booking.paymentMethod === 'DEPOSIT_VIETQR';
+        const paidNowAmount =
+          booking.onlinePayableAmount !== undefined
+            ? Number(booking.onlinePayableAmount) || 0
+            : isDeposit
+            ? Number(booking.depositAmount) || 0
+            : Number(booking.price) || 0;
+        booking.paymentStatus = 'PAID';
+        booking.paidAt = nowIso;
+        booking.paymentRef = refId;
+        booking.paymentGateway = gateway;
+        booking.paidOnlineAmount = paidNowAmount;
+        if (isDeposit && booking.visitStatus === 'RETURNED' && booking.settlementStatus !== 'SETTLED') {
+          booking.settlementStatus = 'SETTLED';
+          booking.settledAt = nowIso;
+          booking.settlementRef = 'AUTO-DEPOSIT';
+        }
+        booking.history = Array.isArray(booking.history) ? booking.history : [];
+        booking.history.push({
+          action: 'PAID_VIETQR',
+          at: nowIso,
+          summary: isDeposit
+            ? `Đã nhận tiền cọc VietQR ${paidNowAmount.toLocaleString('vi-VN')}₫ (${Math.round(
+                (booking.depositRate || 0.1) * 100
+              )}%) qua ${gateway} (Mã GD: ${refId}) — Còn ${Number(
+                booking.payAtCounterAmount || 0
+              ).toLocaleString('vi-VN')}₫ thanh toán tại Spa`
+            : `Đã nhận thanh toán VietQR ${paidNowAmount.toLocaleString('vi-VN')}₫ qua ${gateway} (Mã GD: ${refId})`,
+        });
+
+        return { status: 200, body: booking };
+      });
+
+      return sendJson(res, txResult.status, txResult.body);
+    }
+
+    // PATCH /api/admin/spas/:id/commission-tier — Admin sets 10% / 12% / 15% Sponsored Pin tier
+    const spaTierMatch = pathname.match(/^\/api\/admin\/spas\/([^/]+)\/commission-tier$/);
+    if (req.method === 'PATCH' && spaTierMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, {
+          code: 'FORBIDDEN_ADMIN',
+          message: 'Chỉ Quản trị viên mới có quyền cấu hình bậc hoa hồng cơ sở.',
+        });
+      }
+      const spaId = decodeURIComponent(spaTierMatch[1]);
+      const body = await readBody(req);
+      const tier = getCommissionTier(body.commissionTier);
+
+      const txResult = await withTransactionLock(async () => {
+        const spa = state.spas.get(spaId);
+        if (!spa) {
+          return { status: 404, body: { code: 'SPA_NOT_FOUND', message: 'Không tìm thấy cơ sở Spa.' } };
+        }
+        spa.commissionTier = tier.id;
+        spa.sponsoredPin = tier.sponsoredPin;
+        return { status: 200, body: spa };
+      });
+
+      return sendJson(res, txResult.status, txResult.body);
+    }
+
+    // POST /api/admin/settlements/settle — Admin confirms partner payout (90%/88%/85%) for completed booking or order
+    if (req.method === 'POST' && pathname === '/api/admin/settlements/settle') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, {
+          code: 'FORBIDDEN_ADMIN',
+          message: 'Chỉ Quản trị viên mới có quyền xác nhận đối soát chi trả đối tác.',
+        });
+      }
+      const body = await readBody(req);
+      const recordType = String(body.type || 'booking').toLowerCase();
+      const recordId = String(body.id || '').trim();
+
+      const txResult = await withTransactionLock(async () => {
+        const nowIso = new Date().toISOString();
+        const ref = sanitizeText(body.settlementRef || `STL-${crypto.randomInt(100000, 999999)}`, 60);
+
+        if (recordType === 'order') {
+          const ord = state.orders.get(recordId);
+          if (!ord) {
+            return { status: 404, body: { code: 'ORDER_NOT_FOUND', message: 'Không tìm thấy đơn hàng.' } };
+          }
+          if (ord.status !== 'DELIVERED') {
+            return {
+              status: 400,
+              body: { code: 'NOT_DELIVERED', message: 'Chỉ đối soát chi trả khi đơn hàng đã giao thành công (DELIVERED).' },
+            };
+          }
+          ord.settlementStatus = 'SETTLED';
+          ord.settledAt = nowIso;
+          ord.settlementRef = ref;
+          return { status: 200, body: { type: 'order', record: ord } };
+        }
+
+        const booking = state.bookings.get(recordId);
+        if (!booking) {
+          return { status: 404, body: { code: 'BOOKING_NOT_FOUND', message: 'Không tìm thấy lịch hẹn.' } };
+        }
+        if (booking.status !== 'CONFIRMED' || booking.visitStatus !== 'RETURNED') {
+          return {
+            status: 400,
+            body: {
+              code: 'BOOKING_NOT_COMPLETED',
+              message: 'Chỉ đối soát chi trả sau khi ca khám đã hoàn tất và trả bé về với chủ.',
+            },
+          };
+        }
+        booking.settlementStatus = 'SETTLED';
+        booking.settledAt = nowIso;
+        booking.settlementRef = ref;
+        booking.history = Array.isArray(booking.history) ? booking.history : [];
+        booking.history.push({
+          action: 'SETTLED_TO_PARTNER',
+          at: nowIso,
+          summary: `Petosory đã đối soát & chuyển khoản ${Number(booking.finance?.partnerPayout || 0).toLocaleString('vi-VN')}₫ cho cơ sở (Mã: ${ref})`,
+        });
+        return { status: 200, body: { type: 'booking', record: booking } };
+      });
+
+      return sendJson(res, txResult.status, txResult.body);
+    }
+
+    // GET / POST /api/products
     if (req.method === 'GET' && pathname === '/api/products') {
       const includeHidden = url.searchParams.get('includeHidden') === 'true';
       let list = Array.from(state.products.values());
       if (!includeHidden) {
-        list = list.filter((p) => !p.isHidden && !p.isDeleted && p.moderationStatus !== 'VIOLATION');
+        list = list.filter(
+          (p) =>
+            !p.isHidden &&
+            !p.isDeleted &&
+            p.moderationStatus !== 'VIOLATION' &&
+            p.moderationStatus !== 'PENDING'
+        );
       }
       return sendJson(res, 200, list);
     }
 
-    // GET / PATCH /api/products/:id
+    if (req.method === 'POST' && pathname === '/api/products') {
+      const body = await readBody(req);
+      const auth = authenticateRequest(req);
+      const isAdmin = auth.ok && auth.user.role === 'admin';
+      const name = sanitizeText(body.name || '', 160);
+      const price = Number(body.price);
+      if (name.length < 2 || !Number.isFinite(price) || price <= 0) {
+        return sendJson(res, 400, {
+          code: 'INVALID_PRODUCT',
+          message: 'Vui lòng nhập Tên sản phẩm hợp lệ và Giá bán lớn hơn 0₫.',
+        });
+      }
+      const bannedHits = scanBannedKeywords(
+        `${name} ${body.description || ''} ${body.ingredients || ''} ${body.brand || ''}`,
+        state.catalogConfig.bannedKeywords
+      );
+      if (bannedHits.length > 0 && !isAdmin) {
+        return sendJson(res, 400, {
+          code: 'BANNED_KEYWORD_DETECTED',
+          bannedKeywords: bannedHits,
+          message: `Sản phẩm chứa từ khóa bị cấm trên sàn Petosory: "${bannedHits.join(', ')}". Vui lòng chỉnh sửa trước khi gửi duyệt.`,
+        });
+      }
+
+      const newProd = await withTransactionLock(async () => {
+        const id = body.id || `prod-${Date.now()}-${crypto.randomInt(10, 99)}`;
+        const variants = Array.isArray(body.variants) ? body.variants : [];
+        const totalVariantStock =
+          variants.length > 0
+            ? variants.reduce((s, v) => s + Math.max(0, Math.floor(Number(v.stock) || 0)), 0)
+            : Math.max(0, Math.floor(Number(body.stock) || 0));
+        const created = {
+          id,
+          sku: sanitizeText(body.sku || `SKU-${id.slice(-6).toUpperCase()}`, 60),
+          name,
+          category: sanitizeText(body.category || 'food', 50),
+          petType: sanitizeText(body.petType || body.petAttributes?.species || 'all', 30),
+          brand: sanitizeText(body.brand || 'Petosory', 80) || 'Petosory',
+          shopName: sanitizeText(body.shopName || 'Petosory Flagship Store', 100),
+          price,
+          originalPrice:
+            body.originalPrice && Number(body.originalPrice) > price
+              ? Number(body.originalPrice)
+              : null,
+          stock: totalVariantStock,
+          safetyStock: Math.max(0, Math.floor(Number(body.safetyStock ?? 10))),
+          reservedStock: 0,
+          rating: 5.0,
+          reviewCount: 0,
+          image:
+            String(body.image || '').trim() ||
+            'https://images.unsplash.com/photo-1589924691995-400dc9ecc119?w=600&auto=format&fit=crop&q=80',
+          description: sanitizeText(body.description || '', 1200),
+          ingredients: sanitizeText(body.ingredients || '', 800),
+          variants,
+          petAttributes: {
+            species: sanitizeText(body.petAttributes?.species || body.petType || 'all', 30),
+            breed: sanitizeText(body.petAttributes?.breed || '', 140),
+            lifeStage: sanitizeText(body.petAttributes?.lifeStage || 'all', 30),
+            healthTags: Array.isArray(body.petAttributes?.healthTags)
+              ? body.petAttributes.healthTags
+              : [],
+          },
+          batches: Array.isArray(body.batches) ? body.batches : [],
+          isNearExpiryClearance: Boolean(body.isNearExpiryClearance),
+          features: Array.isArray(body.features)
+            ? body.features
+            : ['Chính hãng 100%', 'Giao hỏa tốc 2H nội thành Hà Nội'],
+          isFeatured: Boolean(body.isFeatured),
+          isHidden: isAdmin ? Boolean(body.isHidden) : true,
+          isDeleted: false,
+          moderationStatus: isAdmin ? 'APPROVED' : 'PENDING',
+          violationReason: null,
+          pendingChanges: null,
+          reapprovalReason: null,
+        };
+        state.products.set(id, created);
+        await persistProductToSupabase(created);
+        return created;
+      });
+      return sendJson(res, 201, { product: newProd });
+    }
+
+    // POST /api/products/bulk-import — Bulk create/update SKUs via Excel/CSV with Admin keyword filter & split-approval
+    if (req.method === 'POST' && pathname === '/api/products/bulk-import') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (!isStaffOrAdminUser(auth.user)) {
+        return sendJson(res, 403, {
+          code: 'FORBIDDEN_ROLE',
+          message: 'Chỉ Chủ Shop hoặc Quản trị viên mới được phép import sản phẩm hàng loạt.',
+        });
+      }
+      const body = await readBody(req);
+      const rows = Array.isArray(body.rows) ? body.rows : [];
+      if (rows.length === 0) {
+        return sendJson(res, 400, { code: 'EMPTY_CSV', message: 'File CSV không có dòng dữ liệu nào.' });
+      }
+      const shopName = sanitizeText(body.shopName || 'Petosory Flagship Store', 100);
+      const bannedKeywords = state.catalogConfig.bannedKeywords || DEFAULT_BANNED_KEYWORDS;
+
+      const summary = await withTransactionLock(async () => {
+        const created = [];
+        const updatedInstant = [];
+        const sentToReapproval = [];
+        const rejected = [];
+
+        for (let idx = 0; idx < rows.length; idx += 1) {
+          const r = rows[idx] || {};
+          const rowNum = Number(r._rowNumber) || idx + 2;
+          const sku = sanitizeText(r.sku || '', 60);
+          const name = sanitizeText(r.name || '', 160);
+          const price = Number(r.price);
+          const stock = Math.max(0, Math.floor(Number(r.stock) || 0));
+
+          if (!name || !Number.isFinite(price) || price <= 0) {
+            rejected.push({
+              row: rowNum,
+              sku: sku || '—',
+              name: name || '—',
+              reason: 'Thiếu Tên sản phẩm hoặc Giá bán không hợp lệ (> 0₫).',
+            });
+            continue;
+          }
+
+          const hits = scanBannedKeywords(
+            `${name} ${r.description || ''} ${r.ingredients || ''} ${r.brand || ''}`,
+            bannedKeywords
+          );
+          if (hits.length > 0) {
+            rejected.push({
+              row: rowNum,
+              sku: sku || '—',
+              name,
+              bannedKeywords: hits,
+              reason: `Chặn bởi bộ lọc từ khóa cấm Admin: ${hits.join(', ')}`,
+            });
+            continue;
+          }
+
+          const existing = Array.from(state.products.values()).find(
+            (p) =>
+              (sku && p.sku && p.sku.toLowerCase() === sku.toLowerCase()) ||
+              p.name.toLowerCase() === name.toLowerCase()
+          );
+
+          const parsedVariants =
+            typeof r.variants === 'string' && r.variants.trim()
+              ? parseVariantsShorthand(r.variants, sku || 'SKU')
+              : Array.isArray(r.variants)
+              ? r.variants
+              : undefined;
+          const parsedHealth =
+            typeof r.healthTags === 'string' && r.healthTags.trim()
+              ? r.healthTags.split('|').map((t) => t.trim()).filter(Boolean)
+              : Array.isArray(r.healthTags)
+              ? r.healthTags
+              : undefined;
+          const parsedBatches = r.expiryDate
+            ? [
+                {
+                  id: `lot-csv-${Date.now()}-${idx}`,
+                  batchCode: sanitizeText(r.batchCode || `LOT-${rowNum}`, 40),
+                  expiryDate: String(r.expiryDate).trim().slice(0, 10),
+                  quantity: stock,
+                },
+              ]
+            : undefined;
+          const isClearance =
+            String(r.isNearExpiryClearance || '').trim().toLowerCase() === 'true' ||
+            String(r.isNearExpiryClearance || '').trim() === '1';
+
+          if (existing) {
+            const candidate = {
+              name,
+              category: r.category ? sanitizeText(r.category, 50) : existing.category,
+              ingredients: r.ingredients !== undefined ? sanitizeText(r.ingredients, 800) : existing.ingredients,
+              price,
+              stock,
+              safetyStock: r.safetyStock !== undefined && r.safetyStock !== '' ? Number(r.safetyStock) : existing.safetyStock,
+            };
+            const split = classifyProductEdit(existing, candidate);
+            if (split.requiresReapproval) {
+              existing.pendingChanges = {
+                ...candidate,
+                description: r.description ? sanitizeText(r.description, 1200) : existing.description,
+                majorFieldsChanged: split.majorFieldsChanged,
+                submittedAt: formatNowVi(),
+              };
+              existing.moderationStatus = 'PENDING_REAPPROVAL';
+              existing.isHidden = true;
+              existing.reapprovalReason = `Cập nhật hàng loạt (CSV) thay đổi trường trọng yếu: ${split.majorFieldsChanged
+                .map((f) => MAJOR_FIELD_LABELS[f] || f)
+                .join(', ')}`;
+              sentToReapproval.push({ row: rowNum, id: existing.id, sku: existing.sku, name: existing.name });
+            } else {
+              existing.price = price;
+              if (r.originalPrice && Number(r.originalPrice) > price) {
+                existing.originalPrice = Number(r.originalPrice);
+              }
+              existing.stock = stock;
+              if (r.safetyStock !== undefined && r.safetyStock !== '') {
+                existing.safetyStock = Math.max(0, Math.floor(Number(r.safetyStock)));
+              }
+              if (parsedVariants && parsedVariants.length > 0) existing.variants = parsedVariants;
+              if (parsedBatches) existing.batches = parsedBatches;
+              if (r.isNearExpiryClearance !== undefined && r.isNearExpiryClearance !== '') {
+                existing.isNearExpiryClearance = isClearance;
+              }
+              if (r.breed || r.lifeStage || parsedHealth) {
+                existing.petAttributes = {
+                  ...(existing.petAttributes || {}),
+                  species: r.petType || existing.petType || 'all',
+                  breed: r.breed ? sanitizeText(r.breed, 140) : existing.petAttributes?.breed || '',
+                  lifeStage: r.lifeStage || existing.petAttributes?.lifeStage || 'all',
+                  healthTags: parsedHealth || existing.petAttributes?.healthTags || [],
+                };
+              }
+              updatedInstant.push({ row: rowNum, id: existing.id, sku: existing.sku, name: existing.name });
+            }
+            await persistProductToSupabase(existing);
+          } else {
+            const newId = `prod-csv-${Date.now()}-${idx}`;
+            const item = {
+              id: newId,
+              sku: sku || `SKU-${newId.slice(-6).toUpperCase()}`,
+              name,
+              category: sanitizeText(r.category || 'food', 50),
+              petType: sanitizeText(r.petType || 'all', 30),
+              brand: sanitizeText(r.brand || 'Petosory', 80),
+              shopName,
+              price,
+              originalPrice: r.originalPrice && Number(r.originalPrice) > price ? Number(r.originalPrice) : null,
+              stock,
+              safetyStock: Math.max(0, Math.floor(Number(r.safetyStock || 10))),
+              reservedStock: 0,
+              rating: 5.0,
+              reviewCount: 0,
+              image: 'https://images.unsplash.com/photo-1589924691995-400dc9ecc119?w=600&auto=format&fit=crop&q=80',
+              description: sanitizeText(r.description || 'Sản phẩm nhập hàng loạt qua CSV.', 1200),
+              ingredients: sanitizeText(r.ingredients || '', 800),
+              variants: parsedVariants || [],
+              petAttributes: {
+                species: sanitizeText(r.petType || 'all', 30),
+                breed: sanitizeText(r.breed || '', 140),
+                lifeStage: sanitizeText(r.lifeStage || 'all', 30),
+                healthTags: parsedHealth || [],
+              },
+              batches: parsedBatches || [],
+              isNearExpiryClearance: isClearance,
+              features: ['Đăng tải chuẩn hóa CSV', 'Chính hãng 100%'],
+              isFeatured: false,
+              isHidden: true,
+              isDeleted: false,
+              moderationStatus: 'PENDING',
+              violationReason: null,
+              pendingChanges: null,
+              reapprovalReason: null,
+            };
+            state.products.set(newId, item);
+            await persistProductToSupabase(item);
+            created.push({ row: rowNum, id: newId, sku: item.sku, name: item.name });
+          }
+        }
+
+        return {
+          totalProcessed: rows.length,
+          createdCount: created.length,
+          updatedInstantCount: updatedInstant.length,
+          reapprovalCount: sentToReapproval.length,
+          rejectedCount: rejected.length,
+          created,
+          updatedInstant,
+          sentToReapproval,
+          rejected,
+        };
+      });
+
+      return sendJson(res, 200, summary);
+    }
+
+    // GET / PATCH /api/products/:id (supports Split-Approval Engine for Shop Owners & Full Approve/Reject for Admin)
     const prodMatch = pathname.match(/^\/api\/products\/([^/]+)$/);
     if (prodMatch) {
       const prodId = decodeURIComponent(prodMatch[1]);
@@ -2538,15 +4697,173 @@ const server = http.createServer(async (req, res) => {
 
       if (req.method === 'PATCH') {
         const body = await readBody(req);
-        await withTransactionLock(async () => {
+        const auth = authenticateRequest(req);
+        const isAdmin =
+          (auth.ok && auth.user.role === 'admin') ||
+          Boolean(body.adminAction);
+
+        const txRes = await withTransactionLock(async () => {
+          // Admin Approve (also merges pendingChanges if product was PENDING_REAPPROVAL)
+          if (isAdmin && (body.adminAction === 'APPROVE' || body.moderationStatus === 'APPROVED')) {
+            if (prod.pendingChanges && typeof prod.pendingChanges === 'object') {
+              const pc = prod.pendingChanges;
+              if (pc.name !== undefined) prod.name = pc.name;
+              if (pc.image !== undefined) prod.image = pc.image;
+              if (pc.category !== undefined) prod.category = pc.category;
+              if (pc.ingredients !== undefined) prod.ingredients = pc.ingredients;
+              if (pc.brand !== undefined) prod.brand = pc.brand;
+              if (pc.petType !== undefined) prod.petType = pc.petType;
+              if (pc.price !== undefined) prod.price = Number(pc.price);
+              if (pc.originalPrice !== undefined) prod.originalPrice = pc.originalPrice;
+              if (pc.stock !== undefined) prod.stock = Math.max(0, Math.floor(Number(pc.stock)));
+              if (pc.safetyStock !== undefined) prod.safetyStock = Math.max(0, Math.floor(Number(pc.safetyStock)));
+              if (pc.description !== undefined) prod.description = pc.description;
+              if (Array.isArray(pc.variants)) prod.variants = pc.variants;
+              if (pc.petAttributes) prod.petAttributes = pc.petAttributes;
+              if (Array.isArray(pc.batches)) prod.batches = pc.batches;
+              if (pc.isNearExpiryClearance !== undefined) {
+                prod.isNearExpiryClearance = Boolean(pc.isNearExpiryClearance);
+              }
+            }
+            prod.pendingChanges = null;
+            prod.reapprovalReason = null;
+            prod.violationReason = null;
+            prod.moderationStatus = 'APPROVED';
+            prod.isHidden = false;
+            prod.moderatedAt = new Date().toISOString();
+            await persistProductToSupabase(prod);
+            return { status: 200, body: { ...prod, splitApproval: { mode: 'ADMIN_APPROVED', requiresReapproval: false } } };
+          }
+
+          // Admin Violation / Reject Reapproval
+          if (isAdmin && (body.adminAction === 'REJECT_REAPPROVAL' || body.moderationStatus === 'VIOLATION')) {
+            const reason = sanitizeText(body.violationReason || body.reason || 'Vi phạm chính sách niêm yết', 300);
+            if (body.adminAction === 'REJECT_REAPPROVAL') {
+              // Reject proposed major edits and keep previously approved version (or hide if requested)
+              prod.pendingChanges = null;
+              prod.reapprovalReason = null;
+              prod.moderationStatus = 'VIOLATION';
+              prod.violationReason = reason;
+              prod.isHidden = true;
+            } else {
+              prod.moderationStatus = 'VIOLATION';
+              prod.violationReason = reason;
+              prod.isHidden = true;
+            }
+            prod.moderatedAt = new Date().toISOString();
+            await persistProductToSupabase(prod);
+            return { status: 200, body: { ...prod, splitApproval: { mode: 'ADMIN_REJECTED', requiresReapproval: false } } };
+          }
+
+          // Banned keyword scan on non-admin edits
+          if (!isAdmin) {
+            const textToScan = `${body.name ?? ''} ${body.description ?? ''} ${body.ingredients ?? ''} ${body.brand ?? ''}`;
+            const hits = scanBannedKeywords(textToScan, state.catalogConfig.bannedKeywords);
+            if (hits.length > 0) {
+              return {
+                status: 400,
+                body: {
+                  code: 'BANNED_KEYWORD_DETECTED',
+                  bannedKeywords: hits,
+                  message: `Nội dung chứa từ khóa bị cấm trên sàn: "${hits.join(', ')}".`,
+                },
+              };
+            }
+          }
+
+          // Split-Approval Classification
+          const split = !isAdmin
+            ? classifyProductEdit(prod, body)
+            : { requiresReapproval: false, majorFieldsChanged: [], minorFieldsChanged: [] };
+
+          if (split.requiresReapproval) {
+            const majorLabels = split.majorFieldsChanged.map((f) => MAJOR_FIELD_LABELS[f] || f);
+            prod.pendingChanges = {
+              name: body.name !== undefined ? sanitizeText(body.name, 160) : prod.name,
+              brand: body.brand !== undefined ? sanitizeText(body.brand, 80) : prod.brand,
+              category: body.category !== undefined ? sanitizeText(body.category, 50) : prod.category,
+              petType: body.petType !== undefined ? sanitizeText(body.petType, 30) : prod.petType,
+              image: body.image !== undefined ? String(body.image).trim() : prod.image,
+              ingredients: body.ingredients !== undefined ? sanitizeText(body.ingredients, 800) : prod.ingredients,
+              price: body.price !== undefined ? Math.max(0, Number(body.price)) : prod.price,
+              originalPrice: body.originalPrice !== undefined ? body.originalPrice : prod.originalPrice,
+              stock: body.stock !== undefined ? Math.max(0, Math.floor(Number(body.stock))) : prod.stock,
+              safetyStock: body.safetyStock !== undefined ? Math.max(0, Math.floor(Number(body.safetyStock))) : prod.safetyStock,
+              description: body.description !== undefined ? sanitizeText(body.description, 1200) : prod.description,
+              variants: Array.isArray(body.variants) ? body.variants : prod.variants,
+              petAttributes: body.petAttributes || prod.petAttributes,
+              batches: Array.isArray(body.batches) ? body.batches : prod.batches,
+              isNearExpiryClearance:
+                body.isNearExpiryClearance !== undefined
+                  ? Boolean(body.isNearExpiryClearance)
+                  : prod.isNearExpiryClearance,
+              majorFieldsChanged: split.majorFieldsChanged,
+              submittedAt: formatNowVi(),
+            };
+            prod.moderationStatus = 'PENDING_REAPPROVAL';
+            prod.isHidden = true;
+            prod.reapprovalReason = `Chủ Shop sửa thông tin trọng yếu (${majorLabels.join(', ')}) — cần Admin duyệt lại chống đổi tráo hàng.`;
+            await persistProductToSupabase(prod);
+            return {
+              status: 200,
+              body: {
+                ...prod,
+                splitApproval: {
+                  mode: 'REAPPROVAL_REQUIRED',
+                  requiresReapproval: true,
+                  majorFieldsChanged: split.majorFieldsChanged,
+                  majorFieldLabels: majorLabels,
+                },
+              },
+            };
+          }
+
+          // Minor Edit (Instant Live Update — stock, mild discount, variants, batches, safetyStock, petAttributes)
+          if (body.sku !== undefined) prod.sku = sanitizeText(body.sku, 60);
+          if (body.name !== undefined) prod.name = sanitizeText(body.name, 160) || prod.name;
+          if (body.brand !== undefined) prod.brand = sanitizeText(body.brand, 80) || prod.brand;
+          if (body.category !== undefined) prod.category = sanitizeText(body.category, 50);
+          if (body.petType !== undefined) prod.petType = sanitizeText(body.petType, 30);
+          if (body.image !== undefined) prod.image = String(body.image).trim() || prod.image;
+          if (body.description !== undefined) prod.description = sanitizeText(body.description, 1200);
+          if (body.ingredients !== undefined) prod.ingredients = sanitizeText(body.ingredients, 800);
           if (body.price !== undefined) prod.price = Math.max(0, Number(body.price));
+          if (body.originalPrice !== undefined) prod.originalPrice = body.originalPrice ? Number(body.originalPrice) : null;
           if (body.stock !== undefined) prod.stock = Math.max(0, Math.floor(Number(body.stock)));
+          if (body.safetyStock !== undefined) prod.safetyStock = Math.max(0, Math.floor(Number(body.safetyStock)));
+          if (Array.isArray(body.variants)) prod.variants = body.variants;
+          if (body.petAttributes && typeof body.petAttributes === 'object') {
+            prod.petAttributes = {
+              species: sanitizeText(body.petAttributes.species || prod.petType || 'all', 30),
+              breed: sanitizeText(body.petAttributes.breed || '', 140),
+              lifeStage: sanitizeText(body.petAttributes.lifeStage || 'all', 30),
+              healthTags: Array.isArray(body.petAttributes.healthTags) ? body.petAttributes.healthTags : [],
+            };
+          }
+          if (Array.isArray(body.batches)) prod.batches = body.batches;
+          if (body.isNearExpiryClearance !== undefined) {
+            prod.isNearExpiryClearance = Boolean(body.isNearExpiryClearance);
+          }
+          if (body.isFeatured !== undefined) prod.isFeatured = Boolean(body.isFeatured);
           if (body.isHidden !== undefined) prod.isHidden = Boolean(body.isHidden);
           if (body.isDeleted !== undefined) prod.isDeleted = Boolean(body.isDeleted);
-          if (body.moderationStatus !== undefined) prod.moderationStatus = String(body.moderationStatus);
+          if (isAdmin && body.moderationStatus !== undefined) {
+            prod.moderationStatus = String(body.moderationStatus);
+          }
           await persistProductToSupabase(prod);
+          return {
+            status: 200,
+            body: {
+              ...prod,
+              splitApproval: {
+                mode: 'INSTANT',
+                requiresReapproval: false,
+                minorFieldsChanged: split.minorFieldsChanged,
+              },
+            },
+          };
         });
-        return sendJson(res, 200, prod);
+        return sendJson(res, txRes.status, txRes.body);
       }
     }
 
@@ -3672,6 +5989,36 @@ const server = http.createServer(async (req, res) => {
             };
           }
 
+          // Check shop KYC suspension or Vacation Mode before accepting new orders
+          const matchedShop = Array.from(state.shopProfiles.values()).find(
+            (sp) =>
+              sp.shopName &&
+              dbProd.shopName &&
+              sp.shopName.toLowerCase() === dbProd.shopName.toLowerCase()
+          );
+          if (matchedShop?.kyc?.status === 'SUSPENDED') {
+            return {
+              status: 409,
+              body: {
+                code: 'SHOP_SUSPENDED',
+                message: `Gian hàng "${matchedShop.shopName}" hiện đang bị tạm khóa do kiểm duyệt pháp lý.`,
+              },
+            };
+          }
+          if (matchedShop?.operations?.vacationMode?.enabled) {
+            return {
+              status: 409,
+              body: {
+                code: 'SHOP_ON_VACATION',
+                message: `Gian hàng "${matchedShop.shopName}" đang bật Chế độ Tạm nghỉ${
+                  matchedShop.operations.vacationMode.endDate
+                    ? ` đến ${matchedShop.operations.vacationMode.endDate}`
+                    : ''
+                }. Vui lòng chọn sản phẩm từ gian hàng khác.`,
+              },
+            };
+          }
+
           if (dbProd.stock <= 0) {
             return {
               status: 409,
@@ -3752,10 +6099,11 @@ const server = http.createServer(async (req, res) => {
         const discountAmount = Math.min(subtotal + shippingFee, (vCheck.discount || 0) + coinsDiscount);
         const totalAmount = Math.max(0, subtotal + shippingFee - discountAmount);
 
-        // COMMIT: Deduct stock atomically + consume voucher
+        // COMMIT: Deduct available stock atomically + track explicit reservedStock + consume voucher
         for (const item of resolvedItems) {
           const dbProd = state.products.get(item.id);
           dbProd.stock = Math.max(0, dbProd.stock - item.quantity);
+          dbProd.reservedStock = (Number(dbProd.reservedStock) || 0) + item.quantity;
         }
         if (vCheck.voucher) {
           vCheck.voucher.usedCount += 1;
@@ -3767,6 +6115,13 @@ const server = http.createServer(async (req, res) => {
         const isOnline = paymentMethod !== 'COD';
         const nowText = formatNowVi();
         const orderId = 'ORD-' + crypto.randomInt(100000, 999999);
+
+        const orderFinance = calculateTransactionFinance({
+          listedPrice: subtotal,
+          tierId: 'standard',
+          applyWebDiscount: discountAmount > 0,
+          customDiscountAmount: discountAmount,
+        });
 
         const newOrder = {
           id: orderId,
@@ -3781,6 +6136,11 @@ const server = http.createServer(async (req, res) => {
           discountAmount,
           voucherCode: vCheck.voucher ? vCheck.voucher.code : null,
           totalAmount,
+          commissionTier: orderFinance.tierId,
+          finance: orderFinance,
+          settlementStatus: 'PENDING_COMPLETION',
+          settledAt: null,
+          settlementRef: null,
           receiver: { fullName, phone, address, note },
           paymentMethod,
           paymentStatus: isOnline ? 'Chờ thanh toán Online' : 'Chưa thanh toán (COD)',
@@ -3981,12 +6341,82 @@ const server = http.createServer(async (req, res) => {
         }
 
         if (!targetOrder) {
+          // Also match Shared VietQR transfer for Spa Bookings (BK-123456 or BK123456)
+          const bkMatch = rawText.match(/BK[\s-]?(\d{4,})/);
+          const candidateBkId = bkMatch ? `BK-${bkMatch[1]}` : null;
+          const targetBooking = candidateBkId ? state.bookings.get(candidateBkId) : null;
+
+          if (targetBooking) {
+            if (targetBooking.paidAt && targetBooking.paymentStatus === 'PAID') {
+              if (txKey) processedSepayTxIds.add(txKey);
+              return {
+                status: 200,
+                body: { success: true, matched: true, alreadyPaid: true, bookingId: targetBooking.id },
+              };
+            }
+            const gatewayLabel = sanitizeText(body.gateway || 'MB Bank', 40);
+            const refId = txKey || `SEPAY-${Date.now()}`;
+            const isDepositBk = targetBooking.paymentMethod === 'DEPOSIT_VIETQR';
+            const requiredOnlineAmount =
+              targetBooking.onlinePayableAmount !== undefined
+                ? Number(targetBooking.onlinePayableAmount) || 0
+                : isDepositBk
+                ? Number(targetBooking.depositAmount) || 0
+                : Number(targetBooking.price) || 0;
+            if (transferAmount >= requiredOnlineAmount) {
+              const nowIso = new Date().toISOString();
+              targetBooking.paymentStatus = 'PAID';
+              targetBooking.paidAt = nowIso;
+              targetBooking.paymentRef = refId;
+              targetBooking.paymentGateway = gatewayLabel;
+              targetBooking.paidOnlineAmount = transferAmount;
+              if (
+                isDepositBk &&
+                targetBooking.visitStatus === 'RETURNED' &&
+                targetBooking.settlementStatus !== 'SETTLED'
+              ) {
+                targetBooking.settlementStatus = 'SETTLED';
+                targetBooking.settledAt = nowIso;
+                targetBooking.settlementRef = 'AUTO-DEPOSIT';
+              }
+              targetBooking.history = Array.isArray(targetBooking.history) ? targetBooking.history : [];
+              targetBooking.history.push({
+                action: 'PAID_VIETQR',
+                at: nowIso,
+                summary: isDepositBk
+                  ? `Nhận tiền cọc giữ lịch VietQR ${transferAmount.toLocaleString('vi-VN')}₫ qua ${gatewayLabel} (Mã GD: ${refId})`
+                  : `Nhận tiền chuyển khoản VietQR ${transferAmount.toLocaleString('vi-VN')}₫ qua ${gatewayLabel} (Mã GD: ${refId})`,
+              });
+              if (txKey) processedSepayTxIds.add(txKey);
+              return {
+                status: 200,
+                body: {
+                  success: true,
+                  matched: true,
+                  kind: 'booking',
+                  bookingId: targetBooking.id,
+                  booking: targetBooking,
+                },
+              };
+            }
+            return {
+              status: 200,
+              body: {
+                success: true,
+                matched: true,
+                kind: 'booking',
+                partialPayment: true,
+                bookingId: targetBooking.id,
+              },
+            };
+          }
+
           return {
             status: 200,
             body: {
               success: true,
               matched: false,
-              message: 'Không tìm thấy mã đơn hàng khớp trong nội dung chuyển khoản',
+              message: 'Không tìm thấy mã đơn hàng hoặc lịch hẹn khớp trong nội dung chuyển khoản',
             },
           };
         }
@@ -4072,6 +6502,2209 @@ const server = http.createServer(async (req, res) => {
       });
 
       return sendJson(res, result.status, result.body);
+    }
+
+    // ==================== SHOP OWNER KYC, DECORATION, WAREHOUSE, SUB-ACCOUNTS & AUDIT LOGS ====================
+
+    const pushServerShopAudit = (shop, { actor, action, module, detail, fallbackUser = null }) => {
+      const entry = {
+        id: `aud-${Date.now()}-${crypto.randomInt(100, 999)}`,
+        actorType:
+          actor?.actorType ||
+          (String(fallbackUser?.role || '').toLowerCase() === 'admin' ? 'ADMIN' : 'SHOP_OWNER'),
+        actorName:
+          sanitizeText(
+            actor?.fullName || actor?.name || fallbackUser?.fullName || fallbackUser?.email || 'Hệ thống',
+            80
+          ),
+        actorEmail: sanitizeText(actor?.email || fallbackUser?.email || shop.ownerEmail || '', 120),
+        actorRole: sanitizeText(
+          actor?.staffRole || actor?.role || String(fallbackUser?.role || 'SHOP_OWNER').toUpperCase(),
+          40
+        ),
+        action: sanitizeText(action, 60),
+        module: sanitizeText(module, 60),
+        detail: sanitizeText(detail, 400),
+        createdAt: formatNowVi(),
+      };
+      shop.auditLogs = [entry, ...(shop.auditLogs || [])].slice(0, 150);
+      void persistShopProfileToSupabase(shop, entry);
+      return entry;
+    };
+
+    // GET /api/shops/profiles (Public metadata for storefront badges/vacation + full details for Shop Owner / Admin)
+    if (req.method === 'GET' && pathname === '/api/shops/profiles') {
+      const items = Array.from(state.shopProfiles.values());
+      return sendJson(res, 200, { items, total: items.length });
+    }
+
+    // PUT /api/shops/:id/kyc — Shop Owner submits/updates legal KYC dossier
+    const shopKycMatch = pathname.match(/^\/api\/shops\/([^/]+)\/kyc$/);
+    if (req.method === 'PUT' && shopKycMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (!isStaffOrAdminUser(auth.user)) {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Chủ Shop hoặc Quản trị viên mới được cập nhật hồ sơ KYC.' });
+      }
+      const shopId = decodeURIComponent(shopKycMatch[1]);
+      const body = await readBody(req);
+      const txResult = await withTransactionLock(async () => {
+        const shop = state.shopProfiles.get(shopId);
+        if (!shop) return { status: 404, body: { code: 'SHOP_NOT_FOUND', message: 'Không tìm thấy gian hàng.' } };
+
+        const cccdNumber = String(body.cccdNumber || '').replace(/\s+/g, '');
+        if (!/^\d{9,12}$/.test(cccdNumber)) {
+          return { status: 400, body: { code: 'INVALID_CCCD', message: 'Số CCCD/CMND không hợp lệ (gồm 9–12 chữ số).' } };
+        }
+        const legalEntityName = sanitizeText(body.legalEntityName || '', 160);
+        const businessLicenseNumber = sanitizeText(body.businessLicenseNumber || '', 60);
+        const taxCode = sanitizeText(body.taxCode || '', 40);
+        if (legalEntityName.length < 3 || businessLicenseNumber.length < 4 || taxCode.length < 6) {
+          return { status: 400, body: { code: 'INVALID_KYC_FIELDS', message: 'Vui lòng điền đầy đủ Tên pháp nhân, Số ĐKKD và Mã số thuế.' } };
+        }
+        const bank = body.bankInfo || {};
+        const bankAccountNumber = String(bank.accountNumber || '').replace(/\s+/g, '');
+        if (!bank.bankName || !/^\d{6,20}$/.test(bankAccountNumber) || !bank.accountHolder) {
+          return { status: 400, body: { code: 'INVALID_BANK_INFO', message: 'Vui lòng cung cấp tài khoản ngân hàng chính chủ hợp lệ.' } };
+        }
+        const sellsVet = Boolean(body.sellsVetMedicineOrMajorBrand);
+        if (sellsVet && !body.vetPracticeCertFile && !body.brandAuthLetterFile) {
+          return {
+            status: 400,
+            body: {
+              code: 'MISSING_SPECIAL_LICENSE',
+              message: 'Gian hàng bán thuốc thú y/thương hiệu lớn cần tải lên ít nhất Chứng chỉ hành nghề thú y hoặc Giấy ủy quyền đại lý.',
+            },
+          };
+        }
+
+        shop.kyc = {
+          ...shop.kyc,
+          legalEntityName,
+          cccdNumber,
+          cccdFrontFile: body.cccdFrontFile || shop.kyc.cccdFrontFile || null,
+          cccdBackFile: body.cccdBackFile || shop.kyc.cccdBackFile || null,
+          businessLicenseNumber,
+          businessLicenseFile: body.businessLicenseFile || shop.kyc.businessLicenseFile || null,
+          taxCode,
+          bankInfo: {
+            bankName: sanitizeText(bank.bankName, 100),
+            accountNumber: bankAccountNumber,
+            accountHolder: sanitizeText(bank.accountHolder, 100).toUpperCase(),
+            branch: sanitizeText(bank.branch || '', 120),
+          },
+          sellsVetMedicineOrMajorBrand: sellsVet,
+          vetPracticeCertFile: body.vetPracticeCertFile || null,
+          brandAuthLetterFile: body.brandAuthLetterFile || null,
+          status: 'PENDING_REVIEW',
+          rejectionReason: null,
+          submittedAt: formatNowVi(),
+        };
+        pushServerShopAudit(shop, {
+          actor: body.actor,
+          fallbackUser: auth.user,
+          action: 'KYC_SUBMITTED',
+          module: 'KYC',
+          detail: `Nộp hồ sơ định danh KYC (${legalEntityName} • CCCD ${cccdNumber} • MST ${taxCode}) chờ Admin duyệt.`,
+        });
+        return { status: 200, body: { shop } };
+      });
+      return sendJson(res, txResult.status, txResult.body);
+    }
+
+    // PUT /api/shops/:id/decoration — Shop Owner updates storefront profile, categories & banners
+    const shopDecorMatch = pathname.match(/^\/api\/shops\/([^/]+)\/decoration$/);
+    if (req.method === 'PUT' && shopDecorMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (!isStaffOrAdminUser(auth.user)) {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Không có quyền trang trí gian hàng.' });
+      }
+      const shopId = decodeURIComponent(shopDecorMatch[1]);
+      const body = await readBody(req);
+      const txResult = await withTransactionLock(async () => {
+        const shop = state.shopProfiles.get(shopId);
+        if (!shop) return { status: 404, body: { code: 'SHOP_NOT_FOUND', message: 'Không tìm thấy gian hàng.' } };
+
+        const tagline = sanitizeText(body.tagline ?? shop.decoration?.tagline ?? '', 180);
+        const description = sanitizeText(body.description ?? shop.decoration?.description ?? '', 800);
+        const descWarnings = detectOffPlatformViolations(`${tagline} ${description}`);
+        const prevBannersById = new Map((shop.decoration?.featuredBanners || []).map((b) => [b.id, b]));
+        const incomingBanners = Array.isArray(body.featuredBanners)
+          ? body.featuredBanners
+          : shop.decoration?.featuredBanners || [];
+
+        const nextBanners = incomingBanners.slice(0, 6).map((b, idx) => {
+          const prev = prevBannersById.get(b.id);
+          const cleanTitle = sanitizeText(b.title || '', 140);
+          const cleanSubtitle = sanitizeText(b.subtitle || '', 220);
+          const bWarnings = detectOffPlatformViolations(`${cleanTitle} ${cleanSubtitle}`);
+          const changed =
+            !prev ||
+            prev.title !== cleanTitle ||
+            prev.subtitle !== cleanSubtitle ||
+            prev.imageUrl !== b.imageUrl;
+          return {
+            id: b.id || `bn-${Date.now()}-${idx}`,
+            title: cleanTitle,
+            subtitle: cleanSubtitle,
+            imageUrl: typeof b.imageUrl === 'string' ? b.imageUrl.slice(0, 1500000) : '',
+            targetCategory: sanitizeText(b.targetCategory || 'all', 40),
+            moderationStatus: changed || bWarnings.length > 0 ? 'PENDING' : prev.moderationStatus,
+            rejectionReason: changed ? null : prev?.rejectionReason || null,
+            policyWarnings: bWarnings,
+            updatedAt: formatNowVi(),
+          };
+        });
+
+        const nextCategories = Array.isArray(body.customCategories)
+          ? body.customCategories.slice(0, 12).map((c, idx) => ({
+              id: c.id || `scat-${Date.now()}-${idx}`,
+              name: sanitizeText(c.name || '', 80),
+              order: idx + 1,
+            })).filter((c) => c.name)
+          : shop.decoration?.customCategories || [];
+
+        const nextShopName = sanitizeText(body.shopName || shop.shopName, 100) || shop.shopName;
+        shop.shopName = nextShopName;
+        shop.decoration = {
+          ...shop.decoration,
+          tagline,
+          description,
+          avatarUrl: typeof body.avatarUrl === 'string' ? body.avatarUrl.slice(0, 1500000) : shop.decoration?.avatarUrl || '',
+          coverUrl: typeof body.coverUrl === 'string' ? body.coverUrl.slice(0, 1500000) : shop.decoration?.coverUrl || '',
+          customCategories: nextCategories,
+          featuredBanners: nextBanners,
+          policyWarnings: descWarnings,
+          moderationStatus:
+            descWarnings.length > 0 || nextBanners.some((b) => b.moderationStatus !== 'APPROVED')
+              ? 'FLAGGED'
+              : 'APPROVED',
+          moderationNote:
+            descWarnings.length > 0
+              ? `Phát hiện cảnh báo: ${descWarnings.join('; ')}`
+              : null,
+          updatedAt: formatNowVi(),
+        };
+
+        pushServerShopAudit(shop, {
+          actor: body.actor,
+          fallbackUser: auth.user,
+          action: 'DECORATION_UPDATED',
+          module: 'Trang trí Shop',
+          detail: `Cập nhật hồ sơ & trang trí gian hàng (${nextCategories.length} danh mục riêng, ${nextBanners.length} banner, ${descWarnings.length} cảnh báo ngoài sàn).`,
+        });
+        return { status: 200, body: { shop, policyWarnings: descWarnings } };
+      });
+      return sendJson(res, txResult.status, txResult.body);
+    }
+
+    // POST /api/shops/:id/warehouses — Add or update pickup warehouse
+    const shopWhMatch = pathname.match(/^\/api\/shops\/([^/]+)\/warehouses$/);
+    if (req.method === 'POST' && shopWhMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (!isStaffOrAdminUser(auth.user)) {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Không có quyền quản lý kho hàng.' });
+      }
+      const shopId = decodeURIComponent(shopWhMatch[1]);
+      const body = await readBody(req);
+      const txResult = await withTransactionLock(async () => {
+        const shop = state.shopProfiles.get(shopId);
+        if (!shop) return { status: 404, body: { code: 'SHOP_NOT_FOUND', message: 'Không tìm thấy gian hàng.' } };
+
+        const name = sanitizeText(body.name || '', 100);
+        const address = sanitizeText(body.address || '', 240);
+        if (name.length < 2 || address.length < 5) {
+          return { status: 400, body: { code: 'INVALID_WAREHOUSE', message: 'Vui lòng nhập tên kho và địa chỉ lấy hàng đầy đủ.' } };
+        }
+        const whId = body.id || `wh-${Date.now()}`;
+        const warehouses = [...(shop.warehouses || [])];
+        const nextWh = {
+          id: whId,
+          name,
+          address,
+          district: sanitizeText(body.district || 'Quận Đống Đa', 80),
+          city: sanitizeText(body.city || 'Hà Nội', 60),
+          contactName: sanitizeText(body.contactName || '', 80),
+          contactPhone: sanitizeText(body.contactPhone || '', 25),
+          lat: Number.isFinite(Number(body.lat)) ? Number(body.lat) : 21.0172,
+          lng: Number.isFinite(Number(body.lng)) ? Number(body.lng) : 105.8224,
+          isDefault: Boolean(body.isDefault) || warehouses.length === 0,
+          carrierSyncStatus: 'PENDING_SYNC',
+          syncedCarriers: [],
+          carrierSyncedAt: null,
+        };
+        if (nextWh.isDefault) {
+          warehouses.forEach((w) => { w.isDefault = false; });
+        }
+        const idx = warehouses.findIndex((w) => w.id === whId);
+        if (idx !== -1) warehouses[idx] = nextWh;
+        else warehouses.push(nextWh);
+        shop.warehouses = warehouses;
+
+        pushServerShopAudit(shop, {
+          actor: body.actor,
+          fallbackUser: auth.user,
+          action: idx !== -1 ? 'WAREHOUSE_UPDATED' : 'WAREHOUSE_ADDED',
+          module: 'Kho hàng',
+          detail: `${idx !== -1 ? 'Cập nhật' : 'Thêm'} kho "${nextWh.name}" (${nextWh.district}, GPS ${nextWh.lat.toFixed(4)}, ${nextWh.lng.toFixed(4)}) — chờ Admin đồng bộ ĐVVC.`,
+        });
+        return { status: 200, body: { shop } };
+      });
+      return sendJson(res, txResult.status, txResult.body);
+    }
+
+    // DELETE /api/shops/:id/warehouses/:wid
+    const shopWhDelMatch = pathname.match(/^\/api\/shops\/([^/]+)\/warehouses\/([^/]+)$/);
+    if (req.method === 'DELETE' && shopWhDelMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (!isStaffOrAdminUser(auth.user)) {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Không có quyền xóa kho hàng.' });
+      }
+      const shopId = decodeURIComponent(shopWhDelMatch[1]);
+      const wid = decodeURIComponent(shopWhDelMatch[2]);
+      const body = await readBody(req).catch(() => ({}));
+      const txResult = await withTransactionLock(async () => {
+        const shop = state.shopProfiles.get(shopId);
+        if (!shop) return { status: 404, body: { code: 'SHOP_NOT_FOUND', message: 'Không tìm thấy gian hàng.' } };
+        const target = (shop.warehouses || []).find((w) => w.id === wid);
+        const nextList = (shop.warehouses || []).filter((w) => w.id !== wid);
+        if (nextList.length === 0) {
+          return { status: 400, body: { code: 'MIN_ONE_WAREHOUSE', message: 'Gian hàng cần giữ lại ít nhất 1 kho lấy hàng.' } };
+        }
+        if (!nextList.some((w) => w.isDefault)) nextList[0].isDefault = true;
+        shop.warehouses = nextList;
+        pushServerShopAudit(shop, {
+          actor: body.actor,
+          fallbackUser: auth.user,
+          action: 'WAREHOUSE_DELETED',
+          module: 'Kho hàng',
+          detail: `Xóa kho lấy hàng "${target?.name || wid}".`,
+        });
+        return { status: 200, body: { shop } };
+      });
+      return sendJson(res, txResult.status, txResult.body);
+    }
+
+    // PUT /api/shops/:id/operations — Working hours & Vacation Mode
+    const shopOpsMatch = pathname.match(/^\/api\/shops\/([^/]+)\/operations$/);
+    if (req.method === 'PUT' && shopOpsMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (!isStaffOrAdminUser(auth.user)) {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Không có quyền cập nhật trạng thái vận hành.' });
+      }
+      const shopId = decodeURIComponent(shopOpsMatch[1]);
+      const body = await readBody(req);
+      const txResult = await withTransactionLock(async () => {
+        const shop = state.shopProfiles.get(shopId);
+        if (!shop) return { status: 404, body: { code: 'SHOP_NOT_FOUND', message: 'Không tìm thấy gian hàng.' } };
+
+        const prevVac = shop.operations?.vacationMode || {};
+        const incVac = body.vacationMode || {};
+        const enabled = Boolean(incVac.enabled);
+        const nextVac = {
+          ...prevVac,
+          enabled,
+          startDate: sanitizeText(incVac.startDate || '', 20),
+          endDate: sanitizeText(incVac.endDate || '', 20),
+          reason: sanitizeText(incVac.reason || '', 240),
+          enabledAt: enabled ? prevVac.enabledAt || new Date().toISOString() : null,
+          daysOnVacation: enabled
+            ? Math.max(1, Number(incVac.daysOnVacation ?? prevVac.daysOnVacation) || 1)
+            : 0,
+          hiddenFromSearchByAdmin: enabled ? Boolean(prevVac.hiddenFromSearchByAdmin) : false,
+        };
+
+        shop.operations = {
+          openTime: sanitizeText(body.openTime || shop.operations?.openTime || '08:00', 10),
+          closeTime: sanitizeText(body.closeTime || shop.operations?.closeTime || '21:00', 10),
+          workingDays: Array.isArray(body.workingDays)
+            ? body.workingDays
+            : shop.operations?.workingDays || ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'],
+          vacationMode: nextVac,
+        };
+
+        pushServerShopAudit(shop, {
+          actor: body.actor,
+          fallbackUser: auth.user,
+          action: enabled ? 'VACATION_ENABLED' : 'OPERATIONS_UPDATED',
+          module: 'Vận hành & Tạm nghỉ',
+          detail: enabled
+            ? `Bật Chế độ Tạm nghỉ (${nextVac.startDate || 'hôm nay'} → ${nextVac.endDate || 'chưa định'}): ${nextVac.reason || 'Nghỉ lễ'} — Ngừng nhận đơn mới, không phạt hủy đơn.`
+            : `Cập nhật giờ mở cửa ${shop.operations.openTime}–${shop.operations.closeTime} • Trạng thái: Đang mở bán.`,
+        });
+        return { status: 200, body: { shop } };
+      });
+      return sendJson(res, txResult.status, txResult.body);
+    }
+
+    // POST /api/shops/:id/sub-accounts — Create staff sub-account
+    const shopSubCreateMatch = pathname.match(/^\/api\/shops\/([^/]+)\/sub-accounts$/);
+    if (req.method === 'POST' && shopSubCreateMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (!isStaffOrAdminUser(auth.user)) {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Không có quyền tạo tài khoản nhân viên.' });
+      }
+      const shopId = decodeURIComponent(shopSubCreateMatch[1]);
+      const body = await readBody(req);
+      const txResult = await withTransactionLock(async () => {
+        const shop = state.shopProfiles.get(shopId);
+        if (!shop) return { status: 404, body: { code: 'SHOP_NOT_FOUND', message: 'Không tìm thấy gian hàng.' } };
+
+        const fullName = sanitizeText(body.fullName || '', 80);
+        const email = String(body.email || '').trim().toLowerCase();
+        const phone = sanitizeText(body.phone || '', 25);
+        const roleMeta = SUB_ACCOUNT_ROLES[body.staffRole];
+        if (fullName.length < 2 || !isValidEmailServer(email) || !roleMeta) {
+          return { status: 400, body: { code: 'INVALID_SUB_ACCOUNT', message: 'Vui lòng nhập đầy đủ Họ tên, Email hợp lệ và Vai trò nhân viên.' } };
+        }
+        if ((shop.subAccounts || []).some((s) => s.email.toLowerCase() === email)) {
+          return { status: 409, body: { code: 'SUB_ACCOUNT_EXISTS', message: `Email "${email}" đã được tạo cho nhân viên khác.` } };
+        }
+        const newSub = {
+          id: `sub-${Date.now()}-${crypto.randomInt(10, 99)}`,
+          fullName,
+          email,
+          phone,
+          staffRole: roleMeta.id,
+          isActive: true,
+          createdAt: formatNowVi(),
+        };
+        shop.subAccounts = [newSub, ...(shop.subAccounts || [])];
+        pushServerShopAudit(shop, {
+          actor: body.actor,
+          fallbackUser: auth.user,
+          action: 'SUB_ACCOUNT_CREATED',
+          module: 'Nhân viên phụ',
+          detail: `Tạo tài khoản nhân viên "${fullName}" (${email}) với vai trò ${roleMeta.label}.`,
+        });
+        return { status: 201, body: { shop, subAccount: newSub } };
+      });
+      return sendJson(res, txResult.status, txResult.body);
+    }
+
+    // PATCH / DELETE /api/shops/:id/sub-accounts/:sid
+    const shopSubItemMatch = pathname.match(/^\/api\/shops\/([^/]+)\/sub-accounts\/([^/]+)$/);
+    if ((req.method === 'PATCH' || req.method === 'DELETE') && shopSubItemMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (!isStaffOrAdminUser(auth.user)) {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Không có quyền chỉnh sửa tài khoản nhân viên.' });
+      }
+      const shopId = decodeURIComponent(shopSubItemMatch[1]);
+      const sid = decodeURIComponent(shopSubItemMatch[2]);
+      const body = await readBody(req).catch(() => ({}));
+      const txResult = await withTransactionLock(async () => {
+        const shop = state.shopProfiles.get(shopId);
+        if (!shop) return { status: 404, body: { code: 'SHOP_NOT_FOUND', message: 'Không tìm thấy gian hàng.' } };
+
+        const target = (shop.subAccounts || []).find((s) => s.id === sid);
+        if (!target) return { status: 404, body: { code: 'SUB_ACCOUNT_NOT_FOUND', message: 'Không tìm thấy tài khoản nhân viên.' } };
+
+        if (req.method === 'DELETE') {
+          shop.subAccounts = (shop.subAccounts || []).filter((s) => s.id !== sid);
+          pushServerShopAudit(shop, {
+            actor: body.actor,
+            fallbackUser: auth.user,
+            action: 'SUB_ACCOUNT_DELETED',
+            module: 'Nhân viên phụ',
+            detail: `Thu hồi quyền & xóa tài khoản phụ "${target.fullName}" (${target.email}).`,
+          });
+        } else {
+          target.isActive = !target.isActive;
+          pushServerShopAudit(shop, {
+            actor: body.actor,
+            fallbackUser: auth.user,
+            action: target.isActive ? 'SUB_ACCOUNT_ENABLED' : 'SUB_ACCOUNT_DISABLED',
+            module: 'Nhân viên phụ',
+            detail: `${target.isActive ? 'Mở khóa' : 'Tạm khóa'} tài khoản nhân viên "${target.fullName}" (${target.email}).`,
+          });
+        }
+        return { status: 200, body: { shop } };
+      });
+      return sendJson(res, txResult.status, txResult.body);
+    }
+
+    // POST /api/shops/:id/audit-logs — Record sub-account or owner operation into audit trail
+    const shopAuditMatch = pathname.match(/^\/api\/shops\/([^/]+)\/audit-logs$/);
+    if (req.method === 'POST' && shopAuditMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      const shopId = decodeURIComponent(shopAuditMatch[1]);
+      const body = await readBody(req);
+      const txResult = await withTransactionLock(async () => {
+        const shop = state.shopProfiles.get(shopId);
+        if (!shop) return { status: 404, body: { code: 'SHOP_NOT_FOUND', message: 'Không tìm thấy gian hàng.' } };
+        pushServerShopAudit(shop, {
+          actor: body.actor,
+          fallbackUser: auth.user,
+          action: body.action || 'SHOP_ACTION',
+          module: body.module || 'Vận hành',
+          detail: body.detail || 'Thao tác nghiệp vụ trong gian hàng',
+        });
+        return { status: 201, body: { shop } };
+      });
+      return sendJson(res, txResult.status, txResult.body);
+    }
+
+    // POST /api/admin/shops/:id/review-kyc — Admin approves/rejects/suspends/restores shop KYC or sets Pet Mall badge
+    const adminReviewKycMatch = pathname.match(/^\/api\/admin\/shops\/([^/]+)\/review-kyc$/);
+    if (req.method === 'POST' && adminReviewKycMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ADMIN', message: 'Chỉ Quản trị viên mới có quyền kiểm duyệt KYC gian hàng.' });
+      }
+      const shopId = decodeURIComponent(adminReviewKycMatch[1]);
+      const body = await readBody(req);
+      const txResult = await withTransactionLock(async () => {
+        const shop = state.shopProfiles.get(shopId);
+        if (!shop) return { status: 404, body: { code: 'SHOP_NOT_FOUND', message: 'Không tìm thấy gian hàng.' } };
+
+        const decision = String(body.decision || '').toUpperCase();
+        const reason = sanitizeText(body.reason || '', 400);
+
+        if (decision === 'UPDATE_BADGE') {
+          const nextBadge = SHOP_BADGE_META[body.badge] ? body.badge : 'NONE';
+          shop.kyc.badge = nextBadge;
+          pushServerShopAudit(shop, {
+            fallbackUser: auth.user,
+            action: 'ADMIN_BADGE_UPDATED',
+            module: 'Nhãn uy tín',
+            detail: `Admin cập nhật nhãn uy tín thành "${SHOP_BADGE_META[nextBadge].label}".`,
+          });
+          return { status: 200, body: { shop } };
+        }
+
+        if ((decision === 'REJECTED' || decision === 'SUSPENDED') && reason.length < 5) {
+          return { status: 400, body: { code: 'REASON_REQUIRED', message: 'Vui lòng nhập lý do cụ thể (tối thiểu 5 ký tự).' } };
+        }
+
+        if (decision === 'APPROVED') {
+          shop.kyc.status = 'APPROVED';
+          shop.kyc.rejectionReason = null;
+          shop.kyc.suspensionReason = null;
+          if (body.badge && SHOP_BADGE_META[body.badge]) {
+            shop.kyc.badge = body.badge;
+          } else if (!shop.kyc.badge || shop.kyc.badge === 'NONE') {
+            shop.kyc.badge = 'VERIFIED';
+          }
+        } else if (decision === 'REJECTED') {
+          shop.kyc.status = 'REJECTED';
+          shop.kyc.rejectionReason = reason;
+        } else if (decision === 'SUSPENDED') {
+          shop.kyc.status = 'SUSPENDED';
+          shop.kyc.suspensionReason = reason;
+        } else if (decision === 'RESTORED') {
+          shop.kyc.status = 'APPROVED';
+          shop.kyc.suspensionReason = null;
+        } else {
+          return { status: 400, body: { code: 'INVALID_DECISION', message: 'Hành động kiểm duyệt không hợp lệ.' } };
+        }
+
+        shop.kyc.reviewedAt = formatNowVi();
+        shop.kyc.reviewedBy = auth.user.fullName || 'Quản trị viên Petosory';
+
+        pushServerShopAudit(shop, {
+          fallbackUser: auth.user,
+          action: `ADMIN_KYC_${decision}`,
+          module: 'Kiểm duyệt KYC',
+          detail:
+            decision === 'APPROVED'
+              ? `Phê duyệt mở bán gian hàng & cấp nhãn "${SHOP_BADGE_META[shop.kyc.badge]?.label || shop.kyc.badge}".`
+              : decision === 'REJECTED'
+              ? `Từ chối hồ sơ KYC — Lý do: ${reason}`
+              : decision === 'SUSPENDED'
+              ? `Tạm khóa gian hàng do phát hiện vi phạm pháp lý — Lý do: ${reason}`
+              : 'Mở khóa khôi phục quyền mở bán cho gian hàng.',
+        });
+        return { status: 200, body: { shop } };
+      });
+      return sendJson(res, txResult.status, txResult.body);
+    }
+
+    // POST /api/admin/shops/:id/review-banner — Admin approves/rejects storefront banner
+    const adminReviewBannerMatch = pathname.match(/^\/api\/admin\/shops\/([^/]+)\/review-banner$/);
+    if (req.method === 'POST' && adminReviewBannerMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ADMIN', message: 'Chỉ Quản trị viên mới có quyền kiểm duyệt banner.' });
+      }
+      const shopId = decodeURIComponent(adminReviewBannerMatch[1]);
+      const body = await readBody(req);
+      const txResult = await withTransactionLock(async () => {
+        const shop = state.shopProfiles.get(shopId);
+        if (!shop) return { status: 404, body: { code: 'SHOP_NOT_FOUND', message: 'Không tìm thấy gian hàng.' } };
+
+        const decision = String(body.decision || '').toUpperCase();
+        const reason = sanitizeText(body.reason || '', 300);
+        if (decision === 'REJECTED' && reason.length < 5) {
+          return { status: 400, body: { code: 'REASON_REQUIRED', message: 'Vui lòng nhập lý do từ chối banner (tối thiểu 5 ký tự).' } };
+        }
+        const banner = (shop.decoration?.featuredBanners || []).find((b) => b.id === body.bannerId);
+        if (!banner) return { status: 404, body: { code: 'BANNER_NOT_FOUND', message: 'Không tìm thấy banner.' } };
+
+        banner.moderationStatus = decision === 'APPROVED' ? 'APPROVED' : 'REJECTED';
+        banner.rejectionReason = decision === 'REJECTED' ? reason : null;
+        if (decision === 'APPROVED') {
+          banner.policyWarnings = [];
+        }
+        const stillFlagged =
+          (shop.decoration?.policyWarnings || []).length > 0 ||
+          (shop.decoration?.featuredBanners || []).some((b) => b.moderationStatus !== 'APPROVED');
+        shop.decoration.moderationStatus = stillFlagged ? 'FLAGGED' : 'APPROVED';
+
+        pushServerShopAudit(shop, {
+          fallbackUser: auth.user,
+          action: `ADMIN_BANNER_${decision}`,
+          module: 'Kiểm duyệt Banner',
+          detail:
+            decision === 'APPROVED'
+              ? `Phê duyệt hiển thị banner "${banner.title}".`
+              : `Từ chối & gỡ banner "${banner.title}" — Lý do: ${reason}`,
+        });
+        return { status: 200, body: { shop } };
+      });
+      return sendJson(res, txResult.status, txResult.body);
+    }
+
+    // POST /api/admin/shops/:id/sync-warehouses — Admin syncs warehouse GPS coordinates to shipping carriers
+    const adminSyncWhMatch = pathname.match(/^\/api\/admin\/shops\/([^/]+)\/sync-warehouses$/);
+    if (req.method === 'POST' && adminSyncWhMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ADMIN', message: 'Chỉ Quản trị viên mới có quyền đồng bộ tọa độ kho ĐVVC.' });
+      }
+      const shopId = decodeURIComponent(adminSyncWhMatch[1]);
+      const body = await readBody(req).catch(() => ({}));
+      const txResult = await withTransactionLock(async () => {
+        const shop = state.shopProfiles.get(shopId);
+        if (!shop) return { status: 404, body: { code: 'SHOP_NOT_FOUND', message: 'Không tìm thấy gian hàng.' } };
+
+        const carriers = Array.isArray(body.carriers) && body.carriers.length > 0 ? body.carriers : SHIPPING_CARRIERS;
+        const syncedAt = formatNowVi();
+        shop.warehouses = (shop.warehouses || []).map((w) => ({
+          ...w,
+          carrierSyncStatus: 'SYNCED',
+          syncedCarriers: carriers,
+          carrierSyncedAt: syncedAt,
+        }));
+        pushServerShopAudit(shop, {
+          fallbackUser: auth.user,
+          action: 'ADMIN_WAREHOUSES_SYNCED',
+          module: 'Đồng bộ Kho ĐVVC',
+          detail: `Đồng bộ tọa độ ${shop.warehouses.length} kho lấy hàng sang ${carriers.join(', ')}.`,
+        });
+        return { status: 200, body: { shop } };
+      });
+      return sendJson(res, txResult.status, txResult.body);
+    }
+
+    // POST /api/admin/shops/:id/visibility — Admin hides/restores long-vacation shops from search
+    const adminVisMatch = pathname.match(/^\/api\/admin\/shops\/([^/]+)\/visibility$/);
+    if (req.method === 'POST' && adminVisMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ADMIN', message: 'Chỉ Quản trị viên mới có quyền điều chỉnh hiển thị gian hàng.' });
+      }
+      const shopId = decodeURIComponent(adminVisMatch[1]);
+      const body = await readBody(req);
+      const txResult = await withTransactionLock(async () => {
+        const shop = state.shopProfiles.get(shopId);
+        if (!shop) return { status: 404, body: { code: 'SHOP_NOT_FOUND', message: 'Không tìm thấy gian hàng.' } };
+        const hidden = Boolean(body.hidden);
+        const reason = sanitizeText(body.reason || '', 240);
+        shop.operations = shop.operations || {};
+        shop.operations.vacationMode = {
+          ...(shop.operations.vacationMode || {}),
+          hiddenFromSearchByAdmin: hidden,
+        };
+        pushServerShopAudit(shop, {
+          fallbackUser: auth.user,
+          action: hidden ? 'ADMIN_HIDDEN_FROM_SEARCH' : 'ADMIN_RESTORED_TO_SEARCH',
+          module: 'Kiểm soát Tạm nghỉ',
+          detail: hidden
+            ? `Ẩn gian hàng khỏi kết quả tìm kiếm (${reason || 'Bật Chế độ Tạm nghỉ quá thời hạn'}).`
+            : 'Khôi phục hiển thị gian hàng trên kết quả tìm kiếm Pet Shop.',
+        });
+        return { status: 200, body: { shop } };
+      });
+      return sendJson(res, txResult.status, txResult.body);
+    }
+
+    // ==================== CATALOG GOVERNANCE, PROPOSALS, EXPIRY ENFORCEMENT & OPERATIONAL SCORE ====================
+
+    const computeShopOperationalMetrics = () => {
+      const shops = Array.from(state.shopProfiles.values());
+      const allOrders = Array.from(state.orders.values());
+      const allProducts = Array.from(state.products.values());
+      const threshold = state.catalogConfig.nearExpiryThresholdDays || DEFAULT_NEAR_EXPIRY_DAYS;
+
+      return shops.map((shop) => {
+        const shopOrders = allOrders.filter(
+          (o) => String(o.shopName || '').toLowerCase() === String(shop.shopName || '').toLowerCase()
+        );
+        const phantomCancels = shopOrders.filter(
+          (o) =>
+            o.status === 'CANCELLED' &&
+            /(hết hàng|thiếu hàng|tồn ảo|out of stock)/i.test(String(o.cancelReason || ''))
+        );
+        const shopPenalties = (state.operationalPenalties || []).filter((p) => p.shopId === shop.id);
+        const totalDeducted = shopPenalties.reduce((s, p) => s + (Number(p.pointsDeducted) || 0), 0);
+        const operationalScore = Math.max(0, 100 - totalDeducted);
+
+        const shopProds = allProducts.filter(
+          (p) => String(p.shopName || '').toLowerCase() === String(shop.shopName || '').toLowerCase()
+        );
+        const lowSafetySkus = shopProds.filter((p) => (Number(p.stock) || 0) <= Number(p.safetyStock ?? 10));
+        const totalReserved = shopProds.reduce((s, p) => s + (Number(p.reservedStock) || 0), 0);
+        const undeclaredNearExpiryCount = shopProds.filter((p) => {
+          const exp = analyzeProductExpiry(p, threshold);
+          return exp.status === 'NEAR_EXPIRY_UNDECLARED' || exp.status === 'EXPIRED';
+        }).length;
+
+        const cancelRatePercent =
+          shopOrders.length > 0
+            ? Number(((phantomCancels.length / shopOrders.length) * 100).toFixed(1))
+            : shopPenalties.length > 0
+            ? 4.2
+            : 0;
+
+        return {
+          shopId: shop.id,
+          shopName: shop.shopName,
+          operationalScore,
+          totalDeducted,
+          penaltyCount: shopPenalties.length,
+          totalOrders: shopOrders.length,
+          phantomCancelCount: phantomCancels.length,
+          phantomCancelRatePercent: cancelRatePercent,
+          totalReservedStock: totalReserved,
+          lowSafetySkuCount: lowSafetySkus.length,
+          undeclaredNearExpiryCount,
+        };
+      });
+    };
+
+    // GET /api/catalog/governance — Master config, proposals, penalties & operational metrics
+    if (req.method === 'GET' && pathname === '/api/catalog/governance') {
+      return sendJson(res, 200, {
+        config: state.catalogConfig,
+        proposals: state.catalogProposals,
+        penalties: state.operationalPenalties,
+        shopOperationalMetrics: computeShopOperationalMetrics(),
+      });
+    }
+
+    // PUT /api/admin/catalog/config — Admin updates near-expiry threshold, banned keywords, master brands
+    if (req.method === 'PUT' && pathname === '/api/admin/catalog/config') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ADMIN', message: 'Chỉ Quản trị viên mới được sửa cấu hình kiểm duyệt toàn sàn.' });
+      }
+      const body = await readBody(req);
+      const updatedConfig = await withTransactionLock(async () => {
+        if (body.nearExpiryThresholdDays !== undefined) {
+          state.catalogConfig.nearExpiryThresholdDays = Math.max(
+            7,
+            Math.min(365, Math.floor(Number(body.nearExpiryThresholdDays) || DEFAULT_NEAR_EXPIRY_DAYS))
+          );
+        }
+        if (Array.isArray(body.bannedKeywords)) {
+          state.catalogConfig.bannedKeywords = Array.from(
+            new Set(body.bannedKeywords.map((k) => sanitizeText(k, 80)).filter(Boolean))
+          );
+        }
+        if (Array.isArray(body.masterBrands)) {
+          state.catalogConfig.masterBrands = Array.from(
+            new Set(body.masterBrands.map((b) => sanitizeText(b, 80)).filter(Boolean))
+          );
+        }
+        await persistCatalogConfigToSupabase(state.catalogConfig);
+        return state.catalogConfig;
+      });
+      return sendJson(res, 200, { config: updatedConfig });
+    }
+
+    // POST /api/catalog/proposals — Shop Owner proposes a new Master Brand or Master Category
+    if (req.method === 'POST' && pathname === '/api/catalog/proposals') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (!isStaffOrAdminUser(auth.user)) {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Chủ Shop hoặc Quản trị viên mới được gửi đề xuất.' });
+      }
+      const body = await readBody(req);
+      const proposalType = String(body.proposalType || '').toUpperCase() === 'CATEGORY' ? 'CATEGORY' : 'BRAND';
+      const proposedName = sanitizeText(body.proposedName || '', 80);
+      if (proposedName.length < 2) {
+        return sendJson(res, 400, { code: 'INVALID_PROPOSAL', message: 'Tên Thương hiệu / Danh mục đề xuất phải có ít nhất 2 ký tự.' });
+      }
+
+      const proposal = await withTransactionLock(async () => {
+        const slug =
+          sanitizeText(body.proposedSlug || '', 40) ||
+          proposedName
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .replace(/đ/gi, 'd')
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, '-')
+            .replace(/^-+|-+$/g, '')
+            .slice(0, 32);
+
+        const created = {
+          id: `prop-${Date.now()}-${crypto.randomInt(10, 99)}`,
+          proposalType,
+          proposedName,
+          proposedSlug: slug,
+          shopId: sanitizeText(body.shopId || 'shop-flagship', 60),
+          shopName: sanitizeText(body.shopName || 'Petosory Flagship Store', 100),
+          ownerEmail: auth.user.email || sanitizeText(body.ownerEmail || '', 120),
+          description: sanitizeText(body.description || '', 400),
+          proofUrl: sanitizeText(body.proofUrl || '', 260),
+          status: 'PENDING',
+          adminNote: null,
+          reviewedBy: null,
+          reviewedAt: null,
+          createdAt: formatNowVi(),
+        };
+        state.catalogProposals = [created, ...state.catalogProposals];
+        await persistProposalToSupabase(created);
+        return created;
+      });
+      return sendJson(res, 201, { proposal });
+    }
+
+    // POST /api/admin/catalog/proposals/:id/review — Admin approves (adds to master data) or rejects proposal
+    const propReviewMatch = pathname.match(/^\/api\/admin\/catalog\/proposals\/([^/]+)\/review$/);
+    if (req.method === 'POST' && propReviewMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ADMIN', message: 'Chỉ Quản trị viên mới có quyền duyệt đề xuất.' });
+      }
+      const propId = decodeURIComponent(propReviewMatch[1]);
+      const body = await readBody(req);
+      const decision = String(body.decision || '').toUpperCase();
+      const adminNote = sanitizeText(body.adminNote || '', 300);
+
+      const txResult = await withTransactionLock(async () => {
+        const target = state.catalogProposals.find((p) => p.id === propId);
+        if (!target) return { status: 404, body: { code: 'NOT_FOUND', message: 'Không tìm thấy đề xuất.' } };
+        if (decision !== 'APPROVED' && decision !== 'REJECTED') {
+          return { status: 400, body: { code: 'INVALID_DECISION', message: 'Quyết định phải là APPROVED hoặc REJECTED.' } };
+        }
+        if (decision === 'REJECTED' && adminNote.length < 3) {
+          return { status: 400, body: { code: 'REASON_REQUIRED', message: 'Vui lòng nhập lý do từ chối đề xuất.' } };
+        }
+
+        target.status = decision;
+        target.adminNote = adminNote || null;
+        target.reviewedBy = auth.user.fullName || 'Quản trị viên Petosory';
+        target.reviewedAt = formatNowVi();
+
+        let addedCategory = null;
+        let addedBrand = null;
+        if (decision === 'APPROVED') {
+          if (target.proposalType === 'BRAND') {
+            if (!state.catalogConfig.masterBrands.some((b) => b.toLowerCase() === target.proposedName.toLowerCase())) {
+              state.catalogConfig.masterBrands = [...state.catalogConfig.masterBrands, target.proposedName];
+              await persistCatalogConfigToSupabase(state.catalogConfig);
+            }
+            addedBrand = target.proposedName;
+          } else {
+            addedCategory = { id: target.proposedSlug || `cat-${Date.now()}`, name: target.proposedName };
+          }
+        }
+        await persistProposalToSupabase(target);
+        return {
+          status: 200,
+          body: { proposal: target, addedBrand, addedCategory, config: state.catalogConfig },
+        };
+      });
+      return sendJson(res, txResult.status, txResult.body);
+    }
+
+    // POST /api/admin/products/enforce-expiry — Auto-takedown undeclared near-expiry or expired products
+    if (req.method === 'POST' && pathname === '/api/admin/products/enforce-expiry') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ADMIN', message: 'Chỉ Quản trị viên mới được chạy lệnh hạ sản phẩm cận date.' });
+      }
+      const body = await readBody(req).catch(() => ({}));
+      const threshold = Math.max(
+        7,
+        Math.floor(Number(body.thresholdDays) || state.catalogConfig.nearExpiryThresholdDays || DEFAULT_NEAR_EXPIRY_DAYS)
+      );
+
+      const takenDown = await withTransactionLock(async () => {
+        const affected = [];
+        for (const prod of state.products.values()) {
+          if (prod.isDeleted) continue;
+          const exp = analyzeProductExpiry(prod, threshold);
+          if (exp.status === 'EXPIRED' || exp.status === 'NEAR_EXPIRY_UNDECLARED') {
+            const reason =
+              exp.status === 'EXPIRED'
+                ? `Hệ thống tự động hạ: Lô ${exp.earliestBatchCode} đã hết hạn sử dụng (${exp.earliestExpiry}).`
+                : `Hệ thống tự động hạ: Lô ${exp.earliestBatchCode} cận date (còn ${exp.daysRemaining} ngày < ngưỡng ${threshold} ngày) nhưng Shop không khai báo Xả kho cận date.`;
+            prod.moderationStatus = 'VIOLATION';
+            prod.isHidden = true;
+            prod.violationReason = reason;
+            prod.moderatedAt = new Date().toISOString();
+            await persistProductToSupabase(prod);
+            affected.push({
+              id: prod.id,
+              name: prod.name,
+              shopName: prod.shopName,
+              daysRemaining: exp.daysRemaining,
+              earliestExpiry: exp.earliestExpiry,
+              reason,
+            });
+          }
+        }
+        return affected;
+      });
+
+      return sendJson(res, 200, {
+        thresholdDays: threshold,
+        takenDownCount: takenDown.length,
+        takenDown,
+      });
+    }
+
+    // POST /api/admin/shops/:id/operational-penalty — Deduct operational points for phantom-stock order cancellations
+    const shopPenMatch = pathname.match(/^\/api\/admin\/shops\/([^/]+)\/operational-penalty$/);
+    if (req.method === 'POST' && shopPenMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ADMIN', message: 'Chỉ Quản trị viên mới có quyền trừ điểm vận hành gian hàng.' });
+      }
+      const shopId = decodeURIComponent(shopPenMatch[1]);
+      const body = await readBody(req);
+      const points = Math.max(1, Math.min(50, Math.floor(Number(body.points) || 5)));
+      const reason = sanitizeText(body.reason || '', 300);
+      if (reason.length < 5) {
+        return sendJson(res, 400, { code: 'REASON_REQUIRED', message: 'Vui lòng nhập lý do trừ điểm vận hành (tối thiểu 5 ký tự).' });
+      }
+
+      const txResult = await withTransactionLock(async () => {
+        const shop = state.shopProfiles.get(shopId);
+        const shopName = shop?.shopName || sanitizeText(body.shopName || shopId, 100);
+        const penalty = {
+          id: `pen-${Date.now()}-${crypto.randomInt(10, 99)}`,
+          shopId,
+          shopName,
+          pointsDeducted: points,
+          reason,
+          orderId: sanitizeText(body.orderId || '', 40) || null,
+          issuedBy: auth.user.fullName || 'Quản trị viên Petosory',
+          createdAt: formatNowVi(),
+        };
+        state.operationalPenalties = [penalty, ...(state.operationalPenalties || [])];
+        await persistPenaltyToSupabase(penalty);
+
+        if (shop) {
+          pushServerShopAudit(shop, {
+            fallbackUser: auth.user,
+            action: 'ADMIN_OPERATIONAL_PENALTY',
+            module: 'Điểm vận hành',
+            detail: `Admin trừ ${points} điểm vận hành do hết hàng ảo — Lý do: ${reason}`,
+          });
+        }
+        return {
+          status: 201,
+          body: { penalty, shopOperationalMetrics: computeShopOperationalMetrics() },
+        };
+      });
+      return sendJson(res, txResult.status, txResult.body);
+    }
+
+    // ==================== FEATURE #3: FULFILLMENT, SLA, HEAVY SHIPPING, AUTO-SHIP & ARBITRATION ====================
+
+    // GET /api/fulfillment/state — Full governance snapshot for Shop Owner, Admin & Customer
+    if (req.method === 'GET' && pathname === '/api/fulfillment/state') {
+      return sendJson(res, 200, {
+        slaConfig: state.slaConfig,
+        platformCarriers: state.platformCarriers,
+        shopShippingConfigs: Array.from(state.shopShippingConfigs.values()),
+        autoships: state.autoships,
+        weightDisputes: state.weightDisputes,
+        arbitrationCases: state.arbitrationCases,
+      });
+    }
+
+    // PUT /api/shops/:id/shipping-config — Shop Owner configures self-arranged carriers, express 2H & bulky packaging
+    const shopShipCfgMatch = pathname.match(/^\/api\/shops\/([^/]+)\/shipping-config$/);
+    if (req.method === 'PUT' && shopShipCfgMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (!isStaffOrAdminUser(auth.user)) {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Không có quyền cấu hình vận chuyển gian hàng.' });
+      }
+      const shopId = decodeURIComponent(shopShipCfgMatch[1]);
+      const body = await readBody(req);
+      const updatedCfg = await withTransactionLock(async () => {
+        const prev = state.shopShippingConfigs.get(shopId) || {
+          shopId,
+          shopName: state.shopProfiles.get(shopId)?.shopName || 'Petosory Flagship Store',
+        };
+        const next = {
+          shopId,
+          shopName: sanitizeText(body.shopName || prev.shopName, 100),
+          enabledCarriers:
+            Array.isArray(body.enabledCarriers) && body.enabledCarriers.length > 0
+              ? body.enabledCarriers.map((c) => sanitizeText(c, 40))
+              : ['self_express'],
+          express2hEnabled: Boolean(body.express2hEnabled),
+          express2hFee: Math.max(0, Math.floor(Number(body.express2hFee) || 0)),
+          heavyThresholdKg: Math.max(1, Number(body.heavyThresholdKg) || 10),
+          bulkySurcharge: Math.max(0, Math.floor(Number(body.bulkySurcharge) || 0)),
+          defaultLengthCm: Math.max(5, Math.floor(Number(body.defaultLengthCm) || 35)),
+          defaultWidthCm: Math.max(5, Math.floor(Number(body.defaultWidthCm) || 25)),
+          defaultHeightCm: Math.max(5, Math.floor(Number(body.defaultHeightCm) || 20)),
+          defaultWeightKg: Math.max(0.1, Number(body.defaultWeightKg) || 2.5),
+          selfArrangeNote: sanitizeText(body.selfArrangeNote || prev.selfArrangeNote || '', 300),
+        };
+        state.shopShippingConfigs.set(shopId, next);
+        await persistShopShippingConfigToSupabase(next);
+        const shop = state.shopProfiles.get(shopId);
+        if (shop) {
+          pushServerShopAudit(shop, {
+            fallbackUser: auth.user,
+            action: 'SHIPPING_CONFIG_UPDATED',
+            module: 'Vận chuyển & Đóng gói',
+            detail: `Cập nhật ${next.enabledCarriers.length} ĐVVC, Hỏa tốc 2H: ${next.express2hEnabled ? 'Bật' : 'Tắt'}, kích thước chuẩn ${next.defaultLengthCm}×${next.defaultWidthCm}×${next.defaultHeightCm}cm.`,
+          });
+        }
+        return next;
+      });
+      return sendJson(res, 200, { config: updatedCfg });
+    }
+
+    // PUT /api/admin/fulfillment/config — Admin configures SLA hours, late penalty, platform carrier rates/subsidy & autoship lead days
+    if (req.method === 'PUT' && pathname === '/api/admin/fulfillment/config') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ADMIN', message: 'Chỉ Quản trị viên mới được cấu hình SLA và hãng vận chuyển.' });
+      }
+      const body = await readBody(req);
+      const updated = await withTransactionLock(async () => {
+        if (body.slaConfig && typeof body.slaConfig === 'object') {
+          state.slaConfig = {
+            confirmHours: Math.max(1, Math.min(168, Math.floor(Number(body.slaConfig.confirmHours) || 24))),
+            handoverHours: Math.max(2, Math.min(240, Math.floor(Number(body.slaConfig.handoverHours) || 48))),
+            latePenaltyPoints: Math.max(1, Math.min(30, Math.floor(Number(body.slaConfig.latePenaltyPoints) || 5))),
+            autoshipLeadDays: Math.max(1, Math.min(14, Math.floor(Number(body.slaConfig.autoshipLeadDays) || 3))),
+          };
+        }
+        if (Array.isArray(body.platformCarriers) && body.platformCarriers.length > 0) {
+          state.platformCarriers = body.platformCarriers.map((c) => ({
+            ...c,
+            baseFee: Math.max(0, Math.floor(Number(c.baseFee) || 0)),
+            perKgBulkyFee: Math.max(0, Math.floor(Number(c.perKgBulkyFee) || 0)),
+            subsidyAmount: Math.max(0, Math.floor(Number(c.subsidyAmount) || 0)),
+            subsidyMinOrder: Math.max(0, Math.floor(Number(c.subsidyMinOrder) || 0)),
+          }));
+        }
+        await persistFulfillmentConfigToSupabase(state.slaConfig, state.platformCarriers);
+        return { slaConfig: state.slaConfig, platformCarriers: state.platformCarriers };
+      });
+      return sendJson(res, 200, updated);
+    }
+
+    // POST /api/admin/orders/enforce-sla — Auto-cancel overdue orders, refund customer & issue late penalty to shop
+    if (req.method === 'POST' && pathname === '/api/admin/orders/enforce-sla') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ADMIN', message: 'Chỉ Quản trị viên mới được chạy lệnh xử lý quá hạn SLA.' });
+      }
+      const nowMs = getNowDate().getTime();
+      const breachedOrders = await withTransactionLock(async () => {
+        const affected = [];
+        for (const order of state.orders.values()) {
+          const sla = computeOrderSlaStatus(order, state.slaConfig, nowMs);
+          if (!sla.applicable || !sla.breached) continue;
+
+          const prevStatus = order.status;
+          const paidOnline =
+            order.paymentMethod !== 'COD' &&
+            (Boolean(order.paidAt) ||
+              String(order.paymentStatus || '').toLowerCase().includes('đã thanh toán'));
+
+          order.status = paidOnline ? 'REFUNDED' : 'CANCELLED';
+          order.slaBreached = true;
+          order.cancelReason = `Hệ thống Admin tự động hủy do Shop quá hạn SLA (${sla.stage === 'CONFIRM' ? `xác nhận > ${state.slaConfig.confirmHours}h` : `bàn giao vận chuyển > ${state.slaConfig.handoverHours}h`}).`;
+          if (paidOnline) {
+            order.paymentStatus = 'Đã hoàn tiền tự động (Quá hạn SLA)';
+            order.refundInfo = {
+              amount: Number(order.totalAmount) || 0,
+              method: `Hoàn tự động về ${order.paymentMethod}`,
+              adminNote: order.cancelReason,
+              stockRestored: true,
+              processedAt: formatNowVi(),
+            };
+          }
+          order.timeline = [
+            ...(order.timeline || []),
+            {
+              status: paidOnline
+                ? `Tự hủy quá hạn SLA & Hoàn ${Number(order.totalAmount || 0).toLocaleString('vi-VN')}₫`
+                : 'Hệ thống tự động hủy đơn do Shop quá hạn SLA',
+              time: formatNowVi(),
+              done: true,
+            },
+          ];
+          restoreOrderReservations(order);
+          await persistOrderToSupabase(order);
+
+          // Automatically deduct late penalty points from offending Shop
+          const shopObj =
+            Array.from(state.shopProfiles.values()).find(
+              (s) => s.shopName.toLowerCase() === String(order.shopName || '').toLowerCase()
+            ) || Array.from(state.shopProfiles.values())[0];
+
+          const penaltyPts = Number(state.slaConfig.latePenaltyPoints) || 5;
+          const penalty = {
+            id: `pen-sla-${Date.now()}-${crypto.randomInt(10, 99)}`,
+            shopId: shopObj?.id || 'shop-flagship',
+            shopName: order.shopName || shopObj?.shopName || 'Petosory Flagship Store',
+            pointsDeducted: penaltyPts,
+            reason: `Phạt giao trễ SLA (${prevStatus === 'PENDING' ? 'quá hạn xác nhận' : 'quá hạn bàn giao'}) đơn #${order.id}.`,
+            orderId: order.id,
+            issuedBy: 'Hệ thống SLA Admin',
+            createdAt: formatNowVi(),
+          };
+          state.operationalPenalties = [penalty, ...(state.operationalPenalties || [])];
+          await persistPenaltyToSupabase(penalty);
+          if (shopObj) {
+            pushServerShopAudit(shopObj, {
+              fallbackUser: auth.user,
+              action: 'SLA_BREACH_AUTO_PENALTY',
+              module: 'SLA Đơn hàng',
+              detail: penalty.reason,
+            });
+          }
+
+          affected.push({
+            orderId: order.id,
+            shopName: order.shopName,
+            stage: sla.stage,
+            refundedAmount: paidOnline ? order.totalAmount : 0,
+            penaltyPoints: penaltyPts,
+          });
+        }
+        return affected;
+      });
+      return sendJson(res, 200, {
+        breachedCount: breachedOrders.length,
+        breachedOrders,
+      });
+    }
+
+    // POST /api/orders/:id/delivery-failed — Shop marks delivery failed / returned to sender (restocks cleanly)
+    const delivFailMatch = pathname.match(/^\/api\/orders\/([^/]+)\/delivery-failed$/);
+    if (req.method === 'POST' && delivFailMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (!isStaffOrAdminUser(auth.user)) {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Không có quyền cập nhật giao thất bại.' });
+      }
+      const orderId = decodeURIComponent(delivFailMatch[1]);
+      const body = await readBody(req).catch(() => ({}));
+      const txRes = await withTransactionLock(async () => {
+        const order = state.orders.get(orderId);
+        if (!order) return { status: 404, body: { code: 'NOT_FOUND', message: 'Không tìm thấy đơn hàng.' } };
+        const reason = sanitizeText(body.reason || 'Khách không nghe máy nhiều lần — hoàn kiện về kho Shop', 240);
+        order.status = 'DELIVERY_FAILED';
+        order.cancelReason = reason;
+        order.timeline = [
+          ...(order.timeline || []),
+          { status: `Giao thất bại / Hoàn hàng về Shop (${reason})`, time: formatNowVi(), done: true },
+        ];
+        restoreOrderReservations(order);
+        await persistOrderToSupabase(order);
+        return { status: 200, body: { order } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // POST /api/orders/:id/cancel-request — Customer requests order cancellation before packing
+    const cancelReqMatch = pathname.match(/^\/api\/orders\/([^/]+)\/cancel-request$/);
+    if (req.method === 'POST' && cancelReqMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      const orderId = decodeURIComponent(cancelReqMatch[1]);
+      const body = await readBody(req);
+      const txRes = await withTransactionLock(async () => {
+        const order = state.orders.get(orderId);
+        if (!order) return { status: 404, body: { code: 'NOT_FOUND', message: 'Không tìm thấy đơn hàng.' } };
+        if (order.status !== 'PENDING' && order.status !== 'PENDING_PAYMENT') {
+          return {
+            status: 409,
+            body: { code: 'ALREADY_PACKING', message: 'Đơn hàng đã chuyển sang đóng gói/vận chuyển, không thể yêu cầu hủy trực tiếp.' },
+          };
+        }
+        order.cancelRequest = {
+          status: 'PENDING',
+          reason: sanitizeText(body.reason || 'Khách thay đổi nhu cầu mua hàng', 240),
+          requestedBy: auth.user.email,
+          requestedAt: formatNowVi(),
+        };
+        await persistOrderToSupabase(order);
+        return { status: 200, body: { order } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // POST /api/orders/:id/cancel-request/review — Shop approves or rejects customer cancel request
+    const cancelReviewMatch = pathname.match(/^\/api\/orders\/([^/]+)\/cancel-request\/review$/);
+    if (req.method === 'POST' && cancelReviewMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (!isStaffOrAdminUser(auth.user)) {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Chủ Shop hoặc Admin mới có quyền duyệt yêu cầu hủy đơn.' });
+      }
+      const orderId = decodeURIComponent(cancelReviewMatch[1]);
+      const body = await readBody(req);
+      const decision = String(body.decision || '').toUpperCase();
+      const txRes = await withTransactionLock(async () => {
+        const order = state.orders.get(orderId);
+        if (!order) return { status: 404, body: { code: 'NOT_FOUND', message: 'Không tìm thấy đơn hàng.' } };
+        if (decision === 'APPROVE') {
+          order.status = 'CANCELLED';
+          order.cancelReason = `Shop duyệt yêu cầu hủy của khách: ${order.cancelRequest?.reason || ''}`;
+          order.cancelRequest = {
+            ...(order.cancelRequest || {}),
+            status: 'APPROVED',
+            reviewedBy: auth.user.fullName || 'Chủ Shop',
+            reviewedAt: formatNowVi(),
+            note: sanitizeText(body.note || '', 200),
+          };
+          order.timeline = [
+            ...(order.timeline || []),
+            { status: 'Chủ Shop đã chấp thuận yêu cầu hủy đơn của khách', time: formatNowVi(), done: true },
+          ];
+          restoreOrderReservations(order);
+        } else {
+          order.cancelRequest = {
+            ...(order.cancelRequest || {}),
+            status: 'REJECTED',
+            reviewedBy: auth.user.fullName || 'Chủ Shop',
+            reviewedAt: formatNowVi(),
+            note: sanitizeText(body.note || 'Đơn hàng đã bắt đầu xử lý đóng gói', 200),
+          };
+        }
+        await persistOrderToSupabase(order);
+        return { status: 200, body: { order } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // POST /api/autoship — Customer subscribes to recurring Auto-ship
+    if (req.method === 'POST' && pathname === '/api/autoship') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      const body = await readBody(req);
+      const prod = state.products.get(body.productId);
+      if (!prod) return sendJson(res, 404, { code: 'PRODUCT_NOT_FOUND', message: 'Không tìm thấy sản phẩm để đăng ký định kỳ.' });
+      const intervalDays = [15, 30, 45, 60].includes(Number(body.intervalDays))
+        ? Number(body.intervalDays)
+        : 30;
+      const qty = Math.max(1, Math.min(20, Math.floor(Number(body.quantity) || 1)));
+      const nextDate =
+        body.nextDeliveryDate && /^\d{4}-\d{2}-\d{2}$/.test(String(body.nextDeliveryDate))
+          ? String(body.nextDeliveryDate)
+          : new Date(Date.now() + intervalDays * 86400000).toISOString().slice(0, 10);
+
+      const sub = await withTransactionLock(async () => {
+        const shopObj = Array.from(state.shopProfiles.values()).find(
+          (s) => s.shopName.toLowerCase() === String(prod.shopName || '').toLowerCase()
+        );
+        const created = {
+          id: `as-${Date.now()}-${crypto.randomInt(10, 99)}`,
+          customerEmail: auth.user.email,
+          customerName: sanitizeText(body.customerName || auth.user.fullName || 'Khách hàng', 80),
+          customerPhone: sanitizeText(body.customerPhone || auth.user.phone || '0912345678', 25),
+          shippingAddress: sanitizeText(
+            body.shippingAddress || 'Số 15 Ngõ 91 Nguyễn Chí Thanh, Đống Đa, Hà Nội',
+            240
+          ),
+          shopId: shopObj?.id || 'shop-flagship',
+          shopName: prod.shopName || 'Petosory Flagship Store',
+          productId: prod.id,
+          productName: prod.name,
+          productImage: prod.image || '',
+          variantLabel: sanitizeText(body.variantLabel || '', 80) || null,
+          unitPrice: Number(body.unitPrice) > 0 ? Number(body.unitPrice) : Number(prod.price) || 0,
+          discountPercent: 5,
+          quantity: qty,
+          intervalDays,
+          nextDeliveryDate: nextDate,
+          status: 'ACTIVE',
+          paymentMethod: ['VNPAY', 'COD', 'MOMO'].includes(body.paymentMethod) ? body.paymentMethod : 'VNPAY',
+          paymentReminderSentAt: null,
+          lastOrderId: null,
+          lastDispatchedAt: null,
+          createdAt: formatNowVi(),
+        };
+        state.autoships = [created, ...(state.autoships || [])];
+        await persistAutoshipToSupabase(created);
+        return created;
+      });
+      return sendJson(res, 201, { subscription: sub });
+    }
+
+    // PATCH /api/autoship/:id — Pause, Resume, Cancel or adjust interval
+    const autoshipItemMatch = pathname.match(/^\/api\/autoship\/([^/]+)$/);
+    if (req.method === 'PATCH' && autoshipItemMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      const subId = decodeURIComponent(autoshipItemMatch[1]);
+      const body = await readBody(req);
+      const txRes = await withTransactionLock(async () => {
+        const sub = state.autoships.find((s) => s.id === subId);
+        if (!sub) return { status: 404, body: { code: 'NOT_FOUND', message: 'Không tìm thấy gói Auto-ship.' } };
+        if (['ACTIVE', 'PAUSED', 'CANCELLED'].includes(body.status)) sub.status = body.status;
+        if ([15, 30, 45, 60].includes(Number(body.intervalDays))) sub.intervalDays = Number(body.intervalDays);
+        if (Number(body.quantity) > 0) sub.quantity = Math.min(20, Math.floor(Number(body.quantity)));
+        if (body.nextDeliveryDate && /^\d{4}-\d{2}-\d{2}$/.test(String(body.nextDeliveryDate))) {
+          sub.nextDeliveryDate = String(body.nextDeliveryDate);
+        }
+        await persistAutoshipToSupabase(sub);
+        return { status: 200, body: { subscription: sub } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // POST /api/admin/autoship/:id/remind — Admin sends payment reminder to customer
+    const asRemindMatch = pathname.match(/^\/api\/admin\/autoship\/([^/]+)\/remind$/);
+    if (req.method === 'POST' && asRemindMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ADMIN', message: 'Chỉ Quản trị viên mới được gửi nhắc thanh toán.' });
+      }
+      const subId = decodeURIComponent(asRemindMatch[1]);
+      const txRes = await withTransactionLock(async () => {
+        const sub = state.autoships.find((s) => s.id === subId);
+        if (!sub) return { status: 404, body: { code: 'NOT_FOUND', message: 'Không tìm thấy gói Auto-ship.' } };
+        sub.paymentReminderSentAt = formatNowVi();
+        await persistAutoshipToSupabase(sub);
+        return { status: 200, body: { subscription: sub } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // POST /api/admin/autoship/run-due — Admin scheduler dispatches due recurring orders to Shops 2–3 days ahead
+    if (req.method === 'POST' && pathname === '/api/admin/autoship/run-due') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ADMIN', message: 'Chỉ Quản trị viên mới được chạy lịch Auto-ship.' });
+      }
+      const leadDays = Number(state.slaConfig.autoshipLeadDays) || 3;
+      const cutoffMs = getNowDate().getTime() + leadDays * 86400000;
+
+      const dispatched = await withTransactionLock(async () => {
+        const createdOrders = [];
+        for (const sub of state.autoships) {
+          if (sub.status !== 'ACTIVE') continue;
+          const nextMs = new Date(`${sub.nextDeliveryDate}T00:00:00`).getTime();
+          if (Number.isNaN(nextMs) || nextMs > cutoffMs) continue;
+
+          const prod = state.products.get(sub.productId);
+          const qty = Math.max(1, Number(sub.quantity) || 1);
+          const rawSubtotal = (Number(sub.unitPrice) || Number(prod?.price) || 0) * qty;
+          const discountAmount = Math.round((rawSubtotal * (Number(sub.discountPercent) || 5)) / 100);
+          const shippingFee = rawSubtotal >= 500000 ? 0 : 25000;
+          const totalAmount = Math.max(0, rawSubtotal + shippingFee - discountAmount);
+          const orderId = `ORD-AS-${crypto.randomInt(10000, 99999)}`;
+          const nowText = formatNowVi();
+
+          if (prod && prod.stock >= qty) {
+            prod.stock -= qty;
+            prod.reservedStock = (Number(prod.reservedStock) || 0) + qty;
+            await persistProductToSupabase(prod);
+          }
+
+          const newOrder = {
+            id: orderId,
+            shopName: sub.shopName,
+            customerEmail: sub.customerEmail,
+            orderDate: nowText,
+            status: 'PENDING',
+            subtotal: rawSubtotal,
+            shippingFee,
+            discountAmount,
+            totalAmount,
+            paymentMethod: sub.paymentMethod || 'VNPAY',
+            paymentStatus:
+              sub.paymentMethod === 'COD'
+                ? 'Chưa thanh toán (Auto-ship COD)'
+                : `Chờ xác nhận Auto-ship (${sub.paymentMethod})`,
+            receiver: {
+              fullName: sub.customerName,
+              phone: sub.customerPhone || '0912345678',
+              address: sub.shippingAddress || 'Hà Nội',
+              note: `Đơn định kỳ Auto-ship (${sub.intervalDays} ngày/lần) — Giao dự kiến ${sub.nextDeliveryDate}`,
+            },
+            items: [
+              {
+                id: sub.productId,
+                name: sub.variantLabel ? `${sub.productName} (${sub.variantLabel})` : sub.productName,
+                price: Number(sub.unitPrice) || 0,
+                quantity: qty,
+                image: sub.productImage || prod?.image || '',
+              },
+            ],
+            isAutoship: true,
+            autoshipId: sub.id,
+            reservedStock: true,
+            stockDeducted: true,
+            stockRestored: false,
+            slaConfirmDeadline: new Date(
+              getNowDate().getTime() + (state.slaConfig.confirmHours || 24) * 3600000
+            ).toISOString(),
+            slaHandoverDeadline: new Date(
+              getNowDate().getTime() + (state.slaConfig.handoverHours || 48) * 3600000
+            ).toISOString(),
+            timeline: [
+              {
+                status: `Hệ thống Auto-ship tự động tạo đơn (đẩy trước ${leadDays} ngày giao)`,
+                time: nowText,
+                done: true,
+              },
+              { status: 'Chờ Chủ Shop xác nhận & chuẩn bị hàng', time: 'Đang chờ xử lý', done: false },
+            ],
+            createdAt: new Date().toISOString(),
+          };
+          state.orders.set(orderId, newOrder);
+          await persistOrderToSupabase(newOrder);
+
+          // Advance nextDeliveryDate by intervalDays
+          const advancedMs = nextMs + (Number(sub.intervalDays) || 30) * 86400000;
+          sub.nextDeliveryDate = new Date(advancedMs).toISOString().slice(0, 10);
+          sub.lastOrderId = orderId;
+          sub.lastDispatchedAt = nowText;
+          sub.paymentReminderSentAt = sub.paymentReminderSentAt || nowText;
+          await persistAutoshipToSupabase(sub);
+
+          createdOrders.push({ subscriptionId: sub.id, orderId, shopName: sub.shopName, totalAmount });
+        }
+        return createdOrders;
+      });
+      return sendJson(res, 200, {
+        leadDays,
+        dispatchedCount: dispatched.length,
+        dispatched,
+      });
+    }
+
+    // POST /api/shipping/weight-disputes — Shop reports carrier weight discrepancy
+    if (req.method === 'POST' && pathname === '/api/shipping/weight-disputes') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (!isStaffOrAdminUser(auth.user)) {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Chủ Shop hoặc Admin mới được tạo đối soát cân nặng.' });
+      }
+      const body = await readBody(req);
+      const orderId = sanitizeText(body.orderId || '', 50);
+      const declaredKg = Number(body.declaredWeightKg);
+      const carrierKg = Number(body.carrierWeightKg);
+      if (!orderId || !Number.isFinite(declaredKg) || !Number.isFinite(carrierKg) || carrierKg <= declaredKg) {
+        return sendJson(res, 400, {
+          code: 'INVALID_WEIGHT_DISPUTE',
+          message: 'Vui lòng nhập Mã đơn và Cân nặng ĐVVC báo phải lớn hơn Cân nặng Shop khai báo.',
+        });
+      }
+      const dispute = await withTransactionLock(async () => {
+        const created = {
+          id: `wd-${Date.now()}-${crypto.randomInt(10, 99)}`,
+          orderId,
+          shopId: sanitizeText(body.shopId || 'shop-flagship', 60),
+          shopName: sanitizeText(body.shopName || 'Petosory Flagship Store', 100),
+          carrierName: sanitizeText(body.carrierName || 'Giao Hàng Nhanh (GHN)', 80),
+          trackingCode: sanitizeText(body.trackingCode || '', 60),
+          declaredWeightKg: declaredKg,
+          carrierWeightKg: carrierKg,
+          extraFeeVnd: Math.max(0, Math.floor(Number(body.extraFeeVnd) || 0)),
+          shopEvidenceNote: sanitizeText(body.shopEvidenceNote || '', 400),
+          status: 'OPEN',
+          adminResolutionNote: null,
+          resolvedBy: null,
+          resolvedAt: null,
+          createdAt: formatNowVi(),
+        };
+        state.weightDisputes = [created, ...(state.weightDisputes || [])];
+        await persistWeightDisputeToSupabase(created);
+        return created;
+      });
+      return sendJson(res, 201, { dispute });
+    }
+
+    // POST /api/admin/shipping/weight-disputes/:id/resolve — Admin reconciles weight discrepancy with carrier
+    const wdResolveMatch = pathname.match(/^\/api\/admin\/shipping\/weight-disputes\/([^/]+)\/resolve$/);
+    if (req.method === 'POST' && wdResolveMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ADMIN', message: 'Chỉ Quản trị viên mới có quyền đối soát cước cân nặng.' });
+      }
+      const wdId = decodeURIComponent(wdResolveMatch[1]);
+      const body = await readBody(req);
+      const decision = String(body.decision || '').toUpperCase();
+      if (decision !== 'REFUNDED_TO_SHOP' && decision !== 'UPHELD_CARRIER') {
+        return sendJson(res, 400, { code: 'INVALID_DECISION', message: 'Quyết định đối soát không hợp lệ.' });
+      }
+      const txRes = await withTransactionLock(async () => {
+        const target = state.weightDisputes.find((w) => w.id === wdId);
+        if (!target) return { status: 404, body: { code: 'NOT_FOUND', message: 'Không tìm thấy phiếu đối soát.' } };
+        target.status = decision;
+        target.adminResolutionNote = sanitizeText(
+          body.adminResolutionNote ||
+            (decision === 'REFUNDED_TO_SHOP'
+              ? 'Đã đối soát với ĐVVC — xác nhận cân nặng thực tế đúng như Shop khai báo, hoàn lại phần phụ thu cho Shop.'
+              : 'Đã đối soát biên bản ĐVVC — cân nặng quy đổi kích thước thùng chính xác, giữ nguyên phụ thu.'),
+          300
+        );
+        target.resolvedBy = auth.user.fullName || 'Quản trị viên Petosory';
+        target.resolvedAt = formatNowVi();
+        await persistWeightDisputeToSupabase(target);
+        return { status: 200, body: { dispute: target } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // POST /api/disputes/arbitration — Shop files counter-dispute with packing video to Admin Arbitrator
+    if (req.method === 'POST' && pathname === '/api/disputes/arbitration') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (!isStaffOrAdminUser(auth.user)) {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Chủ Shop hoặc Admin mới gửi khiếu nại ngược.' });
+      }
+      const body = await readBody(req);
+      const orderId = sanitizeText(body.orderId || '', 50);
+      const shopCounterReason = sanitizeText(body.shopCounterReason || '', 500);
+      if (!orderId || shopCounterReason.length < 5) {
+        return sendJson(res, 400, {
+          code: 'INVALID_COUNTER_DISPUTE',
+          message: 'Vui lòng nhập Mã đơn và Lý do khiếu nại ngược (tối thiểu 5 ký tự).',
+        });
+      }
+      const arb = await withTransactionLock(async () => {
+        const order = state.orders.get(orderId);
+        const created = {
+          id: `arb-${Date.now()}-${crypto.randomInt(10, 99)}`,
+          orderId,
+          returnId: sanitizeText(body.returnId || '', 50) || null,
+          shopId: sanitizeText(body.shopId || 'shop-flagship', 60),
+          shopName: sanitizeText(body.shopName || order?.shopName || 'Petosory Flagship Store', 100),
+          customerEmail: sanitizeText(body.customerEmail || order?.customerEmail || 'customer@petosory.vn', 120),
+          customerName: sanitizeText(body.customerName || order?.receiver?.fullName || 'Khách hàng', 80),
+          orderAmount: Number(body.orderAmount) || Number(order?.totalAmount) || 0,
+          customerClaimReason: sanitizeText(body.customerClaimReason || 'Khách yêu cầu trả hàng / hoàn tiền', 300),
+          customerUnboxingVideo: sanitizeText(body.customerUnboxingVideo || 'chua_tai_len.mp4', 180),
+          shopCounterReason,
+          shopPackingVideo: sanitizeText(body.shopPackingVideo || 'video_dong_goi_shop.mp4', 180),
+          evidenceRequestedAt: null,
+          evidenceRequestNote: null,
+          status: 'PENDING_ARBITRATION',
+          verdict: null,
+          verdictNote: null,
+          resolvedBy: null,
+          resolvedAt: null,
+          createdAt: formatNowVi(),
+        };
+        state.arbitrationCases = [created, ...(state.arbitrationCases || [])];
+        await persistArbitrationCaseToSupabase(created);
+        return created;
+      });
+      return sendJson(res, 201, { arbitrationCase: arb });
+    }
+
+    // POST /api/admin/disputes/arbitration/:id/request-evidence — Admin requests packing/unboxing videos from both sides
+    const arbEvMatch = pathname.match(/^\/api\/admin\/disputes\/arbitration\/([^/]+)\/request-evidence$/);
+    if (req.method === 'POST' && arbEvMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ADMIN', message: 'Chỉ Trọng tài Admin mới có quyền yêu cầu bằng chứng.' });
+      }
+      const caseId = decodeURIComponent(arbEvMatch[1]);
+      const body = await readBody(req).catch(() => ({}));
+      const txRes = await withTransactionLock(async () => {
+        const target = state.arbitrationCases.find((c) => c.id === caseId);
+        if (!target) return { status: 404, body: { code: 'NOT_FOUND', message: 'Không tìm thấy hồ sơ tranh chấp.' } };
+        target.status = 'EVIDENCE_REQUESTED';
+        target.evidenceRequestedAt = formatNowVi();
+        target.evidenceRequestNote = sanitizeText(
+          body.note || 'Yêu cầu Khách cung cấp video mở hộp quay rõ mã vận đơn & Shop cung cấp video đóng gói nguyên kiện trong 24h.',
+          300
+        );
+        await persistArbitrationCaseToSupabase(target);
+        return { status: 200, body: { arbitrationCase: target } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // POST /api/admin/disputes/arbitration/:id/verdict — Admin issues final arbitration verdict
+    const arbVerdictMatch = pathname.match(/^\/api\/admin\/disputes\/arbitration\/([^/]+)\/verdict$/);
+    if (req.method === 'POST' && arbVerdictMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ADMIN', message: 'Chỉ Trọng tài Admin mới có quyền ban hành phán quyết.' });
+      }
+      const caseId = decodeURIComponent(arbVerdictMatch[1]);
+      const body = await readBody(req);
+      const verdict = String(body.verdict || '').toUpperCase();
+      if (!['REFUND_CUSTOMER', 'RELEASE_TO_SHOP', 'SPLIT_50_50'].includes(verdict)) {
+        return sendJson(res, 400, { code: 'INVALID_VERDICT', message: 'Phán quyết trọng tài không hợp lệ.' });
+      }
+      const txRes = await withTransactionLock(async () => {
+        const target = state.arbitrationCases.find((c) => c.id === caseId);
+        if (!target) return { status: 404, body: { code: 'NOT_FOUND', message: 'Không tìm thấy hồ sơ tranh chấp.' } };
+        target.status = 'RESOLVED';
+        target.verdict = verdict;
+        target.verdictNote = sanitizeText(
+          body.verdictNote ||
+            (verdict === 'REFUND_CUSTOMER'
+              ? 'Bằng chứng video mở hộp của khách xác thực lỗi sản phẩm — Phán quyết hoàn 100% cho Khách hàng.'
+              : verdict === 'RELEASE_TO_SHOP'
+              ? 'Video đóng gói của Shop chứng minh hàng nguyên niêm phong, khách trả thiếu/đã dùng — Bác khiếu nại & Giải ngân 100% cho Shop.'
+              : 'Hai bên cùng chịu trách nhiệm rủi ro vận chuyển — Phán quyết hoàn 50% cho Khách, giải ngân 50% cho Shop.'),
+          400
+        );
+        target.resolvedBy = auth.user.fullName || 'Quản trị viên Petosory';
+        target.resolvedAt = formatNowVi();
+        await persistArbitrationCaseToSupabase(target);
+
+        const order = state.orders.get(target.orderId);
+        if (order) {
+          if (verdict === 'REFUND_CUSTOMER') {
+            order.status = 'REFUNDED';
+            order.paymentStatus = 'Đã hoàn tiền theo phán quyết Trọng tài Admin';
+          } else if (verdict === 'RELEASE_TO_SHOP') {
+            order.status = 'DELIVERED';
+            order.paymentStatus = 'Đã giải ngân cho Shop theo phán quyết Trọng tài Admin';
+          }
+          order.timeline = [
+            ...(order.timeline || []),
+            { status: `Phán quyết Trọng tài Admin: ${target.verdictNote}`, time: formatNowVi(), done: true },
+          ];
+          await persistOrderToSupabase(order);
+        }
+        return { status: 200, body: { arbitrationCase: target, order: order || null } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // =========================================================================
+    // FEATURE #4: SELLER FINANCE, WALLET (PENDING/AVAILABLE), ESCROW, PAYOUTS, FEES, VAT & SHIPPING CLAIMS
+    // =========================================================================
+    const getOrCreateWallet = (shopId, shopName = 'Petosory Flagship Store') => {
+      let w = state.sellerWallets.get(shopId);
+      if (!w) {
+        w = {
+          shopId,
+          shopName,
+          pendingBalance: 0,
+          availableBalance: 0,
+          totalWithdrawn: 0,
+          totalPlatformFees: 0,
+          isFrozen: false,
+          frozenReason: null,
+          frozenBy: null,
+          frozenAt: null,
+          updatedAt: formatNowVi(),
+        };
+        state.sellerWallets.set(shopId, w);
+      }
+      return w;
+    };
+
+    const appendLedgerEntry = async ({
+      shopId,
+      shopName,
+      orderId = null,
+      entryType,
+      bucket = 'AVAILABLE',
+      amount,
+      balanceAfter,
+      description,
+      actor = 'Hệ thống Tài chính Petosory',
+    }) => {
+      const entry = {
+        id: `led-${Date.now()}-${crypto.randomInt(100, 999)}`,
+        shopId,
+        shopName,
+        orderId,
+        entryType,
+        bucket,
+        amount: Math.round(Number(amount) || 0),
+        balanceAfter: Math.round(Number(balanceAfter) || 0),
+        description,
+        actor,
+        createdAt: formatNowVi(),
+      };
+      state.walletLedger = [entry, ...(state.walletLedger || [])];
+      await persistWalletLedgerToSupabase(entry);
+      return entry;
+    };
+
+    // GET /api/finance/state — Complete Seller Finance & Escrow snapshot
+    if (req.method === 'GET' && pathname === '/api/finance/state') {
+      return sendJson(res, 200, {
+        config: state.financeConfig,
+        wallets: Array.from(state.sellerWallets.values()),
+        escrowEntries: state.escrowEntries,
+        ledger: state.walletLedger,
+        withdrawals: state.withdrawals,
+        vatInvoices: state.vatInvoices,
+        shippingClaims: state.shippingClaims,
+      });
+    }
+
+    // POST /api/finance/withdrawals — Shop requests withdrawal to KYC verified bank account
+    if (req.method === 'POST' && pathname === '/api/finance/withdrawals') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (!isStaffOrAdminUser(auth.user)) {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Chủ Shop hoặc Admin mới được tạo lệnh rút tiền.' });
+      }
+      const body = await readBody(req);
+      const shopId = sanitizeText(body.shopId || 'shop-flagship', 60);
+      const amount = Math.floor(Number(body.amount) || 0);
+      const minW = Number(state.financeConfig.minWithdrawalVnd) || 100000;
+      if (!Number.isFinite(amount) || amount < minW) {
+        return sendJson(res, 400, {
+          code: 'MIN_WITHDRAWAL',
+          message: `Số tiền rút tối thiểu là ${minW.toLocaleString('vi-VN')}₫.`,
+        });
+      }
+
+      const txRes = await withTransactionLock(async () => {
+        const shopObj = state.shopProfiles.get(shopId) || Array.from(state.shopProfiles.values())[0];
+        if (!shopObj || shopObj.kyc?.status !== 'APPROVED' || !shopObj.kyc?.bankInfo?.accountNumber) {
+          return {
+            status: 403,
+            body: {
+              code: 'KYC_BANK_REQUIRED',
+              message: 'Gian hàng cần hoàn tất duyệt KYC và có tài khoản ngân hàng chính chủ trước khi rút tiền.',
+            },
+          };
+        }
+        const wallet = getOrCreateWallet(shopId, shopObj.shopName);
+        if (wallet.isFrozen) {
+          return {
+            status: 403,
+            body: {
+              code: 'WALLET_FROZEN',
+              message: `Ví đang bị Admin tạm đóng băng (${wallet.frozenReason || 'đang xác minh tranh chấp'}) — không thể tạo lệnh rút tiền.`,
+            },
+          };
+        }
+        if (amount > wallet.availableBalance) {
+          return {
+            status: 400,
+            body: {
+              code: 'INSUFFICIENT_BALANCE',
+              message: `Số dư khả dụng (${wallet.availableBalance.toLocaleString('vi-VN')}₫) không đủ để rút ${amount.toLocaleString('vi-VN')}₫.`,
+            },
+          };
+        }
+
+        const autoLimit = Number(state.financeConfig.autoPayoutLimitVnd) || 5000000;
+        const requiresAdminApproval = amount > autoLimit;
+        const nowText = formatNowVi();
+        const bank = shopObj.kyc.bankInfo;
+
+        wallet.availableBalance -= amount;
+        if (!requiresAdminApproval) {
+          wallet.totalWithdrawn += amount;
+        }
+        wallet.updatedAt = nowText;
+        await persistSellerWalletToSupabase(wallet);
+
+        const withdrawal = {
+          id: `wdl-${Date.now()}-${crypto.randomInt(10, 99)}`,
+          shopId,
+          shopName: shopObj.shopName,
+          amount,
+          bankName: bank.bankName,
+          accountNumber: bank.accountNumber,
+          accountHolder: bank.accountHolder,
+          status: requiresAdminApproval ? 'PENDING_APPROVAL' : 'AUTO_APPROVED',
+          requiresAdminApproval,
+          bankRefCode: requiresAdminApproval ? null : `FT-AUTO-${crypto.randomInt(100000, 999999)}`,
+          adminNote: requiresAdminApproval
+            ? `Vượt hạn mức giải ngân tự động (${autoLimit.toLocaleString('vi-VN')}₫) — chờ Kế toán sàn duyệt chi.`
+            : `Tự động giải ngân 24/7 trong hạn mức ≤ ${autoLimit.toLocaleString('vi-VN')}₫.`,
+          failureReason: null,
+          processedBy: requiresAdminApproval ? null : 'Hệ thống Giải ngân Tự động',
+          processedAt: requiresAdminApproval ? null : nowText,
+          createdAt: nowText,
+        };
+        state.withdrawals = [withdrawal, ...(state.withdrawals || [])];
+        await persistWithdrawalToSupabase(withdrawal);
+
+        const last4 = String(bank.accountNumber).slice(-4);
+        await appendLedgerEntry({
+          shopId,
+          shopName: shopObj.shopName,
+          entryType: 'WITHDRAWAL_DEBIT',
+          bucket: 'AVAILABLE',
+          amount: -amount,
+          balanceAfter: wallet.availableBalance,
+          description: requiresAdminApproval
+            ? `Tạo lệnh rút ${amount.toLocaleString('vi-VN')}₫ về ${bank.bankName} ••••${last4} (Chờ Kế toán Admin duyệt)`
+            : `Rút tiền tự động ${amount.toLocaleString('vi-VN')}₫ về ${bank.bankName} ••••${last4} (Mã GD: ${withdrawal.bankRefCode})`,
+          actor: auth.user.fullName || 'Chủ Shop',
+        });
+
+        pushServerShopAudit(shopObj, {
+          fallbackUser: auth.user,
+          action: 'SELLER_WITHDRAWAL_CREATED',
+          module: 'Ví & Rút tiền',
+          detail: `Lệnh rút ${amount.toLocaleString('vi-VN')}₫ (${withdrawal.status}).`,
+        });
+
+        return { status: 201, body: { withdrawal, wallet } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // PUT /api/admin/finance/fee-config — Admin configures category commissions, gateway fees, escrow days, strategic shop overrides
+    if (req.method === 'PUT' && pathname === '/api/admin/finance/fee-config') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ADMIN', message: 'Chỉ Quản trị viên mới được cấu hình biểu phí sàn & Escrow.' });
+      }
+      const body = await readBody(req);
+      const updated = await withTransactionLock(async () => {
+        if (body.escrowHoldDays !== undefined) {
+          state.financeConfig.escrowHoldDays = Math.max(1, Math.min(30, Number(body.escrowHoldDays) || 7));
+        }
+        if (body.autoPayoutLimitVnd !== undefined) {
+          state.financeConfig.autoPayoutLimitVnd = Math.max(500000, Number(body.autoPayoutLimitVnd) || 5000000);
+        }
+        if (body.minWithdrawalVnd !== undefined) {
+          state.financeConfig.minWithdrawalVnd = Math.max(50000, Number(body.minWithdrawalVnd) || 100000);
+        }
+        if (body.vatRatePercent !== undefined) {
+          state.financeConfig.vatRatePercent = Math.max(0, Math.min(20, Number(body.vatRatePercent) || 10));
+        }
+        if (body.promoServiceFeePercent !== undefined) {
+          state.financeConfig.promoServiceFeePercent = Math.max(0, Math.min(15, Number(body.promoServiceFeePercent)));
+        }
+        if (body.categoryCommissions && typeof body.categoryCommissions === 'object') {
+          const nextCats = { ...state.financeConfig.categoryCommissions };
+          Object.entries(body.categoryCommissions).forEach(([k, v]) => {
+            const num = Number(v);
+            if (Number.isFinite(num) && num >= 0 && num <= 40) nextCats[k] = num;
+          });
+          state.financeConfig.categoryCommissions = nextCats;
+        }
+        if (body.paymentGatewayFees && typeof body.paymentGatewayFees === 'object') {
+          const nextPay = { ...state.financeConfig.paymentGatewayFees };
+          Object.entries(body.paymentGatewayFees).forEach(([k, v]) => {
+            const num = Number(v);
+            if (Number.isFinite(num) && num >= 0 && num <= 10) nextPay[k] = num;
+          });
+          state.financeConfig.paymentGatewayFees = nextPay;
+        }
+        if (body.shopCommissionOverrides && typeof body.shopCommissionOverrides === 'object') {
+          state.financeConfig.shopCommissionOverrides = body.shopCommissionOverrides;
+        }
+        await persistFinanceConfigToSupabase(state.financeConfig);
+        return state.financeConfig;
+      });
+      return sendJson(res, 200, { config: updated });
+    }
+
+    // POST /api/admin/finance/wallets/:shopId/freeze — Admin freezes or unfreezes a Seller Wallet
+    const freezeWalMatch = pathname.match(/^\/api\/admin\/finance\/wallets\/([^/]+)\/freeze$/);
+    if (req.method === 'POST' && freezeWalMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ADMIN', message: 'Chỉ Quản trị viên mới có quyền đóng băng / mở khóa ví Shop.' });
+      }
+      const shopId = decodeURIComponent(freezeWalMatch[1]);
+      const body = await readBody(req);
+      const freeze = Boolean(body.freeze);
+      const txRes = await withTransactionLock(async () => {
+        const shopObj = state.shopProfiles.get(shopId);
+        const wallet = getOrCreateWallet(shopId, shopObj?.shopName || shopId);
+        wallet.isFrozen = freeze;
+        wallet.frozenReason = freeze
+          ? sanitizeText(body.reason || 'Tạm đóng băng để xác minh tranh chấp giá trị lớn / dấu hiệu bất thường', 300)
+          : null;
+        wallet.frozenBy = freeze ? auth.user.fullName || 'Quản trị viên Petosory' : null;
+        wallet.frozenAt = freeze ? formatNowVi() : null;
+        wallet.updatedAt = formatNowVi();
+        await persistSellerWalletToSupabase(wallet);
+
+        if (shopObj) {
+          pushServerShopAudit(shopObj, {
+            fallbackUser: auth.user,
+            action: freeze ? 'WALLET_FROZEN_BY_ADMIN' : 'WALLET_UNFROZEN_BY_ADMIN',
+            module: 'Ví & Escrow',
+            detail: freeze ? `Đóng băng ví: ${wallet.frozenReason}` : 'Mở khóa đóng băng ví người bán.',
+          });
+        }
+        return { status: 200, body: { wallet } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // POST /api/admin/finance/escrow/release-due — Admin triggers escrow release for matured orders (Pending -> Available)
+    if (req.method === 'POST' && pathname === '/api/admin/finance/escrow/release-due') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ADMIN', message: 'Chỉ Quản trị viên mới được chạy lệnh giải ngân Escrow.' });
+      }
+      const body = await readBody(req).catch(() => ({}));
+      const targetEntryId = body.entryId ? String(body.entryId) : null;
+      const nowMs = getNowDate().getTime();
+
+      const txRes = await withTransactionLock(async () => {
+        const released = [];
+        const skippedFrozen = [];
+        for (const entry of state.escrowEntries) {
+          if (entry.status !== 'HOLDING') continue;
+          if (targetEntryId && entry.id !== targetEntryId) continue;
+          const releaseMs = entry.releaseAt ? new Date(entry.releaseAt).getTime() : 0;
+          if (!targetEntryId && releaseMs > nowMs) continue;
+
+          const wallet = getOrCreateWallet(entry.shopId, entry.shopName);
+          if (wallet.isFrozen) {
+            skippedFrozen.push({ entryId: entry.id, orderId: entry.orderId, shopName: entry.shopName });
+            continue;
+          }
+
+          const amount = Number(entry.netPayout) || 0;
+          entry.status = 'RELEASED';
+          entry.releasedAt = formatNowVi();
+          await persistEscrowEntryToSupabase(entry);
+
+          wallet.pendingBalance = Math.max(0, wallet.pendingBalance - amount);
+          wallet.availableBalance += amount;
+          wallet.updatedAt = formatNowVi();
+          await persistSellerWalletToSupabase(wallet);
+
+          await appendLedgerEntry({
+            shopId: entry.shopId,
+            shopName: entry.shopName,
+            orderId: entry.orderId,
+            entryType: 'ESCROW_RELEASE',
+            bucket: 'AVAILABLE',
+            amount,
+            balanceAfter: wallet.availableBalance,
+            description: `Giải ngân Escrow đơn #${entry.orderId} (hết thời hạn khiếu nại → Số dư khả dụng)`,
+            actor: auth.user.fullName || 'Hệ thống Giải ngân Admin',
+          });
+
+          released.push({ entryId: entry.id, orderId: entry.orderId, shopName: entry.shopName, netPayout: amount });
+        }
+        return {
+          status: 200,
+          body: {
+            releasedCount: released.length,
+            released,
+            skippedFrozenCount: skippedFrozen.length,
+            skippedFrozen,
+          },
+        };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // POST /api/admin/finance/withdrawals/:id/review — Admin accountant approves, rejects, or handles bank transfer failure
+    const wdlReviewMatch = pathname.match(/^\/api\/admin\/finance\/withdrawals\/([^/]+)\/review$/);
+    if (req.method === 'POST' && wdlReviewMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ADMIN', message: 'Chỉ Kế toán Admin mới có quyền duyệt / xử lý lệnh rút tiền.' });
+      }
+      const wdlId = decodeURIComponent(wdlReviewMatch[1]);
+      const body = await readBody(req);
+      const action = String(body.action || '').toUpperCase();
+      const allowedActions = ['APPROVE', 'REJECT', 'MARK_FAILED', 'RETRY_TRANSFER', 'REFUND_FAILED'];
+      if (!allowedActions.includes(action)) {
+        return sendJson(res, 400, { code: 'INVALID_ACTION', message: 'Thao tác duyệt rút tiền không hợp lệ.' });
+      }
+
+      const txRes = await withTransactionLock(async () => {
+        const wd = state.withdrawals.find((w) => w.id === wdlId);
+        if (!wd) return { status: 404, body: { code: 'NOT_FOUND', message: 'Không tìm thấy lệnh rút tiền.' } };
+        const wallet = getOrCreateWallet(wd.shopId, wd.shopName);
+        const nowText = formatNowVi();
+
+        if (action === 'APPROVE' || action === 'RETRY_TRANSFER') {
+          wd.status = 'APPROVED';
+          wd.bankRefCode = sanitizeText(body.bankRefCode || `FT-ADM-${crypto.randomInt(100000, 999999)}`, 60);
+          wd.failureReason = null;
+          wd.adminNote = sanitizeText(
+            body.adminNote ||
+              (action === 'RETRY_TRANSFER'
+                ? `Đã xử lý lỗi chuyển khoản & chuyển thành công (${wd.bankRefCode})`
+                : `Kế toán sàn đã duyệt chi & chuyển khoản thành công (${wd.bankRefCode})`),
+            300
+          );
+          wd.processedBy = auth.user.fullName || 'Kế toán Admin';
+          wd.processedAt = nowText;
+          wallet.totalWithdrawn += Number(wd.amount) || 0;
+          wallet.updatedAt = nowText;
+          await persistSellerWalletToSupabase(wallet);
+        } else if (action === 'MARK_FAILED') {
+          wd.status = 'TRANSFER_FAILED';
+          wd.failureReason = sanitizeText(body.adminNote || 'Lỗi chuyển khoản ngân hàng / sai thông tin chi nhánh', 200);
+          wd.adminNote = wd.failureReason;
+          wd.processedBy = auth.user.fullName || 'Kế toán Admin';
+          wd.processedAt = nowText;
+        } else if (action === 'REJECT' || action === 'REFUND_FAILED') {
+          wd.status = 'REJECTED';
+          wd.adminNote = sanitizeText(
+            body.adminNote ||
+              (action === 'REFUND_FAILED'
+                ? 'Hoàn tiền về Số dư khả dụng của Shop do lệnh chuyển khoản ngân hàng thất bại.'
+                : 'Kế toán Admin từ chối lệnh rút tiền và hoàn số dư về ví Shop.'),
+            300
+          );
+          wd.processedBy = auth.user.fullName || 'Kế toán Admin';
+          wd.processedAt = nowText;
+          wallet.availableBalance += Number(wd.amount) || 0;
+          wallet.updatedAt = nowText;
+          await persistSellerWalletToSupabase(wallet);
+
+          await appendLedgerEntry({
+            shopId: wd.shopId,
+            shopName: wd.shopName,
+            entryType: 'WITHDRAWAL_REFUND',
+            bucket: 'AVAILABLE',
+            amount: Number(wd.amount) || 0,
+            balanceAfter: wallet.availableBalance,
+            description: `Hoàn lại ${Number(wd.amount).toLocaleString('vi-VN')}₫ từ lệnh rút #${wd.id} (${wd.adminNote})`,
+            actor: auth.user.fullName || 'Kế toán Admin',
+          });
+        }
+
+        await persistWithdrawalToSupabase(wd);
+        return { status: 200, body: { withdrawal: wd, wallet } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // POST /api/admin/finance/vat-invoices/issue — Admin issues monthly VAT invoice for platform service fees
+    if (req.method === 'POST' && pathname === '/api/admin/finance/vat-invoices/issue') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ADMIN', message: 'Chỉ Quản trị viên mới được phát hành Hóa đơn GTGT (VAT).' });
+      }
+      const body = await readBody(req);
+      const shopId = sanitizeText(body.shopId || 'shop-flagship', 60);
+      const billingPeriod = sanitizeText(body.billingPeriod || new Date().toISOString().slice(0, 7), 12);
+
+      const inv = await withTransactionLock(async () => {
+        const shopObj = state.shopProfiles.get(shopId) || Array.from(state.shopProfiles.values())[0];
+        const shopEntries = state.escrowEntries.filter((e) => e.shopId === shopId);
+        let totalCommissionFee = 0;
+        let totalPaymentFee = 0;
+        let totalPromoFee = 0;
+        let totalOtherFee = 0;
+
+        shopEntries.forEach((e) => {
+          totalCommissionFee += Number(e.commissionFee) || 0;
+          totalPaymentFee += Number(e.paymentFee) || 0;
+          totalPromoFee += Number(e.promoServiceFee) || 0;
+          totalOtherFee += (Number(e.shippingDiffFee) || 0) + (Number(e.penaltyFee) || 0);
+        });
+
+        // Fallback calculation if live orders exist outside seed escrow entries
+        const liveShopOrders = Array.from(state.orders.values()).filter(
+          (o) =>
+            String(o.shopName || '').toLowerCase() === String(shopObj?.shopName || '').toLowerCase() &&
+            o.status === 'DELIVERED'
+        );
+        liveShopOrders.forEach((o) => {
+          if (shopEntries.some((e) => e.orderId === o.id)) return;
+          const bd = calculateOrderFeeBreakdown({
+            grossAmount: o.subtotal || o.totalAmount,
+            category: 'food',
+            paymentMethod: o.paymentMethod,
+            hasPromo: Number(o.discountAmount) > 0,
+            shopId,
+            feeConfig: state.financeConfig,
+          });
+          totalCommissionFee += bd.commissionFee;
+          totalPaymentFee += bd.paymentFee;
+          totalPromoFee += bd.promoServiceFee;
+        });
+
+        const subtotalFee = totalCommissionFee + totalPaymentFee + totalPromoFee + totalOtherFee;
+        const vatRate = Number(state.financeConfig.vatRatePercent) || 10;
+        const vatAmount = Math.round((subtotalFee * vatRate) / 100);
+        const seq = String((state.vatInvoices || []).length + 1).padStart(4, '0');
+        const created = {
+          id: `vat-${shopId}-${billingPeriod}-${Date.now()}`,
+          invoiceNumber: `VAT-PS-${billingPeriod.replace('-', '')}-${seq}`,
+          shopId,
+          shopName: shopObj?.shopName || shopId,
+          legalEntityName: shopObj?.kyc?.legalEntityName || shopObj?.shopName || 'Đối tác Petosory',
+          taxCode: shopObj?.kyc?.taxCode || 'Chưa cập nhật MST',
+          billingPeriod,
+          orderCount: shopEntries.length + liveShopOrders.length,
+          totalCommissionFee,
+          totalPaymentFee,
+          totalPromoFee,
+          totalOtherFee,
+          subtotalFee,
+          vatRate,
+          vatAmount,
+          totalInvoiceAmount: subtotalFee + vatAmount,
+          status: 'ISSUED',
+          issuedBy: auth.user.fullName || 'Kế toán Sàn Petosory',
+          issuedAt: formatNowVi(),
+        };
+        state.vatInvoices = [created, ...(state.vatInvoices || [])];
+        await persistVatInvoiceToSupabase(created);
+        return created;
+      });
+      return sendJson(res, 201, { invoice: inv });
+    }
+
+    // POST /api/finance/shipping-claims — Shop files lost/damaged in-transit compensation claim
+    if (req.method === 'POST' && pathname === '/api/finance/shipping-claims') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (!isStaffOrAdminUser(auth.user)) {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Chủ Shop hoặc Admin mới gửi khiếu nại đền bù vận chuyển.' });
+      }
+      const body = await readBody(req);
+      const orderId = sanitizeText(body.orderId || '', 50);
+      const claimedAmount = Math.floor(Number(body.claimedAmount) || 0);
+      const description = sanitizeText(body.description || '', 500);
+      if (!orderId || claimedAmount <= 0 || description.length < 5) {
+        return sendJson(res, 400, {
+          code: 'INVALID_SHIPPING_CLAIM',
+          message: 'Vui lòng nhập Mã đơn, Số tiền đề nghị bồi thường (> 0₫) và Mô tả sự cố mất/hư hỏng.',
+        });
+      }
+
+      const claim = await withTransactionLock(async () => {
+        const shopId = sanitizeText(body.shopId || 'shop-flagship', 60);
+        const shopObj = state.shopProfiles.get(shopId);
+        const created = {
+          id: `sclaim-${Date.now()}-${crypto.randomInt(10, 99)}`,
+          orderId,
+          shopId,
+          shopName: sanitizeText(body.shopName || shopObj?.shopName || 'Petosory Flagship Store', 100),
+          carrierName: sanitizeText(body.carrierName || 'Giao Hàng Nhanh (GHN)', 80),
+          trackingCode: sanitizeText(body.trackingCode || '', 60),
+          claimType: body.claimType === 'LOST_PACKAGE' ? 'LOST_PACKAGE' : 'DAMAGED_IN_TRANSIT',
+          claimedAmount,
+          approvedAmount: 0,
+          description,
+          evidenceFile: sanitizeText(body.evidenceFile || 'bien_ban_van_chuyen.jpg', 180),
+          status: 'OPEN',
+          adminNote: null,
+          resolvedBy: null,
+          resolvedAt: null,
+          createdAt: formatNowVi(),
+        };
+        state.shippingClaims = [created, ...(state.shippingClaims || [])];
+        await persistShippingClaimToSupabase(created);
+        return created;
+      });
+      return sendJson(res, 201, { claim });
+    }
+
+    // POST /api/admin/finance/shipping-claims/:id/resolve — Admin resolves loss/damage claim & credits Shop Available wallet!
+    const claimResolveMatch = pathname.match(/^\/api\/admin\/finance\/shipping-claims\/([^/]+)\/resolve$/);
+    if (req.method === 'POST' && claimResolveMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ADMIN', message: 'Chỉ Quản trị viên mới có quyền duyệt bồi thường vận chuyển.' });
+      }
+      const claimId = decodeURIComponent(claimResolveMatch[1]);
+      const body = await readBody(req);
+      const decision = String(body.decision || '').toUpperCase();
+      if (!['REVIEWING_WITH_CARRIER', 'APPROVED', 'REJECTED'].includes(decision)) {
+        return sendJson(res, 400, { code: 'INVALID_DECISION', message: 'Trạng thái xử lý bồi thường không hợp lệ.' });
+      }
+
+      const txRes = await withTransactionLock(async () => {
+        const cl = state.shippingClaims.find((c) => c.id === claimId);
+        if (!cl) return { status: 404, body: { code: 'NOT_FOUND', message: 'Không tìm thấy hồ sơ bồi thường vận chuyển.' } };
+        const wallet = getOrCreateWallet(cl.shopId, cl.shopName);
+        const nowText = formatNowVi();
+
+        cl.status = decision;
+        if (decision === 'APPROVED') {
+          const payout = Math.max(
+            1000,
+            Math.floor(Number(body.approvedAmount) > 0 ? Number(body.approvedAmount) : cl.claimedAmount)
+          );
+          cl.approvedAmount = payout;
+          cl.adminNote = sanitizeText(
+            body.adminNote || `Đã xác nhận với ${cl.carrierName} & cộng ${payout.toLocaleString('vi-VN')}₫ bồi thường vào Số dư khả dụng của Shop.`,
+            300
+          );
+          cl.resolvedBy = auth.user.fullName || 'Quản trị viên Petosory';
+          cl.resolvedAt = nowText;
+
+          wallet.availableBalance += payout;
+          wallet.updatedAt = nowText;
+          await persistSellerWalletToSupabase(wallet);
+
+          await appendLedgerEntry({
+            shopId: cl.shopId,
+            shopName: cl.shopName,
+            orderId: cl.orderId,
+            entryType: 'SHIPPING_COMPENSATION',
+            bucket: 'AVAILABLE',
+            amount: payout,
+            balanceAfter: wallet.availableBalance,
+            description: `Đền bù vận chuyển đơn #${cl.orderId} (${cl.carrierName} — ${cl.claimType === 'LOST_PACKAGE' ? 'Mất kiện hàng' : 'Hư hỏng khi vận chuyển'})`,
+            actor: auth.user.fullName || 'Quản trị viên Petosory',
+          });
+        } else if (decision === 'REVIEWING_WITH_CARRIER') {
+          cl.adminNote = sanitizeText(
+            body.adminNote || `Admin đã chuyển biên bản sang ${cl.carrierName} để đối soát bồi thường.`,
+            300
+          );
+        } else {
+          cl.approvedAmount = 0;
+          cl.adminNote = sanitizeText(
+            body.adminNote || 'Không đủ biên bản đồng kiểm / bằng chứng đóng gói theo quy định ĐVVC.',
+            300
+          );
+          cl.resolvedBy = auth.user.fullName || 'Quản trị viên Petosory';
+          cl.resolvedAt = nowText;
+        }
+
+        await persistShippingClaimToSupabase(cl);
+        return { status: 200, body: { claim: cl, wallet } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
     }
 
     return sendJson(res, 404, { code: 'NOT_FOUND', message: `Không tìm thấy endpoint ${pathname}` });

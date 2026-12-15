@@ -283,61 +283,67 @@ export const CartPage = () => {
               <b className="text-orange-600">FREESHIP</b> (miễn phí vận chuyển)!
             </div>
 
-            {/* Unlocked Daily Streak Vouchers & Pet Xu (authenticated accounts only) */}
+            {/* Unlocked Daily Streak Vouchers (Shop-only) & Pet Xu (authenticated accounts only) */}
             {isAuthenticated ? (
               <>
-                {streakState.vouchers.length > 0 && (
-                  <div className="space-y-1.5 pt-1">
-                    <p className="text-[11px] font-bold text-slate-600 dark:text-slate-300 flex items-center gap-1">
-                      <Ticket className="w-3.5 h-3.5 text-orange-500" /> Voucher từ chuỗi đăng nhập:
-                    </p>
-                    <div className="flex flex-wrap gap-1.5">
-                      {streakState.vouchers.map((v) => {
-                        const isOutdated = v.status === 'outdated';
-                        const isUsed = v.status === 'used';
-                        const isDisabled = isOutdated || isUsed;
-                        return (
-                          <button
-                            key={v.id || v.code}
-                            type="button"
-                            data-testid={`cart-user-voucher-${v.status || 'active'}-${v.code}`}
-                            disabled={isDisabled}
-                            title={
-                              v.expiresAt ? `HSD: ${formatVoucherDateVi(v.expiresAt)}` : undefined
-                            }
-                            onClick={() => {
-                              if (isDisabled) return;
-                              setInputCode(v.code);
-                              const res = applyPromoCode(v.code);
-                              setPromoMessage(res);
-                            }}
-                            className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold border transition-colors inline-flex items-center gap-1.5 ${
-                              isDisabled
-                                ? 'bg-slate-100 dark:bg-slate-800/70 text-slate-400 border-slate-200 dark:border-slate-700 opacity-60 cursor-not-allowed line-through'
-                                : promoCode === v.code
-                                ? 'bg-orange-500 text-white border-orange-500 cursor-pointer'
-                                : 'bg-orange-50 dark:bg-orange-950/40 text-orange-700 dark:text-orange-300 border-orange-200 dark:border-orange-500/40 hover:bg-orange-100 cursor-pointer'
-                            }`}
-                          >
-                            <span>
-                              {v.code} (-{formatCurrency(v.discount)})
-                            </span>
-                            {isOutdated && (
-                              <span className="no-underline px-1.5 py-0.2 rounded bg-rose-100 dark:bg-rose-950 text-rose-600 dark:text-rose-300 text-[9px] font-black uppercase">
-                                Hết hạn
+                {(() => {
+                  const shopUserVouchers = (streakState.vouchers || []).filter(
+                    (v) => (v.voucherCategory || v.voucher_category || 'shop') === 'shop'
+                  );
+                  if (shopUserVouchers.length === 0) return null;
+                  return (
+                    <div className="space-y-1.5 pt-1">
+                      <p className="text-[11px] font-bold text-slate-600 dark:text-slate-300 flex items-center gap-1">
+                        <Ticket className="w-3.5 h-3.5 text-orange-500" /> Voucher mua hàng từ chuỗi đăng nhập:
+                      </p>
+                      <div className="flex flex-wrap gap-1.5">
+                        {shopUserVouchers.map((v) => {
+                          const isOutdated = v.status === 'outdated';
+                          const isUsed = v.status === 'used';
+                          const isDisabled = isOutdated || isUsed;
+                          return (
+                            <button
+                              key={v.id || v.code}
+                              type="button"
+                              data-testid={`cart-user-voucher-${v.status || 'active'}-${v.code}`}
+                              disabled={isDisabled}
+                              title={
+                                v.expiresAt ? `HSD: ${formatVoucherDateVi(v.expiresAt)}` : undefined
+                              }
+                              onClick={() => {
+                                if (isDisabled) return;
+                                setInputCode(v.code);
+                                const res = applyPromoCode(v.code);
+                                setPromoMessage(res);
+                              }}
+                              className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold border transition-colors inline-flex items-center gap-1.5 ${
+                                isDisabled
+                                  ? 'bg-slate-100 dark:bg-slate-800/70 text-slate-400 border-slate-200 dark:border-slate-700 opacity-60 cursor-not-allowed line-through'
+                                  : promoCode === v.code
+                                  ? 'bg-orange-500 text-white border-orange-500 cursor-pointer'
+                                  : 'bg-orange-50 dark:bg-orange-950/40 text-orange-700 dark:text-orange-300 border-orange-200 dark:border-orange-500/40 hover:bg-orange-100 cursor-pointer'
+                              }`}
+                            >
+                              <span>
+                                {v.code} (-{formatCurrency(v.discount)})
                               </span>
-                            )}
-                            {isUsed && (
-                              <span className="no-underline px-1.5 py-0.2 rounded bg-slate-200 dark:bg-slate-700 text-slate-500 text-[9px] font-black uppercase">
-                                Đã dùng
-                              </span>
-                            )}
-                          </button>
-                        );
-                      })}
+                              {isOutdated && (
+                                <span className="no-underline px-1.5 py-0.2 rounded bg-rose-100 dark:bg-rose-950 text-rose-600 dark:text-rose-300 text-[9px] font-black uppercase">
+                                  Hết hạn
+                                </span>
+                              )}
+                              {isUsed && (
+                                <span className="no-underline px-1.5 py-0.2 rounded bg-slate-200 dark:bg-slate-700 text-slate-500 text-[9px] font-black uppercase">
+                                  Đã dùng
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
                     </div>
-                  </div>
-                )}
+                  );
+                })()}
 
                 {streakState.coins > 0 && (
                   <div className="pt-2 border-t border-slate-100 dark:border-slate-700 flex items-center justify-between gap-2">

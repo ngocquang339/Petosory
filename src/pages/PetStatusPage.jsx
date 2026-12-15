@@ -30,6 +30,7 @@ import AnimatedPetCharacter from '../components/pet/AnimatedPetCharacter';
 import { petStatusService } from '../services/petStatusService';
 import { spaService } from '../services/spaService';
 import { MAX_PETS } from '../services/userService';
+import { formatBookingCode } from '../utils/helpers';
 import Button from '../components/common/Button';
 import Modal from '../components/common/Modal';
 import Input from '../components/common/Input';
@@ -216,15 +217,17 @@ export const PetStatusPage = () => {
   const [logs, setLogs] = useState(() => petStatusService.getLogs());
   const [filterByPet, setFilterByPet] = useState(false);
 
-  // Load recent Spa bookings so pet owner can link status updates to a specific case
+  // Load returned Spa bookings so pet owner can link post-visit status strictly to a completed case
   useEffect(() => {
     let mounted = true;
     spaService
       .getSpaBookings()
       .then((list) => {
         if (!mounted || !Array.isArray(list)) return;
-        const activeList = list.filter((b) => b.status !== 'CANCELLED');
-        setRecentBookings(activeList);
+        const returnedList = list.filter(
+          (b) => b.status === 'CONFIRMED' && b.visitStatus === 'RETURNED'
+        );
+        setRecentBookings(returnedList);
       })
       .catch(() => {});
     return () => {
@@ -232,14 +235,18 @@ export const PetStatusPage = () => {
     };
   }, []);
 
-  // Auto-select latest booking matching the active pet (if available)
+  // Auto-select latest RETURNED booking matching the active pet (if available)
   useEffect(() => {
-    if (recentBookings.length === 0) return;
+    if (recentBookings.length === 0) {
+      if (selectedBookingId) setSelectedBookingId('');
+      return;
+    }
     const petNameLower = String(activePet?.name || '').trim().toLowerCase();
     const match =
-      recentBookings.find((b) => String(b.petName || '').trim().toLowerCase() === petNameLower) ||
-      recentBookings[0];
-    if (match && !selectedBookingId) {
+      recentBookings.find((b) =>
+        String(b.petName || '').trim().toLowerCase().includes(petNameLower)
+      ) || recentBookings[0];
+    if (match && (!selectedBookingId || !recentBookings.some((b) => String(b.id) === String(selectedBookingId)))) {
       setSelectedBookingId(String(match.id));
     }
   }, [recentBookings, activePet, selectedBookingId]);
@@ -317,6 +324,7 @@ export const PetStatusPage = () => {
       ...(linkedBooking
         ? {
             bookingId: linkedBooking.id,
+            bookingCode: formatBookingCode(linkedBooking, recentBookings),
             spaId: linkedBooking.spaId || null,
             spaName: linkedBooking.spaName || 'Petosory Flagship Spa & Grooming',
             serviceName: linkedBooking.serviceName || 'Chăm sóc / Thăm khám',
@@ -884,17 +892,25 @@ export const PetStatusPage = () => {
                 <option value="">— Chỉ lưu nhật ký cá nhân (không gửi tới Spa) —</option>
                 {recentBookings.map((b) => (
                   <option key={b.id} value={b.id}>
-                    #{b.id} • Bé {b.petName} — {b.serviceName} ({b.bookingDate} • {b.spaName || 'Petosory Spa'})
+                    {formatBookingCode(b)} • Bé {b.petName} — {b.serviceName} ({b.bookingDate} • {b.spaName || 'Petosory Spa'})
                   </option>
                 ))}
               </select>
+              {recentBookings.length === 0 && (
+                <p
+                  data-testid="pet-status-no-returned-bookings"
+                  className="text-[11px] text-purple-700/80 dark:text-purple-300/80 italic"
+                >
+                  Chưa có ca khám nào được Spa xác nhận <strong>Đã trả bé về với chủ</strong>. Khi Spa hoàn tất và trả bé, ca khám sẽ xuất hiện tại đây để bạn gửi tình trạng hậu khám theo đúng mã ca.
+                </p>
+              )}
             </div>
 
             {/* Submit Button */}
             <div className="pt-2 flex flex-wrap items-center justify-between gap-3">
               <p className="text-[11px] text-slate-400">
                 {selectedBookingId
-                  ? `Cập nhật sẽ lưu vào nhật ký bé ${activePet.name} và thông báo trực tiếp cho Chủ Spa của ca khám #${selectedBookingId}.`
+                  ? `Cập nhật sẽ lưu vào nhật ký bé ${activePet.name} và thông báo trực tiếp cho Chủ Spa của ca khám ${formatBookingCode(selectedBookingId, recentBookings)}.`
                   : `Bản ghi sẽ được lưu kèm mốc thời gian vào nhật ký sức khỏe của bé ${activePet.name}.`}
               </p>
               <Button
@@ -976,7 +992,7 @@ export const PetStatusPage = () => {
                           </span>
                           {log.bookingId && (
                             <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-purple-100 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300 border border-purple-200 dark:border-purple-800">
-                              Ca #{log.bookingId} • Đã báo Spa
+                              Ca {formatBookingCode(log.bookingId, recentBookings)} • Đã báo Spa
                             </span>
                           )}
                           <span
@@ -1099,7 +1115,7 @@ export const PetStatusPage = () => {
             />
           </div>
 
-          <div className="grid grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-start">
             <Input
               id="pet-status-add-age"
               data-testid="add-pet-age-input"
@@ -1116,7 +1132,7 @@ export const PetStatusPage = () => {
               onChange={(e) => setPetForm((prev) => ({ ...prev, weight: e.target.value }))}
               placeholder="VD: 5 kg"
             />
-            <div>
+            <div className="w-full">
               <label
                 htmlFor="pet-status-add-gender"
                 className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1.5"
@@ -1128,7 +1144,7 @@ export const PetStatusPage = () => {
                 data-testid="add-pet-gender-select"
                 value={petForm.gender}
                 onChange={(e) => setPetForm((prev) => ({ ...prev, gender: e.target.value }))}
-                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white px-3 py-2.5 text-sm focus:outline-none focus:border-orange-500"
+                className="w-full h-[42px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white px-3 py-2.5 text-sm focus:outline-none focus:border-orange-500"
               >
                 <option value="Đực">Đực</option>
                 <option value="Cái">Cái</option>

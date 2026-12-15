@@ -20,7 +20,7 @@ import {
   X,
 } from 'lucide-react';
 import { spaService } from '../services/spaService';
-import { formatCurrency } from '../utils/helpers';
+import { formatBookingCode, formatCurrency } from '../utils/helpers';
 import Button from '../components/common/Button';
 import Modal from '../components/common/Modal';
 
@@ -135,7 +135,7 @@ export const BookingsPage = () => {
       });
       setRescheduleBooking(null);
       showToast(
-        `Đã đổi lịch #${updated.id} sang ${updated.bookingTime} ngày ${updated.bookingDate} thành công!`
+        `Đã đổi lịch ${formatBookingCode(updated, allBookings)} sang ${updated.bookingTime} ngày ${updated.bookingDate} thành công!`
       );
       await fetchBookings();
     } catch (err) {
@@ -184,7 +184,7 @@ export const BookingsPage = () => {
         confirmLateFee: policy.isLateCancel ? confirmLateFee : false,
       });
       setCancelModalBooking(null);
-      showToast(`Đã hủy thành công lịch hẹn #${cancelModalBooking.id}!`);
+      showToast(`Đã hủy thành công lịch hẹn ${formatBookingCode(cancelModalBooking, allBookings)}!`);
       await fetchBookings();
     } catch (err) {
       setCancelError(err.message || 'Lỗi khi hủy lịch hẹn');
@@ -227,7 +227,7 @@ export const BookingsPage = () => {
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
       {/* Toast notification */}
       {toastMessage && (
-        <div className="fixed top-20 right-4 z-50 max-w-md animate-scale-up">
+        <div className="fixed top-28 right-4 z-[1200] max-w-md animate-scale-up">
           <div className="p-4 rounded-2xl bg-emerald-950/90 border border-emerald-500/80 text-emerald-200 shadow-2xl backdrop-blur-md flex items-center gap-3 text-xs font-semibold">
             <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />
             <span>{toastMessage}</span>
@@ -424,7 +424,7 @@ export const BookingsPage = () => {
                 <div className="p-4 sm:px-6 sm:py-3.5 border-b border-slate-100 dark:border-slate-800/80 flex flex-wrap items-center justify-between gap-3 bg-slate-50/50 dark:bg-slate-900/30 rounded-t-2xl">
                   <div className="flex items-center gap-3">
                     <span className="font-mono text-xs font-black text-orange-600 dark:text-orange-400 bg-orange-100 dark:bg-orange-950/60 px-2.5 py-1 rounded-lg">
-                      #{booking.id}
+                      {formatBookingCode(booking)}
                     </span>
                     <span className="text-[11px] text-slate-500">
                       Đặt lúc: {formatDateTime(booking.createdAt)}
@@ -439,10 +439,46 @@ export const BookingsPage = () => {
                       </span>
                     )}
                     {isConfirmed && (
-                      <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-800">
-                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                        ĐÃ XÁC NHẬN
-                      </span>
+                      <>
+                        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-800">
+                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                          ĐÃ XÁC NHẬN
+                        </span>
+                        {(() => {
+                          const vs = booking.visitStatus || 'NOT_ARRIVED';
+                          if (vs === 'IN_PROGRESS') {
+                            return (
+                              <span
+                                data-testid={`customer-visit-status-${booking.id}`}
+                                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-purple-100 text-purple-800 dark:bg-purple-950/60 dark:text-purple-300 border border-purple-300 dark:border-purple-800"
+                              >
+                                <span className="w-1.5 h-1.5 rounded-full bg-purple-500 animate-pulse" />
+                                ĐANG KHÁM
+                              </span>
+                            );
+                          }
+                          if (vs === 'RETURNED') {
+                            return (
+                              <Link
+                                to="/pet-status"
+                                data-testid={`customer-visit-status-${booking.id}`}
+                                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-teal-100 text-teal-800 dark:bg-teal-950/60 dark:text-teal-300 border border-teal-300 dark:border-teal-800 hover:bg-teal-200 dark:hover:bg-teal-900/60 transition-colors"
+                                title="Bấm để cập nhật tình trạng hậu khám cho bé"
+                              >
+                                ĐÃ TRẢ VỀ CHỦ • Cập nhật hậu khám →
+                              </Link>
+                            );
+                          }
+                          return (
+                            <span
+                              data-testid={`customer-visit-status-${booking.id}`}
+                              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-sky-100 text-sky-800 dark:bg-sky-950/60 dark:text-sky-300 border border-sky-300 dark:border-sky-800"
+                            >
+                              CHƯA TỚI KHÁM
+                            </span>
+                          );
+                        })()}
+                      </>
                     )}
                     {isRejectedBySpa ? (
                       <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-rose-100 text-rose-800 dark:bg-rose-950/80 dark:text-rose-300 border border-rose-300 dark:border-rose-800">
@@ -530,12 +566,38 @@ export const BookingsPage = () => {
                           {booking.serviceName}
                         </strong>
                       </div>
-                      {booking.price && (
+                      {booking.price !== undefined && booking.price !== null && (
                         <div className="flex items-center justify-between text-slate-500">
-                          <span>Chi phí dự kiến:</span>
+                          <span>Chi phí dịch vụ:</span>
                           <strong className="text-orange-600 font-bold">
                             {formatCurrency(booking.price)}
                           </strong>
+                        </div>
+                      )}
+                      {booking.paymentMethod === 'DEPOSIT_VIETQR' && (
+                        <div className="flex flex-wrap justify-end gap-1 pt-0.5">
+                          <span className="px-2 py-0.5 rounded-full bg-sky-100 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 text-[10px] font-bold">
+                            {booking.paymentStatus === 'PAID' ? '✓ Đã cọc' : 'Chờ cọc'} VietQR (
+                            {Math.round((booking.depositRate || 0.1) * 100)}%):{' '}
+                            {formatCurrency(booking.depositAmount || 0)}
+                          </span>
+                          <span className="px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[10px] font-bold">
+                            Trả tại Spa: {formatCurrency(booking.payAtCounterAmount || 0)}
+                          </span>
+                        </div>
+                      )}
+                      {(booking.voucherCode || booking.coinsUsed > 0) && (
+                        <div className="flex flex-wrap justify-end gap-1 pt-0.5">
+                          {booking.voucherCode && booking.voucherDiscount > 0 && (
+                            <span className="px-2 py-0.5 rounded-full bg-violet-100 dark:bg-violet-950/60 text-violet-700 dark:text-violet-300 text-[10px] font-bold">
+                              Voucher {booking.voucherCode} (-{formatCurrency(booking.voucherDiscount)})
+                            </span>
+                          )}
+                          {booking.coinsUsed > 0 && booking.coinDiscount > 0 && (
+                            <span className="px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 text-[10px] font-bold">
+                              {booking.coinsUsed.toLocaleString('vi-VN')} Pet Xu (-{formatCurrency(booking.coinDiscount)})
+                            </span>
+                          )}
                         </div>
                       )}
                       <div className="flex items-center justify-between text-slate-500">
@@ -712,7 +774,7 @@ export const BookingsPage = () => {
         <Modal
           isOpen={Boolean(rescheduleBooking)}
           onClose={() => setRescheduleBooking(null)}
-          title={`Đổi lịch hẹn #${rescheduleBooking.id}`}
+          title={`Đổi lịch hẹn ${formatBookingCode(rescheduleBooking, allBookings)}`}
           maxWidth="max-w-lg"
         >
           <div className="space-y-4">
@@ -840,7 +902,7 @@ export const BookingsPage = () => {
               <AlertCircle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
               <div className="text-xs text-rose-800 dark:text-rose-200 space-y-1">
                 <p className="font-bold">
-                  Bạn có chắc chắn muốn hủy lịch hẹn #{cancelModalBooking.id}?
+                  Bạn có chắc chắn muốn hủy lịch hẹn {formatBookingCode(cancelModalBooking, allBookings)}?
                 </p>
                 <p>
                   Lịch hẹn tại <strong>{cancelModalBooking.spaName}</strong> vào lúc{' '}
@@ -976,7 +1038,7 @@ export const BookingsPage = () => {
         <Modal
           isOpen={Boolean(detailBooking)}
           onClose={() => setDetailBooking(null)}
-          title={`Chi tiết Lịch hẹn #${detailBooking.id}`}
+          title={`Chi tiết Lịch hẹn ${formatBookingCode(detailBooking, allBookings)}`}
           maxWidth="max-w-md"
         >
           <div className="space-y-4 text-xs">

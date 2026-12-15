@@ -38,48 +38,21 @@ const notifyPetStatusChanged = (detail = {}) => {
   }
 };
 
-const buildInitialLogs = () => {
-  const now = Date.now();
-  return [
-    {
-      id: 'st-1001',
-      petId: 'pet-2',
-      petName: 'Lucky',
-      petType: 'dog',
-      mood: 'happy',
-      severity: 'normal',
-      tags: ['Ăn hết khẩu phần', 'Uống đủ nước', 'Chạy nhảy khỏe', 'Đi dạo công viên'],
-      energyLevel: 5,
-      appetiteLevel: 5,
-      note: 'Sáng nay Lucky chạy chơi quanh hồ Hoàng Cầu rất sung, ăn sạch bát hạt Royal Canin!',
-      createdAt: new Date(now - 3 * 3600 * 1000).toISOString(),
-    },
-    {
-      id: 'st-1002',
-      petId: 'pet-1',
-      petName: 'Mochi',
-      petType: 'cat',
-      mood: 'sleepy',
-      severity: 'normal',
-      tags: ['Ăn hết khẩu phần', 'Tiêu hóa bình thường'],
-      energyLevel: 3,
-      appetiteLevel: 4,
-      note: 'Mochi vừa ăn xong pate cá hồi rồi cuộn tròn ngủ trưa trên cây cào móng.',
-      createdAt: new Date(now - 18 * 3600 * 1000).toISOString(),
-    },
-  ];
-};
-
-const normalizeName = (val) => String(val || '').trim().toLowerCase();
+const LEGACY_DEMO_LOG_IDS = new Set(['st-1001', 'st-1002']);
 
 export const petStatusService = {
   getLogs(petId = null) {
-    let logs = storage.get(STORAGE_KEY);
-    if (!logs || !Array.isArray(logs) || logs.length === 0) {
-      logs = buildInitialLogs();
-      storage.set(STORAGE_KEY, logs);
+    const raw = storage.get(STORAGE_KEY);
+    if (!raw || !Array.isArray(raw) || raw.length === 0) {
+      return [];
     }
-    const normalized = logs.map((item) => ({
+    const cleaned = raw.filter(
+      (item) => !(LEGACY_DEMO_LOG_IDS.has(item?.id) && !item?.bookingId)
+    );
+    if (cleaned.length !== raw.length) {
+      storage.set(STORAGE_KEY, cleaned);
+    }
+    const normalized = cleaned.map((item) => ({
       ...item,
       severity: item.severity || computeStatusSeverity(item.mood, item.tags),
     }));
@@ -90,19 +63,19 @@ export const petStatusService = {
   },
 
   /**
-   * Retrieve all status updates linked to a specific Spa booking (by bookingId or matching petName)
+   * Retrieve all post-visit status updates strictly linked to a specific returned Spa booking by bookingId.
+   * Never leaks status before the pet has been returned to its owner or across different bookings/pets.
    */
   getLogsForBooking(booking) {
     if (!booking) return [];
-    const logs = this.getLogs();
-    const bId = String(booking.id || '');
-    const bPetName = normalizeName(booking.petName);
+    if (booking.status !== 'CONFIRMED' || booking.visitStatus !== 'RETURNED') {
+      return [];
+    }
+    const bId = String(booking.id || '').trim();
+    if (!bId) return [];
 
-    return logs.filter((log) => {
-      if (log.bookingId && String(log.bookingId) === bId) return true;
-      if (!log.bookingId && bPetName && normalizeName(log.petName) === bPetName) return true;
-      return false;
-    });
+    const logs = this.getLogs();
+    return logs.filter((log) => log.bookingId && String(log.bookingId) === bId);
   },
 
   getLatestLogForBooking(booking) {

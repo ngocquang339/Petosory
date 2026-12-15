@@ -2,6 +2,12 @@ import { storage } from '../utils/storage';
 import { INITIAL_PRODUCTS, PRODUCT_CATEGORIES } from '../utils/constants';
 import { supabase, isSupabaseConfigured } from './supabaseClient';
 import { checkoutApi } from './checkoutApi';
+import {
+  classifyProductEdit,
+  scanBannedKeywords,
+  MAJOR_FIELD_LABELS,
+  catalogGovernanceService,
+} from './catalogGovernanceService';
 
 const DEFAULT_PRODUCT_IMG =
   'https://images.unsplash.com/photo-1589924691995-400dc9ecc119?w=600&auto=format&fit=crop&q=80';
@@ -96,6 +102,7 @@ const notifyProductsUpdated = () => {
 
 const mapDbToProduct = (row) => ({
   id: row.id,
+  sku: row.sku || undefined,
   name: row.name,
   category: row.category || 'food',
   petType: row.pet_type || 'all',
@@ -104,41 +111,76 @@ const mapDbToProduct = (row) => ({
   price: Number(row.price) || 0,
   originalPrice: row.original_price ? Number(row.original_price) : null,
   stock: Number.isFinite(Number(row.stock)) ? Number(row.stock) : 0,
+  safetyStock: Number.isFinite(Number(row.safety_stock)) ? Number(row.safety_stock) : 10,
+  reservedStock: Number.isFinite(Number(row.reserved_stock)) ? Number(row.reserved_stock) : 0,
   rating: Number(row.rating) || 5.0,
   reviewCount: Number(row.review_count) || 0,
   image: row.image_url || DEFAULT_PRODUCT_IMG,
   description: row.description || '',
+  ingredients: row.ingredients || '',
+  variants: Array.isArray(row.variants) ? row.variants : [],
+  petAttributes: row.pet_attributes && typeof row.pet_attributes === 'object' ? row.pet_attributes : {},
+  batches: Array.isArray(row.batches) ? row.batches : [],
+  isNearExpiryClearance: Boolean(row.is_near_expiry_clearance),
   features: Array.isArray(row.features) ? row.features : [],
   isFeatured: Boolean(row.is_featured),
   isHidden: Boolean(row.is_hidden),
   moderationStatus: row.moderation_status || 'APPROVED',
   violationReason: row.violation_reason || null,
+  pendingChanges: row.pending_changes || null,
+  reapprovalReason: row.reapproval_reason || null,
   moderatedAt: row.moderated_at || null,
 });
 
 const mapProductToDb = (p) => ({
   id: p.id,
+  sku: p.sku || null,
   name: p.name,
   category: p.category || 'food',
   pet_type: p.petType || 'all',
   brand: p.brand || 'Petosory',
+  shop_name: p.shopName || 'Petosory Flagship Store',
   price: Number(p.price) || 0,
   original_price: p.originalPrice ? Number(p.originalPrice) : null,
   stock: Math.max(0, Math.floor(Number(p.stock) || 0)),
+  safety_stock: Math.max(0, Math.floor(Number(p.safetyStock ?? 10))),
+  reserved_stock: Math.max(0, Math.floor(Number(p.reservedStock ?? 0))),
   rating: Number(p.rating) || 5.0,
   review_count: Number(p.reviewCount) || 0,
   image_url: p.image || DEFAULT_PRODUCT_IMG,
   description: p.description || '',
+  ingredients: p.ingredients || '',
+  variants: Array.isArray(p.variants) ? p.variants : [],
+  pet_attributes: p.petAttributes || {},
+  batches: Array.isArray(p.batches) ? p.batches : [],
+  is_near_expiry_clearance: Boolean(p.isNearExpiryClearance),
   features: Array.isArray(p.features) ? p.features : [],
   is_featured: Boolean(p.isFeatured),
   is_hidden: Boolean(p.isHidden),
   moderation_status: p.moderationStatus || 'APPROVED',
   violation_reason: p.violationReason || null,
+  pending_changes: p.pendingChanges || null,
+  reapproval_reason: p.reapprovalReason || null,
   moderated_at: p.moderatedAt || null,
   updated_at: new Date().toISOString(),
 });
 
-const OPTIONAL_PRODUCT_COLUMNS = ['moderation_status', 'violation_reason', 'moderated_at'];
+const OPTIONAL_PRODUCT_COLUMNS = [
+  'sku',
+  'shop_name',
+  'ingredients',
+  'variants',
+  'pet_attributes',
+  'batches',
+  'is_near_expiry_clearance',
+  'safety_stock',
+  'reserved_stock',
+  'moderation_status',
+  'violation_reason',
+  'pending_changes',
+  'reapproval_reason',
+  'moderated_at',
+];
 
 const upsertProductToCloud = async (product) => {
   if (!isSupabaseConfigured || !product?.id) return;
@@ -202,6 +244,9 @@ export const productService = {
   async getProducts({
     category = 'all',
     petType = 'all',
+    lifeStage = 'all',
+    healthTag = 'all',
+    clearanceOnly = false,
     search = '',
     sortBy = 'default',
     minPrice = 0,
@@ -215,7 +260,8 @@ export const productService = {
         (p) =>
           !p.isHidden &&
           p.moderationStatus !== 'VIOLATION' &&
-          p.moderationStatus !== 'PENDING'
+          p.moderationStatus !== 'PENDING' &&
+          p.moderationStatus !== 'PENDING_REAPPROVAL'
       );
     }
 
@@ -224,7 +270,29 @@ export const productService = {
     }
 
     if (petType && petType !== 'all') {
-      list = list.filter((p) => p.petType === petType || p.petType === 'both' || p.petType === 'all');
+      list = list.filter((p) => {
+        const sp = p.petAttributes?.species || p.petType || 'all';
+        if (sp === petType || sp === 'all') return true;
+        if (sp === 'both' && (petType === 'dog' || petType === 'cat')) return true;
+        return false;
+      });
+    }
+
+    if (lifeStage && lifeStage !== 'all') {
+      list = list.filter((p) => {
+        const stage = p.petAttributes?.lifeStage || 'all';
+        return stage === lifeStage || stage === 'all';
+      });
+    }
+
+    if (healthTag && healthTag !== 'all') {
+      list = list.filter((p) =>
+        Array.isArray(p.petAttributes?.healthTags) && p.petAttributes.healthTags.includes(healthTag)
+      );
+    }
+
+    if (clearanceOnly) {
+      list = list.filter((p) => Boolean(p.isNearExpiryClearance));
     }
 
     if (search.trim()) {
@@ -233,7 +301,9 @@ export const productService = {
         (p) =>
           String(p.name || '').toLowerCase().includes(q) ||
           String(p.description || '').toLowerCase().includes(q) ||
-          String(p.brand || '').toLowerCase().includes(q)
+          String(p.brand || '').toLowerCase().includes(q) ||
+          String(p.sku || '').toLowerCase().includes(q) ||
+          String(p.petAttributes?.breed || '').toLowerCase().includes(q)
       );
     }
 
@@ -334,126 +404,179 @@ export const productService = {
   },
 
   /**
-   * Admin Moderation: Approve a pending or previously hidden product so it goes live on /shop
+   * Admin Moderation: Approve a pending, reapproval-pending, or previously hidden product so it goes live on /shop
    */
   async approveProduct(productId) {
     return this.updateProduct(productId, {
+      adminAction: 'APPROVE',
       moderationStatus: 'APPROVED',
       violationReason: null,
+      pendingChanges: null,
+      reapprovalReason: null,
       isHidden: false,
       moderatedAt: new Date().toISOString(),
     });
   },
 
   /**
-   * Admin Moderation: Flag and hide a violating product with mandatory reason
+   * Admin Moderation: Flag and hide a violating product (or reject reapproval) with mandatory reason
    */
-  async hideViolatingProduct(productId, reason) {
+  async hideViolatingProduct(productId, reason, isRejectReapproval = false) {
     const cleanReason = String(reason || '').trim();
     if (!cleanReason) {
       throw new Error('Vui lòng nhập lý do ẩn sản phẩm vi phạm');
     }
     return this.updateProduct(productId, {
+      adminAction: isRejectReapproval ? 'REJECT_REAPPROVAL' : 'VIOLATION',
       moderationStatus: 'VIOLATION',
       violationReason: cleanReason,
+      pendingChanges: isRejectReapproval ? null : undefined,
       isHidden: true,
       moderatedAt: new Date().toISOString(),
     });
   },
 
   /**
-   * Owner Inventory: Create new product
+   * Owner Inventory: Create new product (checked against banned keywords -> enters PENDING Admin review)
    */
   async createProduct(input) {
     const name = String(input.name || '').trim();
     const price = Number(input.price);
-    const stock = Math.max(0, Math.floor(Number(input.stock) || 0));
+    const variants = Array.isArray(input.variants) ? input.variants : [];
+    const stock =
+      variants.length > 0
+        ? variants.reduce((s, v) => s + Math.max(0, Math.floor(Number(v.stock) || 0)), 0)
+        : Math.max(0, Math.floor(Number(input.stock) || 0));
 
     if (name.length < 2) throw new Error('Tên sản phẩm phải có ít nhất 2 ký tự');
     if (!Number.isFinite(price) || price <= 0) throw new Error('Giá bán phải lớn hơn 0₫');
+
+    const govState = catalogGovernanceService.getGovernanceStateSync();
+    const hits = scanBannedKeywords(
+      `${name} ${input.description || ''} ${input.ingredients || ''} ${input.brand || ''}`,
+      govState.config?.bannedKeywords
+    );
+    if (hits.length > 0) {
+      throw new Error(`Sản phẩm chứa từ khóa bị cấm trên sàn: "${hits.join(', ')}".`);
+    }
 
     const originalPrice =
       input.originalPrice && Number(input.originalPrice) > price
         ? Number(input.originalPrice)
         : null;
 
-    const newProduct = {
-      id: 'prod-' + Date.now(),
+    const payload = {
+      sku: String(input.sku || '').trim() || `SKU-${String(Date.now()).slice(-6)}`,
       name,
       category: input.category || 'food',
-      petType: input.petType || 'all',
+      petType: input.petType || input.petAttributes?.species || 'all',
       brand: String(input.brand || 'Petosory').trim() || 'Petosory',
+      shopName: input.shopName || 'Petosory Flagship Store',
       price,
       originalPrice,
       stock,
-      rating: 5.0,
-      reviewCount: 0,
+      safetyStock: Math.max(0, Math.floor(Number(input.safetyStock ?? 10))),
+      reservedStock: 0,
       image: String(input.image || '').trim() || DEFAULT_PRODUCT_IMG,
       description:
         String(input.description || '').trim() ||
         'Sản phẩm chính hãng chất lượng cao dành cho thú cưng tại Petosory.',
-      features: ['Chính hãng 100%', 'Giao hỏa tốc 2H nội thành Hà Nội'],
+      ingredients: String(input.ingredients || '').trim(),
+      variants,
+      petAttributes: {
+        species: input.petAttributes?.species || input.petType || 'all',
+        breed: String(input.petAttributes?.breed || '').trim(),
+        lifeStage: input.petAttributes?.lifeStage || 'all',
+        healthTags: Array.isArray(input.petAttributes?.healthTags) ? input.petAttributes.healthTags : [],
+      },
+      batches: Array.isArray(input.batches) ? input.batches : [],
+      isNearExpiryClearance: Boolean(input.isNearExpiryClearance),
       isFeatured: Boolean(input.isFeatured),
-      isHidden: Boolean(input.isHidden),
+      isHidden: true,
+      moderationStatus: 'PENDING',
+    };
+
+    const apiCreated = await checkoutApi.createProduct(payload);
+    const newProduct = apiCreated || {
+      id: 'prod-' + Date.now(),
+      rating: 5.0,
+      reviewCount: 0,
+      features: ['Chính hãng 100%', 'Giao hỏa tốc 2H nội thành Hà Nội'],
+      ...payload,
     };
 
     const list = initProductsStorage();
-    const nextList = [newProduct, ...list];
+    const nextList = [newProduct, ...list.filter((p) => p.id !== newProduct.id)];
     storage.set('products', nextList);
-    await upsertProductToCloud(newProduct);
+    if (!apiCreated) await upsertProductToCloud(newProduct);
     notifyProductsUpdated();
     return newProduct;
   },
 
   /**
-   * Owner Inventory: Update existing product details, price, stock, or visibility
+   * Owner / Admin Inventory: Update product using Split-Approval Engine
    */
   async updateProduct(productId, updates) {
     const list = initProductsStorage();
     const index = list.findIndex((p) => p.id === productId);
-    if (index === -1) throw new Error('Không tìm thấy sản phẩm cần cập nhật');
+    const current = index !== -1 ? list[index] : await checkoutApi.fetchProductById(productId);
+    if (!current) throw new Error('Không tìm thấy sản phẩm cần cập nhật');
 
-    const current = list[index];
-    const nextPrice =
-      updates.price !== undefined ? Number(updates.price) : current.price;
-    if (!Number.isFinite(nextPrice) || nextPrice <= 0) {
-      throw new Error('Giá bán phải lớn hơn 0₫');
+    if (updates.price !== undefined) {
+      const nextPrice = Number(updates.price);
+      if (!Number.isFinite(nextPrice) || nextPrice <= 0) {
+        throw new Error('Giá bán phải lớn hơn 0₫');
+      }
     }
 
-    const nextStock =
-      updates.stock !== undefined
-        ? Math.max(0, Math.floor(Number(updates.stock) || 0))
-        : current.stock;
+    const apiResult = await checkoutApi.patchProduct(productId, updates);
+    if (apiResult && apiResult.id) {
+      const idx = list.findIndex((p) => p.id === productId);
+      if (idx !== -1) list[idx] = apiResult;
+      else list.unshift(apiResult);
+      storage.set('products', list);
+      notifyProductsUpdated();
+      return apiResult;
+    }
 
-    const nextOriginalPrice =
-      updates.originalPrice !== undefined
-        ? updates.originalPrice && Number(updates.originalPrice) > nextPrice
-          ? Number(updates.originalPrice)
-          : null
-        : current.originalPrice;
+    // Offline fallback with same Split-Approval rules
+    const isAdmin = Boolean(updates.adminAction);
+    const split = !isAdmin ? classifyProductEdit(current, updates) : { requiresReapproval: false, majorFieldsChanged: [] };
+    let updated;
+    if (isAdmin && updates.adminAction === 'APPROVE' && current.pendingChanges) {
+      updated = {
+        ...current,
+        ...current.pendingChanges,
+        pendingChanges: null,
+        reapprovalReason: null,
+        violationReason: null,
+        moderationStatus: 'APPROVED',
+        isHidden: false,
+      };
+    } else if (split.requiresReapproval) {
+      const majorLabels = split.majorFieldsChanged.map((f) => MAJOR_FIELD_LABELS[f] || f);
+      updated = {
+        ...current,
+        pendingChanges: {
+          ...updates,
+          majorFieldsChanged: split.majorFieldsChanged,
+        },
+        moderationStatus: 'PENDING_REAPPROVAL',
+        isHidden: true,
+        reapprovalReason: `Sửa thông tin trọng yếu (${majorLabels.join(', ')}) — chờ Admin duyệt lại.`,
+        splitApproval: { mode: 'REAPPROVAL_REQUIRED', requiresReapproval: true, majorFieldLabels: majorLabels },
+      };
+    } else {
+      updated = {
+        ...current,
+        ...updates,
+        splitApproval: { mode: 'INSTANT', requiresReapproval: false },
+      };
+    }
 
-    const updated = {
-      ...current,
-      ...updates,
-      name: updates.name !== undefined ? String(updates.name).trim() || current.name : current.name,
-      brand: updates.brand !== undefined ? String(updates.brand).trim() || 'Petosory' : current.brand,
-      image: updates.image !== undefined ? String(updates.image).trim() || DEFAULT_PRODUCT_IMG : current.image,
-      price: nextPrice,
-      originalPrice: nextOriginalPrice,
-      stock: nextStock,
-      isHidden: updates.isHidden !== undefined ? Boolean(updates.isHidden) : Boolean(current.isHidden),
-      isFeatured:
-        updates.isFeatured !== undefined ? Boolean(updates.isFeatured) : Boolean(current.isFeatured),
-    };
-
-    list[index] = updated;
+    if (index !== -1) list[index] = updated;
+    else list.unshift(updated);
     storage.set('products', list);
-    await checkoutApi.patchProduct(productId, {
-      price: updated.price,
-      stock: updated.stock,
-      isHidden: updated.isHidden,
-      moderationStatus: updated.moderationStatus,
-    });
     await upsertProductToCloud(updated);
     notifyProductsUpdated();
     return updated;
@@ -473,6 +596,9 @@ export const productService = {
     }
     if (target.isHidden && target.moderationStatus === 'PENDING') {
       throw new Error('Sản phẩm đang chờ Quản trị viên kiểm duyệt lần đầu trước khi hiển thị.');
+    }
+    if (target.isHidden && target.moderationStatus === 'PENDING_REAPPROVAL') {
+      throw new Error('Sản phẩm đang chờ Admin duyệt lại các thay đổi trọng yếu (Tên/Ảnh/Danh mục/Thành phần).');
     }
     return this.updateProduct(productId, { isHidden: !target.isHidden });
   },

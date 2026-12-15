@@ -24,93 +24,124 @@ export const AuthProvider = ({ children }) => {
   useEffect(() => {
     // Listen to Supabase Auth state changes (triggers on OAuth Google redirect return)
     if (isSupabaseConfigured) {
+      const hydrateSupabaseSession = async (session) => {
+        if (!session?.user) return;
+        const email = session.user.email;
+        const fullName =
+          session.user.user_metadata?.full_name ||
+          session.user.user_metadata?.name ||
+          session.user.email?.split('@')[0] ||
+          'Người Dùng Google';
+        const googlePhoto = extractGoogleAvatar(session.user);
+        const avatar = googlePhoto || DEFAULT_USER_AVATAR;
+        const prevStored = authService.getCurrentUser();
+        const preservedPets =
+          prevStored?.email?.toLowerCase() === String(email || '').toLowerCase() &&
+          Array.isArray(prevStored.pets)
+            ? prevStored.pets
+            : [];
+
+        const googleUser = {
+          id: session.user.id,
+          email,
+          fullName,
+          avatar,
+          role: ROLES.CUSTOMER,
+          phone: session.user.phone || prevStored?.phone || '0988 123 456',
+          pets: preservedPets,
+        };
+
+        // Lưu / Cập nhật vào bảng 'users' trên Supabase (ưu tiên giữ avatar Gmail thật)
+        try {
+          const { data: existingUser } = await supabase
+            .from('users')
+            .select('*')
+            .eq('email', email)
+            .maybeSingle();
+
+          if (existingUser) {
+            googleUser.id = existingUser.id;
+            googleUser.role = existingUser.role || ROLES.CUSTOMER;
+            if (existingUser.phone) googleUser.phone = existingUser.phone;
+            const finalAvatar = googlePhoto || existingUser.avatar_url || DEFAULT_USER_AVATAR;
+            googleUser.avatar = finalAvatar;
+            if (googlePhoto && existingUser.avatar_url !== googlePhoto) {
+              await supabase
+                .from('users')
+                .update({ avatar_url: googlePhoto })
+                .eq('id', existingUser.id);
+            }
+          } else {
+            await supabase.from('users').insert({
+              id: session.user.id,
+              email,
+              full_name: fullName,
+              avatar_url: avatar,
+              role: 'customer',
+              phone: googleUser.phone,
+            });
+          }
+        } catch (err) {
+          console.warn('Lỗi lưu Supabase session user vào bảng users:', err);
+        }
+
+        setUser(googleUser);
+        authService.setCurrentUser(googleUser, { rememberMe: true });
+
+        // If user was redirected to Google OAuth from /checkout, send them right back
+        try {
+          const pendingRedirect = getSafeInternalPath(
+            sessionStorage.getItem(POST_AUTH_REDIRECT_KEY)
+          );
+          if (pendingRedirect) {
+            sessionStorage.removeItem(POST_AUTH_REDIRECT_KEY);
+            if (window.location.pathname !== pendingRedirect) {
+              window.location.replace(pendingRedirect);
+            }
+          }
+        } catch {
+          // ignore storage errors
+        }
+      };
+
+      // Silently restore an existing persisted Supabase session on page return
+      if (!authService.getCurrentUser()) {
+        supabase.auth
+          .getSession()
+          .then(({ data }) => {
+            if (data?.session?.user) {
+              hydrateSupabaseSession(data.session);
+            }
+          })
+          .catch(() => {});
+      }
+
       const {
         data: { subscription },
       } = supabase.auth.onAuthStateChange(async (event, session) => {
         if (session?.user) {
-          const email = session.user.email;
-          const fullName =
-            session.user.user_metadata?.full_name ||
-            session.user.user_metadata?.name ||
-            session.user.email?.split('@')[0] ||
-            'Người Dùng Google';
-          const googlePhoto = extractGoogleAvatar(session.user);
-          const avatar = googlePhoto || DEFAULT_USER_AVATAR;
-
-          let googleUser = {
-            id: session.user.id,
-            email,
-            fullName,
-            avatar,
-            role: ROLES.CUSTOMER,
-            phone: session.user.phone || '0988 123 456',
-            pets: [],
-          };
-
-          // Lưu / Cập nhật vào bảng 'users' trên Supabase (ưu tiên giữ avatar Gmail thật)
-          try {
-            const { data: existingUser } = await supabase
-              .from('users')
-              .select('*')
-              .eq('email', email)
-              .maybeSingle();
-
-            if (existingUser) {
-              googleUser.id = existingUser.id;
-              googleUser.role = existingUser.role || ROLES.CUSTOMER;
-              if (existingUser.phone) googleUser.phone = existingUser.phone;
-              const finalAvatar = googlePhoto || existingUser.avatar_url || DEFAULT_USER_AVATAR;
-              googleUser.avatar = finalAvatar;
-              if (googlePhoto && existingUser.avatar_url !== googlePhoto) {
-                await supabase
-                  .from('users')
-                  .update({ avatar_url: googlePhoto })
-                  .eq('id', existingUser.id);
-              }
-            } else {
-              await supabase.from('users').insert({
-                id: session.user.id,
-                email,
-                full_name: fullName,
-                avatar_url: avatar,
-                role: 'customer',
-                phone: googleUser.phone,
-              });
-            }
-          } catch (err) {
-            console.warn('Lỗi lưu Supabase session user vào bảng users:', err);
-          }
-
-          setUser(googleUser);
-          authService.setCurrentUser(googleUser);
-
-          // If user was redirected to Google OAuth from /checkout, send them right back
-          try {
-            const pendingRedirect = getSafeInternalPath(
-              sessionStorage.getItem(POST_AUTH_REDIRECT_KEY)
-            );
-            if (pendingRedirect) {
-              sessionStorage.removeItem(POST_AUTH_REDIRECT_KEY);
-              if (window.location.pathname !== pendingRedirect) {
-                window.location.replace(pendingRedirect);
-              }
-            }
-          } catch {
-            // ignore storage errors
-          }
+          await hydrateSupabaseSession(session);
         } else if (event === 'SIGNED_OUT') {
           setUser(null);
         }
       });
 
+      const onStorageSync = (e) => {
+        if (!e.key || e.key.includes('current_user') || e.key.includes('auth_session_meta')) {
+          setUser(authService.getCurrentUser());
+        }
+      };
+      window.addEventListener('storage', onStorageSync);
+
       return () => {
         subscription?.unsubscribe();
+        window.removeEventListener('storage', onStorageSync);
       };
     }
   }, []);
 
-  const login = async (email, password) => {
-    const { user: loggedInUser } = await authService.login(email, password);
+  const login = async (email, password, options = { rememberMe: true }) => {
+    const { user: loggedInUser } = await authService.login(email, password, options);
     setUser(loggedInUser);
     return loggedInUser;
   };

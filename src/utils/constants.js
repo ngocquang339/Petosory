@@ -8,12 +8,24 @@ export const ROLES = {
   ADMIN: 'admin',
 };
 
+export const MANAGEMENT_ROLES = [ROLES.SPA_OWNER, ROLES.SHOP_OWNER, ROLES.ADMIN];
+
+export const isManagementRole = (role) => MANAGEMENT_ROLES.includes(role);
+
+export const getRoleHomePath = (role) => {
+  if (role === ROLES.SPA_OWNER) return '/owner-dashboard';
+  if (role === ROLES.SHOP_OWNER) return '/shop-dashboard';
+  if (role === ROLES.ADMIN) return '/admin';
+  return '/';
+};
+
 export const ORDER_STATUS = {
   PENDING_PAYMENT: { label: 'Chờ thanh toán', color: 'bg-amber-100 text-amber-800 border-amber-300' },
   PENDING: { label: 'Chờ xác nhận', color: 'bg-yellow-100 text-yellow-800 border-yellow-300' },
   PROCESSING: { label: 'Đang chuẩn bị hàng', color: 'bg-blue-100 text-blue-800 border-blue-300' },
   SHIPPING: { label: 'Đang giao hàng', color: 'bg-purple-100 text-purple-800 border-purple-300' },
   DELIVERED: { label: 'Đã giao thành công', color: 'bg-emerald-100 text-emerald-800 border-emerald-300' },
+  DELIVERY_FAILED: { label: 'Giao thất bại / Hoàn hàng', color: 'bg-rose-100 text-rose-800 border-rose-300' },
   RETURN_REQUESTED: { label: 'Đang đổi / trả hàng', color: 'bg-amber-100 text-amber-800 border-amber-300' },
   RETURNED: { label: 'Đã đổi / trả xong', color: 'bg-indigo-100 text-indigo-800 border-indigo-300' },
   REFUNDED: { label: 'Đã hoàn tiền', color: 'bg-teal-100 text-teal-800 border-teal-300' },
@@ -160,6 +172,7 @@ export const INITIAL_PRODUCTS = [
     description: 'Cát hữu cơ 100% từ bã đậu phụ thiên nhiên, vón cục nhanh, kiểm soát mùi hôi vượt trội và có thể xả trực tiếp vào bồn cầu.',
     features: ['Tan trong nước xả bồn cầu an toàn', 'Không bụi 99.5% bảo vệ hô hấp', 'Khử mùi kháng khuẩn tự nhiên'],
     brand: 'Cature',
+    shopName: 'Meow House Tây Hồ',
     isFeatured: true,
   },
   {

@@ -14,8 +14,21 @@ import {
   Heart,
   Share2,
   Zap,
+  CalendarClock,
+  Layers,
+  Repeat,
 } from 'lucide-react';
 import { productService } from '../services/productService';
+import {
+  PET_SPECIES,
+  PET_LIFE_STAGES,
+  PET_HEALTH_TAGS,
+  analyzeProductExpiry,
+} from '../services/catalogGovernanceService';
+import {
+  fulfillmentService,
+  AUTOSHIP_INTERVALS,
+} from '../services/fulfillmentService';
 import { formatCurrency } from '../utils/helpers';
 import { useCart } from '../hooks/useCart';
 import { useAuth } from '../hooks/useAuth';
@@ -30,11 +43,15 @@ export const ProductDetailPage = () => {
   const { user, isAuthenticated } = useAuth();
 
   const [product, setProduct] = useState(null);
+  const [selectedVariantIdx, setSelectedVariantIdx] = useState(0);
   const [reviews, setReviews] = useState([]);
   const [quantity, setQuantity] = useState(1);
   const [loading, setLoading] = useState(true);
   const [isAdded, setIsAdded] = useState(false);
   const [feedbackModalOpen, setFeedbackModalOpen] = useState(false);
+  const [autoshipInterval, setAutoshipInterval] = useState(30);
+  const [subscribingAutoship, setSubscribingAutoship] = useState(false);
+  const [autoshipNotice, setAutoshipNotice] = useState(null);
 
   const loadData = async () => {
     setLoading(true);
@@ -55,22 +72,80 @@ export const ProductDetailPage = () => {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, [id]);
 
+  const activeVariant =
+    Array.isArray(product?.variants) && product.variants.length > 0
+      ? product.variants[selectedVariantIdx] || product.variants[0]
+      : null;
+  const effectivePrice = activeVariant?.price ? Number(activeVariant.price) : Number(product?.price) || 0;
+  const effectiveStock =
+    activeVariant && activeVariant.stock !== undefined
+      ? Number(activeVariant.stock)
+      : Number(product?.stock) || 0;
+
+  const buildCartProduct = () =>
+    activeVariant
+      ? {
+          ...product,
+          price: effectivePrice,
+          selectedVariant: activeVariant.label,
+          name: `${product.name} (${activeVariant.label})`,
+        }
+      : product;
+
   const handleAddToCart = () => {
     if (!product) return;
-    addToCart(product, quantity);
+    addToCart(buildCartProduct(), quantity);
     setIsAdded(true);
     setTimeout(() => setIsAdded(false), 2000);
   };
 
   // TC03: Buy Now direct to checkout without mixing existing cart items
   const handleBuyNow = () => {
-    if (!product || product.stock <= 0) return;
-    startBuyNow(product, quantity);
+    if (!product || effectiveStock <= 0) return;
+    startBuyNow(buildCartProduct(), quantity);
     if (!isAuthenticated) {
       navigate('/login', { state: { from: '/checkout?mode=buynow', reason: 'checkout' } });
       return;
     }
     navigate('/checkout?mode=buynow');
+  };
+
+  const handleSubscribeAutoship = async () => {
+    if (!product || effectiveStock <= 0) return;
+    if (!isAuthenticated || !user?.email) {
+      navigate('/login', { state: { from: `/product/${id}`, reason: 'autoship' } });
+      return;
+    }
+    setSubscribingAutoship(true);
+    setAutoshipNotice(null);
+    try {
+      const sub = await fulfillmentService.createAutoship({
+        customerEmail: user.email,
+        customerName: user.fullName || user.name || 'Khách hàng Petosory',
+        shopId: product.shopId || 'shop-flagship',
+        shopName: product.shopName || 'Petosory Flagship Store',
+        productId: product.id,
+        productName: product.name,
+        productImage: product.image,
+        variantLabel: activeVariant?.label || '',
+        quantity,
+        unitPrice: effectivePrice,
+        intervalDays: Number(autoshipInterval) || 30,
+        discountPercent: 5,
+        paymentMethod: 'VNPAY',
+      });
+      setAutoshipNotice({
+        type: 'success',
+        text: `Đã đăng ký Mua định kỳ mỗi ${sub.intervalDays} ngày (-5%)! Hệ thống sẽ tự nhắc thanh toán & đẩy đơn về Shop trước kỳ giao.`,
+      });
+    } catch (err) {
+      setAutoshipNotice({
+        type: 'error',
+        text: err.message || 'Không thể đăng ký gói Mua định kỳ lúc này.',
+      });
+    } finally {
+      setSubscribingAutoship(false);
+    }
   };
 
   const handleReviewSubmit = async ({ rating, comment }) => {
@@ -103,9 +178,19 @@ export const ProductDetailPage = () => {
     );
   }
 
-  const discountPercent = product.originalPrice
-    ? Math.round(((product.originalPrice - product.price) / product.originalPrice) * 100)
+  const discountPercent = product.originalPrice && product.originalPrice > effectivePrice
+    ? Math.round(((product.originalPrice - effectivePrice) / product.originalPrice) * 100)
     : 0;
+  const expiryInfo = analyzeProductExpiry(product);
+  const speciesObj = PET_SPECIES.find(
+    (s) => s.id === (product.petAttributes?.species || product.petType || 'all')
+  );
+  const lifeStageObj = PET_LIFE_STAGES.find(
+    (ls) => ls.id === (product.petAttributes?.lifeStage || 'all')
+  );
+  const healthLabels = (product.petAttributes?.healthTags || [])
+    .map((tid) => PET_HEALTH_TAGS.find((h) => h.id === tid)?.label)
+    .filter(Boolean);
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-10">
@@ -144,7 +229,7 @@ export const ProductDetailPage = () => {
                 {product.brand}
               </span>
               <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-700">
-                Còn {product.stock} sản phẩm
+                Còn {effectiveStock} sản phẩm
               </span>
             </div>
 
@@ -165,19 +250,111 @@ export const ProductDetailPage = () => {
           </div>
 
           {/* Pricing Box */}
-          <div className="bg-orange-50/70 dark:bg-slate-800/60 p-5 rounded-2xl border border-orange-100 dark:border-slate-700 flex items-baseline gap-4">
-            <span className="text-3xl font-black text-orange-600">
-              {formatCurrency(product.price)}
+          <div className="bg-orange-50/70 dark:bg-slate-800/60 p-4 sm:p-5 rounded-2xl border border-orange-100 dark:border-slate-700 flex flex-wrap items-baseline gap-x-3 gap-y-1.5">
+            <span data-testid="product-detail-price" className="text-2xl sm:text-3xl font-black text-orange-600">
+              {formatCurrency(effectivePrice)}
             </span>
-            {product.originalPrice && (
-              <span className="text-sm text-slate-400 line-through">
+            {product.originalPrice && product.originalPrice > effectivePrice && (
+              <span className="text-xs sm:text-sm text-slate-400 line-through">
                 {formatCurrency(product.originalPrice)}
               </span>
             )}
-            <span className="text-xs text-emerald-600 font-bold ml-auto">
-              ✓ Tiết kiệm {formatCurrency((product.originalPrice || product.price) - product.price)}
-            </span>
+            {product.originalPrice && product.originalPrice > effectivePrice && (
+              <span className="text-xs text-emerald-600 font-bold sm:ml-auto">
+                ✓ Tiết kiệm {formatCurrency(product.originalPrice - effectivePrice)}
+              </span>
+            )}
           </div>
+
+          {/* Near-Expiry Clearance Callout or Batch Expiry Info */}
+          {expiryInfo.hasBatch && (
+            <div
+              className={`p-3 rounded-2xl border text-xs flex flex-wrap items-center justify-between gap-2 ${
+                product.isNearExpiryClearance
+                  ? 'bg-amber-50 dark:bg-amber-950/40 border-amber-300 dark:border-amber-700 text-amber-900 dark:text-amber-200'
+                  : 'bg-slate-50 dark:bg-slate-800/80 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              <span className="font-bold flex items-center gap-1.5">
+                <CalendarClock className="w-4 h-4 text-amber-600 shrink-0" />
+                {product.isNearExpiryClearance
+                  ? `Xả kho cận date minh bạch • Lô ${expiryInfo.earliestBatchCode} (HSD: ${expiryInfo.earliestExpiry} — còn ${expiryInfo.daysRemaining} ngày)`
+                  : `Lô hàng mới nhất: ${expiryInfo.earliestBatchCode} • Hạn sử dụng: ${expiryInfo.earliestExpiry}`}
+              </span>
+            </div>
+          )}
+
+          {/* Product Variants Selector */}
+          {Array.isArray(product.variants) && product.variants.length > 0 && (
+            <div className="space-y-2">
+              <h4 className="text-xs font-bold text-slate-800 dark:text-white uppercase tracking-wider flex items-center gap-1.5">
+                <Layers className="w-3.5 h-3.5 text-orange-500" />
+                Chọn phân loại hàng:
+              </h4>
+              <div className="flex flex-wrap gap-2">
+                {product.variants.map((v, idx) => {
+                  const selected = idx === selectedVariantIdx;
+                  return (
+                    <button
+                      key={v.id || v.label}
+                      type="button"
+                      data-testid={`product-variant-option-${idx}`}
+                      onClick={() => setSelectedVariantIdx(idx)}
+                      className={`px-3 py-2 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
+                        selected
+                          ? 'border-orange-500 bg-orange-50 dark:bg-orange-950/50 text-orange-700 dark:text-orange-300 ring-1 ring-orange-500'
+                          : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:border-orange-300'
+                      }`}
+                    >
+                      <span>{v.label}</span>
+                      <span className="ml-1.5 text-[11px] opacity-75">
+                        ({formatCurrency(v.price)})
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Pet-Specific Attributes & Ingredients */}
+          {(speciesObj || lifeStageObj || healthLabels.length > 0 || product.petAttributes?.breed || product.ingredients) && (
+            <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-700 space-y-2 text-xs">
+              <h4 className="font-bold text-slate-800 dark:text-white uppercase tracking-wider text-[11px]">
+                Thông tin chuyên biệt cho thú cưng
+              </h4>
+              <div className="flex flex-wrap gap-1.5">
+                {speciesObj && (
+                  <span className="px-2.5 py-1 rounded-full bg-orange-100/80 dark:bg-orange-950/60 text-orange-800 dark:text-orange-300 font-bold text-[11px]">
+                    {speciesObj.emoji} {speciesObj.label}
+                  </span>
+                )}
+                {lifeStageObj && (
+                  <span className="px-2.5 py-1 rounded-full bg-sky-100/80 dark:bg-sky-950/60 text-sky-800 dark:text-sky-300 font-bold text-[11px]">
+                    Độ tuổi: {lifeStageObj.label}
+                  </span>
+                )}
+                {healthLabels.map((hl) => (
+                  <span
+                    key={hl}
+                    className="px-2.5 py-1 rounded-full bg-teal-100/80 dark:bg-teal-950/60 text-teal-800 dark:text-teal-300 font-bold text-[11px]"
+                  >
+                    ✓ {hl}
+                  </span>
+                ))}
+              </div>
+              {product.petAttributes?.breed && (
+                <p className="text-slate-600 dark:text-slate-300">
+                  <strong>Giống phù hợp:</strong> {product.petAttributes.breed}
+                </p>
+              )}
+              {product.ingredients && (
+                <p className="text-slate-600 dark:text-slate-300">
+                  <strong>Thành phần:</strong> {product.ingredients}
+                </p>
+              )}
+            </div>
+          )}
 
           {/* Features Highlights */}
           {product.features && (
@@ -228,7 +405,7 @@ export const ProductDetailPage = () => {
                 className="flex-1"
                 data-testid="add-to-cart-btn"
                 onClick={handleAddToCart}
-                disabled={product.stock <= 0}
+                disabled={effectiveStock <= 0}
               >
                 {isAdded ? (
                   <>
@@ -247,7 +424,7 @@ export const ProductDetailPage = () => {
                 className="flex-1"
                 data-testid="buy-now-btn"
                 onClick={handleBuyNow}
-                disabled={product.stock <= 0}
+                disabled={effectiveStock <= 0}
               >
                 <Zap className="w-5 h-5 mr-1.5" /> Mua ngay
               </Button>
@@ -258,10 +435,83 @@ export const ProductDetailPage = () => {
                 </Button>
               </Link>
             </div>
+
+            {/* Auto-ship / Recurring Subscription Card */}
+            <div
+              data-testid="customer-autoship-card"
+              className="p-4 rounded-2xl bg-indigo-50/70 dark:bg-indigo-950/35 border border-indigo-200 dark:border-indigo-800/70 space-y-3"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <div className="w-8 h-8 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0">
+                    <Repeat className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <p className="text-xs sm:text-sm font-black text-indigo-950 dark:text-indigo-100">
+                      Mua định kỳ tự động (Auto-ship) — Giảm thêm 5%
+                    </p>
+                    <p className="text-[11px] text-indigo-700/80 dark:text-indigo-300/80">
+                      Tự động giao hạt / cát định kỳ, không lo hết đồ cho bé • Tạm dừng hoặc hủy bất kỳ lúc nào.
+                    </p>
+                  </div>
+                </div>
+                <span className="text-sm font-black text-indigo-700 dark:text-indigo-300 tabular-nums">
+                  {formatCurrency(Math.round(effectivePrice * quantity * 0.95))} / kỳ
+                </span>
+              </div>
+
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+                <select
+                  data-testid="customer-autoship-interval"
+                  value={autoshipInterval}
+                  onChange={(e) => setAutoshipInterval(Number(e.target.value))}
+                  className="px-3 py-2 rounded-xl border border-indigo-200 dark:border-indigo-700 bg-white dark:bg-slate-900 text-xs font-bold text-slate-800 dark:text-white"
+                >
+                  {AUTOSHIP_INTERVALS.map((opt) => (
+                    <option key={opt.days} value={opt.days}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  data-testid="customer-autoship-subscribe-btn"
+                  disabled={effectiveStock <= 0 || subscribingAutoship}
+                  onClick={handleSubscribeAutoship}
+                  className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 shadow-xs transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  <Repeat className="w-4 h-4" />
+                  <span>
+                    {subscribingAutoship ? 'Đang đăng ký...' : 'Đăng ký Mua định kỳ (-5%)'}
+                  </span>
+                </button>
+              </div>
+
+              {autoshipNotice && (
+                <div
+                  data-testid="customer-autoship-notice"
+                  className={`p-2.5 rounded-xl text-xs font-bold flex flex-wrap items-center justify-between gap-2 ${
+                    autoshipNotice.type === 'error'
+                      ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300'
+                      : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                  }`}
+                >
+                  <span>{autoshipNotice.text}</span>
+                  {autoshipNotice.type === 'success' && (
+                    <Link
+                      to="/orders?tab=AUTOSHIP"
+                      className="underline font-black text-indigo-700 dark:text-indigo-300"
+                    >
+                      Quản lý gói định kỳ →
+                    </Link>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
 
           {/* Commitments strip */}
-          <div className="grid grid-cols-3 gap-3 p-4 bg-slate-50 dark:bg-slate-800/50 rounded-2xl border border-slate-100 dark:border-slate-700 text-center text-[11px] text-slate-600 dark:text-slate-400">
+          <div className="grid grid-cols-1 min-[360px]:grid-cols-3 gap-2.5 sm:gap-3 p-3.5 sm:p-4 bg-slate-50 dark:bg-slate-800/50 rounded-2xl border border-slate-100 dark:border-slate-700 text-center text-[11px] text-slate-600 dark:text-slate-400">
             <div className="flex flex-col items-center gap-1">
               <Truck className="w-4 h-4 text-orange-500" />
               <span>Giao hàng 2H</span>

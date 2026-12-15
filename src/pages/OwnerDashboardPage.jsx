@@ -123,6 +123,11 @@ export const OwnerDashboardPage = () => {
     await refreshBookings();
   };
 
+  const handleUpdateVisitStatus = async (id, visitStatus) => {
+    await spaService.updateVisitStatus(id, visitStatus);
+    await refreshBookings();
+  };
+
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
       {/* Header */}
@@ -197,9 +202,10 @@ export const OwnerDashboardPage = () => {
           bookings={bookings}
           onConfirmBooking={handleConfirmBooking}
           onRejectBooking={handleRejectBooking}
+          onUpdateVisitStatus={handleUpdateVisitStatus}
         />
       ) : activeTab === 'analytics' ? (
-        <OwnerAnalytics bookings={bookings} />
+        <OwnerAnalytics bookings={bookings} spa={spa} />
       ) : (
         <Management spa={spa} onSpaUpdated={(updated) => setSpa(updated)} />
       )}

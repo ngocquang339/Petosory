@@ -30,7 +30,11 @@ import { INITIAL_SPAS } from '../../utils/constants';
 import { calculateDistanceNum } from '../../utils/helpers';
 import {
   isVetLocation,
+  getCurrentPosition,
   watchUserPosition,
+  requestCompassPermission,
+  watchDeviceCompass,
+  acquireNavigationWakeLock,
   isInsideHanoi,
   HANOI_DEFAULT_COORDS,
   detectLocationByIP,
@@ -132,7 +136,11 @@ export const PetMapHeroView = ({ embedded = false }) => {
   const [navProgress, setNavProgress] = useState(null);
   const [followCamera, setFollowCamera] = useState(true);
   const [voiceEnabled, setVoiceEnabled] = useState(true);
-  const [navUseDemoDrive, setNavUseDemoDrive] = useState(true);
+  const [navUseDemoDrive, setNavUseDemoDrive] = useState(false);
+  const [gpsSignalState, setGpsSignalState] = useState('idle'); // 'idle' | 'searching' | 'live' | 'demo'
+  const [isRerouting, setIsRerouting] = useState(false);
+  const [isCompassActive, setIsCompassActive] = useState(false);
+  const [wakeLockActive, setWakeLockActive] = useState(false);
 
   const routeData = routesList[selectedRouteIndex] || null;
 
@@ -154,12 +162,23 @@ export const PetMapHeroView = ({ embedded = false }) => {
   const selectedRadiusRef = useRef(selectedRadius);
 
   const navWatchStopRef = useRef(null);
+  const navCompassStopRef = useRef(null);
+  const navWakeLockRef = useRef(null);
+  const navVisibilityCleanupRef = useRef(null);
   const navDemoTimerRef = useRef(null);
   const navDemoPointsRef = useRef([]);
   const navDemoIdxRef = useRef(0);
+  const activeNavRouteRef = useRef(null);
+  const navPositionRef = useRef(null);
+  const compassHeadingRef = useRef(null);
+  const lastGpsSpeedRef = useRef(null);
+  const offRouteStreakRef = useRef(0);
+  const isReroutingRef = useRef(false);
+  const lastRerouteAtRef = useRef(0);
   const lastSpokenStepIdRef = useRef(null);
   const voiceEnabledRef = useRef(voiceEnabled);
   const directionsTargetRef = useRef(directionsTarget);
+  const travelModeRef = useRef(travelMode);
 
   useEffect(() => {
     selectedRadiusRef.current = selectedRadius;
@@ -173,15 +192,38 @@ export const PetMapHeroView = ({ embedded = false }) => {
     directionsTargetRef.current = directionsTarget;
   }, [directionsTarget]);
 
+  useEffect(() => {
+    travelModeRef.current = travelMode;
+  }, [travelMode]);
+
   const stopNavigationStreams = () => {
     if (navWatchStopRef.current) {
       navWatchStopRef.current();
       navWatchStopRef.current = null;
     }
+    if (navCompassStopRef.current) {
+      navCompassStopRef.current();
+      navCompassStopRef.current = null;
+    }
+    if (navWakeLockRef.current) {
+      navWakeLockRef.current.release();
+      navWakeLockRef.current = null;
+    }
+    if (navVisibilityCleanupRef.current) {
+      navVisibilityCleanupRef.current();
+      navVisibilityCleanupRef.current = null;
+    }
     if (navDemoTimerRef.current) {
       clearInterval(navDemoTimerRef.current);
       navDemoTimerRef.current = null;
     }
+    compassHeadingRef.current = null;
+    lastGpsSpeedRef.current = null;
+    offRouteStreakRef.current = 0;
+    isReroutingRef.current = false;
+    setIsRerouting(false);
+    setIsCompassActive(false);
+    setWakeLockActive(false);
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       try {
         window.speechSynthesis.cancel();
@@ -757,21 +799,26 @@ export const PetMapHeroView = ({ embedded = false }) => {
 
   const handleStopNavigation = () => {
     stopNavigationStreams();
+    activeNavRouteRef.current = null;
+    navPositionRef.current = null;
     setIsNavigating(false);
     setNavPosition(null);
     setNavProgress(null);
+    setGpsSignalState('idle');
     setFollowCamera(true);
     lastSpokenStepIdRef.current = null;
   };
 
-  const applyNavigationPosition = (pos, route) => {
+  const applyNavigationPosition = (pos, route, headingOverride = null) => {
     if (!pos || !route) return null;
-    const progress = computeNavigationProgress(pos, route);
+    const progress = computeNavigationProgress(pos, route, headingOverride);
     if (!progress) return null;
 
+    navPositionRef.current = pos;
     setNavPosition(pos);
     setNavProgress(progress);
     setUserCoords(pos);
+    if (Number.isFinite(pos.accuracy)) setGpsAccuracy(Math.round(pos.accuracy));
     setLastUpdatedText(formatTimeNow());
 
     if (progress.arrived) {
@@ -802,12 +849,73 @@ export const PetMapHeroView = ({ embedded = false }) => {
     return progress;
   };
 
+  const triggerAutoReroute = async (originPos) => {
+    const dest = directionsTargetRef.current;
+    if (!dest || isReroutingRef.current) return;
+    isReroutingRef.current = true;
+    lastRerouteAtRef.current = Date.now();
+    offRouteStreakRef.current = 0;
+    setIsRerouting(true);
+
+    speakVietnameseNav('Bạn đã đi lệch tuyến đường. Đang tính lại lộ trình mới.', voiceEnabledRef.current);
+    showNotice(
+      {
+        type: 'info',
+        message: 'Phát hiện lệch tuyến đường (>45m) — đang tự động tính lại lộ trình mới...',
+      },
+      4000
+    );
+
+    try {
+      const result = await fetchDirectionsRoute(originPos, dest, travelModeRef.current);
+      const parsedRoutes = result?.routes?.length
+        ? result.routes
+        : result?.primary
+        ? [result.primary]
+        : [];
+      const newPrimary = parsedRoutes[0];
+      // Only apply if still actively navigating in live GPS mode
+      if (newPrimary && navWatchStopRef.current) {
+        activeNavRouteRef.current = newPrimary;
+        setRoutesList(parsedRoutes);
+        setSelectedRouteIndex(0);
+        lastSpokenStepIdRef.current = null;
+        const effectiveHeading =
+          lastGpsSpeedRef.current != null &&
+          lastGpsSpeedRef.current >= 1.5 &&
+          Number.isFinite(originPos.heading)
+            ? originPos.heading
+            : compassHeadingRef.current;
+        applyNavigationPosition(originPos, newPrimary, effectiveHeading);
+        showNotice(
+          {
+            type: 'success',
+            message: `Đã cập nhật lộ trình mới (${newPrimary.distanceText} • ${newPrimary.durationText})!`,
+          },
+          3500
+        );
+      }
+    } catch (err) {
+      console.warn('Auto-reroute failed:', err);
+    } finally {
+      isReroutingRef.current = false;
+      setIsRerouting(false);
+    }
+  };
+
   const startNavigationEngine = (route, useDemo) => {
     if (!route || !route.coordinates || route.coordinates.length < 2) return;
     stopNavigationStreams();
+    activeNavRouteRef.current = route;
     setNavUseDemoDrive(useDemo);
 
+    // Acquire Screen Wake Lock so mobile screens stay awake and don't pause web GPS
+    navWakeLockRef.current = acquireNavigationWakeLock((active) => {
+      setWakeLockActive(active);
+    });
+
     if (useDemo) {
+      setGpsSignalState('demo');
       const densePoints = densifyRouteCoordinates(
         route.coordinates,
         route.mode === 'foot' ? 10 : 18
@@ -816,10 +924,15 @@ export const PetMapHeroView = ({ embedded = false }) => {
 
       // Resume near current navPosition if switching mode mid-journey, else start from 0
       let startIdx = 0;
-      if (navPosition?.lat && navPosition?.lng) {
+      if (navPositionRef.current?.lat && navPositionRef.current?.lng) {
         let bestDist = Infinity;
         densePoints.forEach((pt, idx) => {
-          const d = calculateDistanceNum(navPosition.lat, navPosition.lng, pt[0], pt[1]);
+          const d = calculateDistanceNum(
+            navPositionRef.current.lat,
+            navPositionRef.current.lng,
+            pt[0],
+            pt[1]
+          );
           if (d < bestDist) {
             bestDist = d;
             startIdx = idx;
@@ -833,7 +946,7 @@ export const PetMapHeroView = ({ embedded = false }) => {
         if (!pts || pts.length === 0) return;
         const idx = Math.min(navDemoIdxRef.current, pts.length - 1);
         const pt = pts[idx];
-        applyNavigationPosition({ lat: pt[0], lng: pt[1] }, route);
+        applyNavigationPosition({ lat: pt[0], lng: pt[1] }, activeNavRouteRef.current || route);
         if (idx >= pts.length - 1) {
           if (navDemoTimerRef.current) {
             clearInterval(navDemoTimerRef.current);
@@ -849,38 +962,97 @@ export const PetMapHeroView = ({ embedded = false }) => {
       return;
     }
 
-    // Real-time GPS watchPosition navigation (for users physically inside Hà Nội)
-    const initialPos = navPosition || userCoords;
-    applyNavigationPosition(initialPos, route);
+    // Real-time GPS + Hardware Compass + Auto-Reroute navigation
+    setGpsSignalState('searching');
+    const initialPos = navPositionRef.current || userCoords;
+    applyNavigationPosition(initialPos, route, compassHeadingRef.current);
 
-    navWatchStopRef.current = watchUserPosition(
-      (pos) => {
-        if (!isInsideHanoi(pos.lat, pos.lng)) {
-          showNotice(
-            {
-              type: 'info',
-              message:
-                'GPS thực tế hiện ngoài Hà Nội — tự động chuyển sang chế độ chạy thử theo lộ trình Hà Nội!',
-            },
-            4500
-          );
-          startNavigationEngine(route, true);
-          return;
-        }
-        applyNavigationPosition({ lat: pos.lat, lng: pos.lng }, route);
-      },
-      () => {
+    // 1. Hardware Compass (rotates arrow smoothly while standing still or moving slowly)
+    navCompassStopRef.current = watchDeviceCompass((compassDeg) => {
+      compassHeadingRef.current = compassDeg;
+      setIsCompassActive(true);
+      const speed = lastGpsSpeedRef.current;
+      if (speed == null || speed < 1.5) {
+        setNavProgress((prev) => {
+          if (!prev) return prev;
+          const diff = Math.abs(((compassDeg - prev.heading + 540) % 360) - 180);
+          if (diff < 2) return prev;
+          return { ...prev, heading: compassDeg };
+        });
+      }
+    });
+
+    const handleLiveGpsFix = (pos) => {
+      if (!isInsideHanoi(pos.lat, pos.lng)) {
         showNotice(
           {
             type: 'info',
             message:
-              'Không nhận được tín hiệu GPS — đã chuyển sang chế độ chạy thử lộ trình để bạn trải nghiệm.',
+              'GPS thực tế hiện ngoài Hà Nội — tự động chuyển sang chế độ chạy thử theo lộ trình Hà Nội!',
           },
-          4500
+          5000
         );
-        startNavigationEngine(route, true);
+        startNavigationEngine(activeNavRouteRef.current || route, true);
+        return;
       }
-    );
+
+      setGpsSignalState('live');
+      lastGpsSpeedRef.current = Number.isFinite(pos.speed) ? pos.speed : null;
+
+      // Heading fusion: GPS course when moving >= 1.5 m/s, else live hardware compass, else road bearing
+      const fusedHeading =
+        Number.isFinite(pos.speed) && pos.speed >= 1.5 && Number.isFinite(pos.heading)
+          ? pos.heading
+          : compassHeadingRef.current;
+
+      const currentRoute = activeNavRouteRef.current || route;
+      const progress = applyNavigationPosition(pos, currentRoute, fusedHeading);
+
+      // 2. Auto-Reroute when drifting > 45m off the route polyline (2 consecutive fixes or >= 65m immediately)
+      if (progress && !progress.arrived) {
+        if (progress.offRouteMeters > 45) {
+          offRouteStreakRef.current += 1;
+          const canReroute =
+            !isReroutingRef.current && Date.now() - lastRerouteAtRef.current >= 8000;
+          if (canReroute && (offRouteStreakRef.current >= 2 || progress.offRouteMeters >= 65)) {
+            triggerAutoReroute(pos);
+          }
+        } else {
+          offRouteStreakRef.current = 0;
+        }
+      }
+    };
+
+    // 3. Real-time GPS watchPosition stream
+    navWatchStopRef.current = watchUserPosition(handleLiveGpsFix, (err) => {
+      const msg =
+        err?.code === 'INSECURE_CONTEXT'
+          ? 'Trình duyệt yêu cầu kết nối HTTPS (hoặc localhost) để đọc GPS & la bàn thật trên điện thoại — tạm chuyển sang chế độ Chạy thử lộ trình.'
+          : err?.code === 1
+          ? 'Bạn chưa cấp quyền truy cập vị trí GPS — tạm chuyển sang chế độ Chạy thử lộ trình (bạn có thể bấm lại nút GPS thực tế sau khi cấp quyền).'
+          : 'Không nhận được tín hiệu GPS — đã chuyển sang chế độ Chạy thử lộ trình để bạn trải nghiệm.';
+      showNotice({ type: 'info', message: msg }, 5500);
+      startNavigationEngine(activeNavRouteRef.current || route, true);
+    });
+
+    // 4. Resume GPS immediately when user unlocks screen / returns to tab
+    if (typeof document !== 'undefined') {
+      const handleVisibilityResume = () => {
+        if (document.visibilityState === 'visible' && navWatchStopRef.current) {
+          getCurrentPosition()
+            .then((pos) => {
+              if (navWatchStopRef.current && isInsideHanoi(pos.lat, pos.lng)) {
+                handleLiveGpsFix(pos);
+              }
+            })
+            .catch(() => {});
+        }
+      };
+      document.addEventListener('visibilitychange', handleVisibilityResume);
+      navVisibilityCleanupRef.current = () => {
+        document.removeEventListener('visibilitychange', handleVisibilityResume);
+      };
+    }
   };
 
   const handleStartNavigation = () => {
@@ -895,14 +1067,21 @@ export const PetMapHeroView = ({ embedded = false }) => {
     setFollowCamera(true);
     lastSpokenStepIdRef.current = null;
 
-    // Nếu người dùng đã bật LIVE GPS thực tế tại Hà Nội thì dùng GPS thật; ngược lại chạy tự động theo lộ trình Hà Nội
-    const shouldUseDemo = !isLiveTracking;
-    startNavigationEngine(routeData, shouldUseDemo);
+    // Request iOS Safari compass permission directly inside the user click gesture (no-op on Android/Desktop)
+    requestCompassPermission().catch(() => {});
+
+    // Always prioritize real-time GPS first (auto-requests geolocation permission like Google Maps),
+    // with automatic fallback to Demo Drive if HTTPS is missing, permission denied, or outside Hà Nội.
+    startNavigationEngine(routeData, false);
   };
 
   const handleToggleNavDemoDrive = () => {
     if (!isNavigating || !routeData) return;
-    startNavigationEngine(routeData, !navUseDemoDrive);
+    const nextUseDemo = !navUseDemoDrive;
+    if (!nextUseDemo) {
+      requestCompassPermission().catch(() => {});
+    }
+    startNavigationEngine(activeNavRouteRef.current || routeData, nextUseDemo);
   };
 
   const handleToggleVoice = () => {
@@ -1372,7 +1551,7 @@ export const PetMapHeroView = ({ embedded = false }) => {
           </div>
 
           {/* Three Filter Dropdowns */}
-          <div className="grid grid-cols-3 gap-2 text-xs">
+          <div className="grid grid-cols-1 min-[380px]:grid-cols-3 gap-1.5 sm:gap-2 text-xs">
             {/* Dropdown 1: Vị trí */}
             <div className="relative">
               <select
@@ -1776,6 +1955,10 @@ export const PetMapHeroView = ({ embedded = false }) => {
           onToggleVoice={handleToggleVoice}
           navUseDemoDrive={navUseDemoDrive}
           onToggleNavDemoDrive={handleToggleNavDemoDrive}
+          gpsSignalState={gpsSignalState}
+          isRerouting={isRerouting}
+          isCompassActive={isCompassActive}
+          wakeLockActive={wakeLockActive}
           userLocation={userCoords}
           showUserPin={showUserPin}
           radiusMeters={Math.round(selectedRadius * 1000)}

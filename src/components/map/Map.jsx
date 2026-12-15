@@ -41,6 +41,8 @@ import {
   Volume2,
   VolumeX,
   LocateFixed,
+  Compass,
+  Sun,
 } from 'lucide-react';
 
 const getHudManeuverIcon = (step) => {
@@ -191,8 +193,12 @@ export const Map = ({
   onStopNavigation,
   voiceEnabled = true,
   onToggleVoice,
-  navUseDemoDrive = true,
+  navUseDemoDrive = false,
   onToggleNavDemoDrive,
+  gpsSignalState = 'idle',
+  isRerouting = false,
+  isCompassActive = false,
+  wakeLockActive = false,
   userLocation = { lat: 21.0182, lng: 105.8245 },
   showUserPin = true,
   radiusMeters = 3000,
@@ -645,7 +651,17 @@ export const Map = ({
                 </div>
               </div>
 
-              {!navProgress.arrived && navProgress.nextStep && (
+              {isRerouting && (
+                <div
+                  data-testid="nav-rerouting-banner"
+                  className="px-4 py-2 bg-amber-500/95 text-slate-950 text-xs font-extrabold flex items-center gap-2 border-t border-amber-300/60"
+                >
+                  <RefreshCw className="w-3.5 h-3.5 animate-spin shrink-0" />
+                  <span>Phát hiện lệch tuyến — đang tính lại lộ trình mới...</span>
+                </div>
+              )}
+
+              {!isRerouting && !navProgress.arrived && navProgress.nextStep && (
                 <div className="px-4 py-1.5 bg-[#08453d] border-t border-white/10 text-[11px] font-semibold text-teal-100 flex items-center gap-2 truncate">
                   <span className="uppercase tracking-wider text-[10px] text-teal-300 font-extrabold shrink-0">
                     Sau đó
@@ -657,7 +673,7 @@ export const Map = ({
           </div>
 
           {/* RIGHT-SIDE FLOATING ACTION BUTTONS (Voice + GPS/Demo Switcher) */}
-          <div className="absolute bottom-24 right-3.5 z-[1005] pointer-events-auto flex flex-col items-end gap-2">
+          <div className="absolute bottom-32 sm:bottom-24 right-3.5 z-[1005] pointer-events-auto flex flex-col items-end gap-2">
             {onToggleVoice && (
               <button
                 type="button"
@@ -676,6 +692,7 @@ export const Map = ({
             {onToggleNavDemoDrive && (
               <button
                 type="button"
+                data-testid="nav-mode-toggle-btn"
                 onClick={onToggleNavDemoDrive}
                 title={
                   navUseDemoDrive
@@ -689,13 +706,19 @@ export const Map = ({
                 }`}
               >
                 <Radio className="w-3.5 h-3.5 animate-pulse shrink-0" />
-                <span>{navUseDemoDrive ? 'Chạy thử lộ trình' : 'GPS thực tế'}</span>
+                <span>
+                  {navUseDemoDrive
+                    ? 'Chạy thử lộ trình'
+                    : gpsSignalState === 'searching'
+                    ? 'Đang bắt GPS...'
+                    : 'GPS thực tế'}
+                </span>
               </button>
             )}
           </div>
 
           {/* BOTTOM-LEFT FLOATING "▲ Về giữa" RECENTER PILL (Matching Google Maps Screenshot 2) */}
-          <div className="absolute bottom-24 left-3.5 z-[1005] pointer-events-auto">
+          <div className="absolute bottom-32 sm:bottom-24 left-3.5 z-[1005] pointer-events-auto">
             <button
               type="button"
               onClick={onRecenterNav}
@@ -710,7 +733,7 @@ export const Map = ({
             </button>
           </div>
 
-          {/* BOTTOM SUMMARY BAR: Remaining Time, Distance, ETA Clock & Red "Thoát" Button */}
+          {/* BOTTOM SUMMARY BAR: Remaining Time, Distance, ETA Clock, Telemetry Badges & Red "Thoát" Button */}
           <div className="absolute bottom-3 left-3 right-3 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 sm:w-[440px] z-[1005] pointer-events-auto animate-scale-up">
             <div className="rounded-2xl bg-white/98 dark:bg-slate-900/96 backdrop-blur-md border border-slate-200 dark:border-slate-700 px-4 py-3 shadow-2xl flex items-center justify-between gap-3">
               <div className="min-w-0">
@@ -720,6 +743,43 @@ export const Map = ({
                 <p className="text-xs font-semibold text-slate-600 dark:text-slate-300 mt-1 truncate">
                   {navProgress.remainingDistanceText} • {navProgress.etaClock}
                 </p>
+                <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+                  <span
+                    data-testid="nav-gps-status-pill"
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                      navUseDemoDrive
+                        ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                        : gpsSignalState === 'live'
+                        ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                        : 'bg-sky-100 text-sky-800 dark:bg-sky-950/60 dark:text-sky-300'
+                    }`}
+                  >
+                    <Radio className="w-2.5 h-2.5" />
+                    {navUseDemoDrive
+                      ? 'Chạy thử'
+                      : gpsSignalState === 'live'
+                      ? `GPS trực tiếp${gpsAccuracy ? ` (±${gpsAccuracy}m)` : ''}`
+                      : 'Đang dò GPS...'}
+                  </span>
+                  {isCompassActive && !navUseDemoDrive && (
+                    <span
+                      data-testid="nav-compass-pill"
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-100 text-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-300"
+                    >
+                      <Compass className="w-2.5 h-2.5" />
+                      La bàn
+                    </span>
+                  )}
+                  {wakeLockActive && (
+                    <span
+                      data-testid="nav-wakelock-pill"
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-teal-100 text-teal-800 dark:bg-teal-950/60 dark:text-teal-300"
+                    >
+                      <Sun className="w-2.5 h-2.5" />
+                      Giữ sáng màn hình
+                    </span>
+                  )}
+                </div>
               </div>
 
               <button
@@ -1002,6 +1062,7 @@ export const Map = ({
                   {onStartNavigation && (
                     <button
                       type="button"
+                      data-testid="nav-start-btn"
                       onClick={onStartNavigation}
                       className="px-4 py-2 rounded-full bg-teal-700 hover:bg-teal-800 active:scale-95 text-white text-xs font-extrabold shadow-md shadow-teal-700/25 inline-flex items-center gap-1.5 transition-all cursor-pointer"
                     >

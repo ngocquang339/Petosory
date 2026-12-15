@@ -1,4 +1,4 @@
-import { storage } from '../utils/storage';
+import { authService } from './authService';
 
 const API_BASE = '/api';
 
@@ -13,8 +13,8 @@ export class CheckoutApiError extends Error {
 }
 
 const getAuthHeaders = (extra = {}) => {
-  const token = storage.get('auth_token', '');
-  const user = storage.get('current_user', null);
+  const token = authService.getAuthToken();
+  const user = authService.getCurrentUser();
   const headers = {
     'Content-Type': 'application/json',
     ...extra,
@@ -26,6 +26,7 @@ const getAuthHeaders = (extra = {}) => {
   }
   if (user?.email) headers['x-user-email'] = user.email;
   if (user?.id) headers['x-user-id'] = String(user.id);
+  if (user?.role) headers['x-user-role'] = user.role;
   return headers;
 };
 
@@ -91,15 +92,45 @@ export const checkoutApi = {
     }
   },
 
+  async createProduct(payload) {
+    try {
+      const res = await fetch(`${API_BASE}/products`, {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        if (res.status >= 400 && res.status < 500 && data?.message) {
+          throw new CheckoutApiError(data.message, { status: res.status, code: data.code, data });
+        }
+        return null;
+      }
+      return data?.product || data;
+    } catch (err) {
+      if (err instanceof CheckoutApiError) throw err;
+      return null;
+    }
+  },
+
   async patchProduct(id, updates) {
     try {
-      await fetch(`${API_BASE}/products/${encodeURIComponent(id)}`, {
+      const res = await fetch(`${API_BASE}/products/${encodeURIComponent(id)}`, {
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getAuthHeaders(),
         body: JSON.stringify(updates),
       });
-    } catch {
-      // ignore if backend not running in static preview
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        if (res.status >= 400 && res.status < 500 && data?.message) {
+          throw new CheckoutApiError(data.message, { status: res.status, code: data.code, data });
+        }
+        return null;
+      }
+      return data;
+    } catch (err) {
+      if (err instanceof CheckoutApiError) throw err;
+      return null;
     }
   },
 

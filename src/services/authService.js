@@ -5,6 +5,75 @@ import { validateEmail } from '../utils/validators';
 import { DEFAULT_USER_AVATAR, extractGoogleAvatar } from '../components/common/UserAvatar';
 
 const DEFAULT_AVATAR = DEFAULT_USER_AVATAR;
+const REMEMBER_ME_DAYS = 30;
+const REMEMBER_ME_MS = REMEMBER_ME_DAYS * 24 * 60 * 60 * 1000;
+const SESSION_PREFIX = 'petosory_';
+const SESSION_META_KEY = 'auth_session_meta';
+const LAST_IDENTIFIER_KEY = 'last_login_identifier';
+
+const sessionStore = {
+  get(key, defaultValue = null) {
+    try {
+      if (typeof sessionStorage === 'undefined') return defaultValue;
+      const raw = sessionStorage.getItem(SESSION_PREFIX + key);
+      return raw ? JSON.parse(raw) : defaultValue;
+    } catch {
+      return defaultValue;
+    }
+  },
+  set(key, value) {
+    try {
+      if (typeof sessionStorage === 'undefined') return;
+      sessionStorage.setItem(SESSION_PREFIX + key, JSON.stringify(value));
+    } catch {
+      // ignore
+    }
+  },
+  remove(key) {
+    try {
+      if (typeof sessionStorage === 'undefined') return;
+      sessionStorage.removeItem(SESSION_PREFIX + key);
+    } catch {
+      // ignore
+    }
+  },
+};
+
+const clearActiveSessionStorage = () => {
+  storage.remove('auth_token');
+  storage.remove('current_user');
+  storage.remove(SESSION_META_KEY);
+  sessionStore.remove('auth_token');
+  sessionStore.remove('current_user');
+  sessionStore.remove(SESSION_META_KEY);
+};
+
+const persistAuthSession = ({ user, token, rememberMe = true, identifier = '' }) => {
+  const meta = {
+    rememberMe: Boolean(rememberMe),
+    savedAt: Date.now(),
+    expiresAt: rememberMe ? Date.now() + REMEMBER_ME_MS : null,
+  };
+
+  const cleanIdentifier = String(identifier || user?.email || '').trim();
+  if (rememberMe) {
+    sessionStore.remove('auth_token');
+    sessionStore.remove('current_user');
+    sessionStore.remove(SESSION_META_KEY);
+    if (token) storage.set('auth_token', token);
+    storage.set('current_user', user);
+    storage.set(SESSION_META_KEY, meta);
+    if (cleanIdentifier) storage.set(LAST_IDENTIFIER_KEY, cleanIdentifier);
+  } else {
+    storage.remove('auth_token');
+    storage.remove('current_user');
+    storage.remove(SESSION_META_KEY);
+    storage.remove(LAST_IDENTIFIER_KEY);
+    if (token) sessionStore.set('auth_token', token);
+    sessionStore.set('current_user', user);
+    sessionStore.set(SESSION_META_KEY, meta);
+  }
+};
 
 const delay = (ms = 250) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -89,7 +158,7 @@ const syncUserToPublicTable = async (userObj) => {
 };
 
 export const authService = {
-  async login(identifier, password) {
+  async login(identifier, password, { rememberMe = true } = {}) {
     const cleanId = String(identifier || '').trim();
     if (!cleanId || !password) {
       throw buildAuthError('Vui lòng nhập đầy đủ email/số điện thoại và mật khẩu.', 400, {
@@ -110,11 +179,9 @@ export const authService = {
           pets: [],
           ...apiRes.data.user,
         };
-        if (apiRes.data.token) {
-          storage.set('auth_token', apiRes.data.token);
-        }
-        storage.set('current_user', userObj);
-        return { token: apiRes.data.token || 'petosory-session', user: userObj };
+        const token = apiRes.data.token || 'petosory-session';
+        persistAuthSession({ user: userObj, token, rememberMe, identifier: cleanId });
+        return { token, user: userObj };
       }
 
       // Immediately propagate format errors (400), banned/unverified (403), and brute-force lockout (429)
@@ -146,8 +213,7 @@ export const authService = {
             };
             const syncedUser = await syncUserToPublicTable(baseUser);
             const token = data.session?.access_token || 'supabase-session';
-            storage.set('auth_token', token);
-            storage.set('current_user', syncedUser);
+            persistAuthSession({ user: syncedUser, token, rememberMe, identifier: cleanId });
             return { token, user: syncedUser };
           }
           if (error && (error.message || '').toLowerCase().includes('email not confirmed')) {
@@ -206,8 +272,7 @@ export const authService = {
         };
         const syncedUser = await syncUserToPublicTable(baseUser);
         const token = data.session?.access_token || 'supabase-session';
-        storage.set('auth_token', token);
-        storage.set('current_user', syncedUser);
+        persistAuthSession({ user: syncedUser, token, rememberMe, identifier: cleanId });
         return { token, user: syncedUser };
       }
     }
@@ -218,7 +283,6 @@ export const authService = {
   async loginAsDemo(role = ROLES.CUSTOMER) {
     await delay(200);
     const token = 'mock-jwt-demo-' + role;
-    storage.set('auth_token', token);
 
     let user;
     if (role === ROLES.SPA_OWNER) {
@@ -254,11 +318,17 @@ export const authService = {
         pets: [],
       };
     } else {
-      user = storage.get('current_user') || INITIAL_USER;
-      user.role = ROLES.CUSTOMER;
+      const prev = storage.get('current_user');
+      const isSavedDemoCustomer =
+        prev &&
+        prev.role === ROLES.CUSTOMER &&
+        String(prev.email || '').toLowerCase() === String(INITIAL_USER.email).toLowerCase();
+      user = isSavedDemoCustomer
+        ? { ...prev, role: ROLES.CUSTOMER }
+        : { ...INITIAL_USER, role: ROLES.CUSTOMER };
     }
 
-    storage.set('current_user', user);
+    persistAuthSession({ user, token, rememberMe: true, identifier: user.email });
     return { token, user };
   },
 
@@ -475,8 +545,7 @@ export const authService = {
     });
 
     const token = data?.session?.access_token || 'supabase-session';
-    storage.set('auth_token', token);
-    storage.set('current_user', finalUser);
+    persistAuthSession({ user: finalUser, token, rememberMe: true, identifier: finalUser.email });
     storage.remove('pending_registration');
 
     return {
@@ -554,18 +623,75 @@ export const authService = {
       phone: profile.phone || '',
       pets: [],
     });
-    storage.set('current_user', syncedUser);
+    persistAuthSession({
+      user: syncedUser,
+      token: 'google-oauth-session',
+      rememberMe: true,
+      identifier: syncedUser.email,
+    });
     return { token: 'google-oauth-session', user: syncedUser };
   },
 
-  setCurrentUser(user) {
-    if (user) {
+  setCurrentUser(user, { rememberMe } = {}) {
+    if (!user) return;
+    const sessionMeta = sessionStore.get(SESSION_META_KEY, null);
+    const useSession =
+      rememberMe === false || (rememberMe === undefined && Boolean(sessionMeta && !sessionMeta.rememberMe));
+    if (useSession) {
+      sessionStore.set('current_user', user);
+    } else {
       storage.set('current_user', user);
+      const existingMeta = storage.get(SESSION_META_KEY, null);
+      storage.set(SESSION_META_KEY, {
+        rememberMe: true,
+        savedAt: existingMeta?.savedAt || Date.now(),
+        expiresAt: Date.now() + REMEMBER_ME_MS,
+      });
+      if (user.email) {
+        storage.set(LAST_IDENTIFIER_KEY, user.email);
+      }
     }
   },
 
+  getAuthToken() {
+    const sessionToken = sessionStore.get('auth_token', '');
+    if (sessionToken) return sessionToken;
+
+    const meta = storage.get(SESSION_META_KEY, null);
+    if (meta?.expiresAt && Date.now() > Number(meta.expiresAt)) {
+      clearActiveSessionStorage();
+      return '';
+    }
+    return storage.get('auth_token', '');
+  },
+
   getCurrentUser() {
-    return storage.get('current_user', null);
+    const sessionUser = sessionStore.get('current_user', null);
+    if (sessionUser) return sessionUser;
+
+    const meta = storage.get(SESSION_META_KEY, null);
+    if (meta?.expiresAt && Date.now() > Number(meta.expiresAt)) {
+      clearActiveSessionStorage();
+      return null;
+    }
+
+    const savedUser = storage.get('current_user', null);
+    if (savedUser && meta?.rememberMe) {
+      // Sliding 30-day session extension whenever returning user opens the app
+      storage.set(SESSION_META_KEY, {
+        ...meta,
+        expiresAt: Date.now() + REMEMBER_ME_MS,
+      });
+    }
+    return savedUser;
+  },
+
+  getSessionMeta() {
+    return sessionStore.get(SESSION_META_KEY, null) || storage.get(SESSION_META_KEY, null);
+  },
+
+  getLastLoginIdentifier() {
+    return String(storage.get(LAST_IDENTIFIER_KEY, '') || '').trim();
   },
 
   /**
@@ -747,8 +873,7 @@ export const authService = {
   },
 
   async logout() {
-    storage.remove('auth_token');
-    storage.remove('current_user');
+    clearActiveSessionStorage();
     storage.remove('pending_registration');
     if (isSupabaseConfigured) {
       try {
