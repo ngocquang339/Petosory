@@ -17,8 +17,13 @@ import {
   CalendarClock,
   Layers,
   Repeat,
+  MessageCircle,
+  HelpCircle,
+  Send,
+  Store,
 } from 'lucide-react';
 import { productService } from '../services/productService';
+import { crmService } from '../services/crmService';
 import {
   PET_SPECIES,
   PET_LIFE_STAGES,
@@ -34,6 +39,7 @@ import { useCart } from '../hooks/useCart';
 import { useAuth } from '../hooks/useAuth';
 import RatingStars from '../components/common/RatingStars';
 import FeedbackModal from '../components/product/FeedbackModal';
+import CustomerChatDrawer from '../components/product/CustomerChatDrawer';
 import Button from '../components/common/Button';
 
 export const ProductDetailPage = () => {
@@ -52,14 +58,28 @@ export const ProductDetailPage = () => {
   const [autoshipInterval, setAutoshipInterval] = useState(30);
   const [subscribingAutoship, setSubscribingAutoship] = useState(false);
   const [autoshipNotice, setAutoshipNotice] = useState(null);
+  const [crmState, setCrmState] = useState(() => crmService.getStateSync());
+  const [chatDrawerOpen, setChatDrawerOpen] = useState(false);
+  const [qaInput, setQaInput] = useState('');
+  const [submittingQa, setSubmittingQa] = useState(false);
+  const [qaNotice, setQaNotice] = useState(null);
+
+  const loadCrmData = async () => {
+    const data = await crmService.getState();
+    if (data) setCrmState(data);
+  };
 
   const loadData = async () => {
     setLoading(true);
     try {
-      const prod = await productService.getProductById(id);
-      const revs = await productService.getReviews(id);
+      const [prod, revs, crm] = await Promise.all([
+        productService.getProductById(id),
+        productService.getReviews(id),
+        crmService.getState(),
+      ]);
       setProduct(prod);
       setReviews(revs);
+      if (crm) setCrmState(crm);
     } catch (err) {
       console.error(err);
     } finally {
@@ -70,6 +90,9 @@ export const ProductDetailPage = () => {
   useEffect(() => {
     loadData();
     window.scrollTo({ top: 0, behavior: 'smooth' });
+    const onCrmUpdated = () => loadCrmData();
+    window.addEventListener('petosory:crm-updated', onCrmUpdated);
+    return () => window.removeEventListener('petosory:crm-updated', onCrmUpdated);
   }, [id]);
 
   const activeVariant =
@@ -157,6 +180,74 @@ export const ProductDetailPage = () => {
     setProduct(res.product);
     setReviews((prev) => [res.review, ...prev]);
   };
+
+  const handleOpenChat = () => {
+    if (!isAuthenticated || !user?.email) {
+      navigate('/login', { state: { from: `/product/${id}`, reason: 'chat' } });
+      return;
+    }
+    setChatDrawerOpen(true);
+  };
+
+  const handleAskQuestion = async (e) => {
+    e.preventDefault();
+    if (!product) return;
+    if (!isAuthenticated || !user?.email) {
+      navigate('/login', { state: { from: `/product/${id}`, reason: 'qa' } });
+      return;
+    }
+    const q = qaInput.trim();
+    if (q.length < 5) {
+      setQaNotice({ type: 'error', text: 'Vui lòng nhập câu hỏi rõ ràng (tối thiểu 5 ký tự).' });
+      return;
+    }
+    setSubmittingQa(true);
+    setQaNotice(null);
+    try {
+      await crmService.askProductQuestion({
+        productId: product.id,
+        productName: product.name,
+        shopId: product.shopId || 'shop-flagship',
+        question: q,
+      });
+      setQaInput('');
+      await loadCrmData();
+      setQaNotice({
+        type: 'success',
+        text: 'Đã gửi câu hỏi công khai! Chủ Shop sẽ sớm phản hồi ngay bên dưới sản phẩm.',
+      });
+    } catch (err) {
+      setQaNotice({
+        type: 'error',
+        text: err?.message || 'Không thể gửi câu hỏi lúc này.',
+      });
+    } finally {
+      setSubmittingQa(false);
+    }
+  };
+
+  // Combine visible CRM reviews (excluding HIDDEN_BY_ADMIN) + local product reviews
+  const visibleCrmReviews = (crmState?.reviews || []).filter(
+    (r) => r.productId === id && r.moderationStatus !== 'HIDDEN_BY_ADMIN'
+  );
+  const combinedReviews = [
+    ...visibleCrmReviews.map((r) => ({
+      id: r.id,
+      isCrmReview: true,
+      userName: r.customerName || 'Khách hàng',
+      rating: r.rating,
+      comment: r.comment,
+      date: r.createdAt,
+      shopReply: r.shopReply,
+      shopRepliedAt: r.shopRepliedAt,
+      shopName: r.shopName || product?.shopName || 'Petosory Flagship Store',
+    })),
+    ...reviews.filter(
+      (lr) => !visibleCrmReviews.some((cr) => cr.id === lr.id)
+    ),
+  ];
+
+  const productQAs = (crmState?.qas || []).filter((q) => q.productId === id);
 
   if (loading) {
     return (
@@ -436,6 +527,32 @@ export const ProductDetailPage = () => {
               </Link>
             </div>
 
+            {/* Direct Live Chat with Shop Bar */}
+            <div className="p-3.5 rounded-2xl bg-orange-50/70 dark:bg-orange-950/25 border border-orange-200 dark:border-orange-900/60 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-orange-500 text-white flex items-center justify-center shrink-0">
+                  <Store className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-xs sm:text-sm font-black text-slate-900 dark:text-white truncate">
+                    {product.shopName || 'Petosory Flagship Store'}
+                  </div>
+                  <p className="text-[11px] text-slate-600 dark:text-slate-400">
+                    Cần tư vấn kích thước, thành phần dị ứng hay cách đổi hạt cho bé?
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                data-testid="product-chat-shop-btn"
+                onClick={handleOpenChat}
+                className="px-4 py-2 rounded-xl bg-orange-500 hover:bg-orange-600 text-white text-xs font-extrabold inline-flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer shrink-0"
+              >
+                <MessageCircle className="w-4 h-4" />
+                <span>Chat trực tiếp với Shop</span>
+              </button>
+            </div>
+
             {/* Auto-ship / Recurring Subscription Card */}
             <div
               data-testid="customer-autoship-card"
@@ -540,13 +657,15 @@ export const ProductDetailPage = () => {
         </div>
 
         {/* Customer Reviews Section & Submit Feedback */}
-        <div className="space-y-4 pt-6">
+        <div className="space-y-4 pt-6" data-testid="product-reviews-section">
           <div className="flex items-center justify-between">
             <div>
               <h3 className="text-lg font-black text-slate-900 dark:text-white">
-                Đánh giá từ khách hàng ({reviews.length})
+                Đánh giá từ khách hàng ({combinedReviews.length})
               </h3>
-              <p className="text-xs text-slate-400">Chia sẻ cảm nhận thực tế sau khi sử dụng</p>
+              <p className="text-xs text-slate-400">
+                Chia sẻ cảm nhận thực tế sau khi sử dụng • Các đánh giá vi phạm đã được Admin kiểm duyệt ẩn
+              </p>
             </div>
 
             <Button
@@ -560,15 +679,16 @@ export const ProductDetailPage = () => {
           </div>
 
           <div className="space-y-3">
-            {reviews.map((rev) => (
+            {combinedReviews.map((rev) => (
               <div
                 key={rev.id}
-                className="bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-100 dark:border-slate-700 space-y-2"
+                data-testid={rev.isCrmReview ? `product-crm-review-${rev.id}` : `product-review-${rev.id}`}
+                className="bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-100 dark:border-slate-700 space-y-2.5"
               >
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
                     <div className="w-8 h-8 rounded-full bg-orange-100 text-orange-600 font-bold text-xs flex items-center justify-center">
-                      {rev.userName[0]}
+                      {(rev.userName || 'K')[0]}
                     </div>
                     <div>
                       <h5 className="text-xs font-bold text-slate-800 dark:text-white">
@@ -582,8 +702,120 @@ export const ProductDetailPage = () => {
                 <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed pl-10">
                   {rev.comment}
                 </p>
+                {rev.shopReply && (
+                  <div className="ml-10 p-3 rounded-xl bg-orange-50/70 dark:bg-orange-950/30 border border-orange-200/70 dark:border-orange-900/50 space-y-1">
+                    <div className="flex items-center justify-between gap-2 text-[11px]">
+                      <span className="font-extrabold text-orange-700 dark:text-orange-300">
+                        Phản hồi của {rev.shopName || 'Shop'}
+                      </span>
+                      {rev.shopRepliedAt && (
+                        <span className="text-slate-400">{rev.shopRepliedAt}</span>
+                      )}
+                    </div>
+                    <p className="text-xs text-slate-700 dark:text-slate-200">{rev.shopReply}</p>
+                  </div>
+                )}
               </div>
             ))}
+          </div>
+        </div>
+
+        {/* Public Product Q&A Section */}
+        <div className="space-y-4 pt-6" data-testid="product-qa-section">
+          <div>
+            <h3 className="text-lg font-black text-slate-900 dark:text-white flex items-center gap-2">
+              <HelpCircle className="w-5 h-5 text-orange-500" />
+              <span>Hỏi đáp công khai về sản phẩm ({productQAs.length})</span>
+            </h3>
+            <p className="text-xs text-slate-400 mt-0.5">
+              Đặt câu hỏi về kích thước, thành phần dị ứng hoặc bảo quản — Shop sẽ trả lời công khai cho mọi khách tham khảo.
+            </p>
+          </div>
+
+          <form
+            onSubmit={handleAskQuestion}
+            className="bg-white dark:bg-slate-800 p-4 rounded-2xl border border-slate-200 dark:border-slate-700 space-y-2.5"
+          >
+            <div className="flex flex-col sm:flex-row gap-2.5">
+              <input
+                type="text"
+                data-testid="product-qa-input"
+                value={qaInput}
+                onChange={(e) => setQaInput(e.target.value)}
+                placeholder="VD: Hạt này chó Poodle 5 tháng dị ứng gà có ăn được không shop?"
+                className="flex-1 px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs sm:text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-orange-500"
+              />
+              <button
+                type="submit"
+                data-testid="product-qa-submit-btn"
+                disabled={submittingQa}
+                className="px-4 py-2.5 rounded-xl bg-slate-900 dark:bg-orange-500 hover:bg-slate-800 dark:hover:bg-orange-600 text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50 shrink-0"
+              >
+                <Send className="w-3.5 h-3.5" />
+                <span>{submittingQa ? 'Đang gửi...' : 'Gửi câu hỏi'}</span>
+              </button>
+            </div>
+            {qaNotice && (
+              <div
+                className={`text-xs font-bold px-3 py-2 rounded-xl ${
+                  qaNotice.type === 'error'
+                    ? 'bg-rose-50 text-rose-700 dark:bg-rose-950/50 dark:text-rose-300'
+                    : 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300'
+                }`}
+              >
+                {qaNotice.text}
+              </div>
+            )}
+          </form>
+
+          <div className="space-y-3" data-testid="product-qa-list">
+            {productQAs.length === 0 ? (
+              <div className="text-xs text-slate-500 dark:text-slate-400 bg-white dark:bg-slate-800 p-5 rounded-2xl border border-dashed border-slate-200 dark:border-slate-700 text-center">
+                Chưa có câu hỏi nào cho sản phẩm này. Hãy là người đầu tiên đặt câu hỏi!
+              </div>
+            ) : (
+              productQAs.map((qa) => (
+                <div
+                  key={qa.id}
+                  data-testid={`product-qa-item-${qa.id}`}
+                  className="bg-white dark:bg-slate-800 p-4 rounded-2xl border border-slate-100 dark:border-slate-700 space-y-2.5"
+                >
+                  <div className="flex items-start gap-2.5">
+                    <span className="w-6 h-6 rounded-lg bg-slate-900 dark:bg-slate-700 text-white text-[11px] font-black flex items-center justify-center shrink-0 mt-0.5">
+                      Q
+                    </span>
+                    <div className="flex-1 min-w-0">
+                      <p className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white">
+                        {qa.question}
+                      </p>
+                      <div className="text-[11px] text-slate-400 mt-0.5">
+                        {qa.customerName} • {qa.createdAt}
+                      </div>
+                    </div>
+                  </div>
+
+                  {qa.answer ? (
+                    <div className="ml-8 p-3 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200/70 dark:border-emerald-900/50 flex items-start gap-2.5">
+                      <span className="w-5 h-5 rounded-md bg-emerald-600 text-white text-[10px] font-black flex items-center justify-center shrink-0 mt-0.5">
+                        A
+                      </span>
+                      <div className="flex-1 min-w-0">
+                        <p className="text-xs text-slate-800 dark:text-slate-100 leading-relaxed">
+                          {qa.answer}
+                        </p>
+                        <div className="text-[10px] text-emerald-700 dark:text-emerald-300 font-bold mt-1">
+                          {qa.answeredBy || qa.shopName} • {qa.answeredAt}
+                        </div>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="ml-8 text-[11px] italic text-slate-400">
+                      Đang chờ Chủ Shop phản hồi công khai...
+                    </div>
+                  )}
+                </div>
+              ))
+            )}
           </div>
         </div>
       </div>
@@ -594,6 +826,16 @@ export const ProductDetailPage = () => {
         onClose={() => setFeedbackModalOpen(false)}
         targetTitle={product.name}
         onSubmit={handleReviewSubmit}
+      />
+
+      {/* Customer Live Chat Drawer */}
+      <CustomerChatDrawer
+        isOpen={chatDrawerOpen}
+        onClose={() => setChatDrawerOpen(false)}
+        shopId={product.shopId || 'shop-flagship'}
+        shopName={product.shopName || 'Petosory Flagship Store'}
+        product={product}
+        user={user}
       />
     </div>
   );

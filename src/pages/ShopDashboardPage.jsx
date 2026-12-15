@@ -12,12 +12,18 @@ import {
   UserCheck,
   Lock,
   Wallet,
+  Megaphone,
+  MessageSquare,
+  Scissors,
 } from 'lucide-react';
 import OrderManagement from '../components/owner/OrderManagement';
 import ProductManagement from '../components/owner/ProductManagement';
 import ShopAnalytics from '../components/shop/ShopAnalytics';
 import ShopProfileSettings from '../components/shop/ShopProfileSettings';
 import ShopFinancePanel from '../components/shop/ShopFinancePanel';
+import ShopMarketingPanel from '../components/shop/ShopMarketingPanel';
+import ShopCrmPanel from '../components/shop/ShopCrmPanel';
+import ShopServicesPanel from '../components/shop/ShopServicesPanel';
 import ReturnManagementPanel from '../components/order/ReturnManagementPanel';
 import { orderService } from '../services/orderService';
 import { productService } from '../services/productService';
@@ -165,8 +171,11 @@ export const ShopDashboardPage = () => {
     { id: 'orders', label: 'Đơn hàng & Đổi/Trả', icon: Package, badge: orderAlertCount, badgeColor: 'bg-rose-500 text-white' },
     { id: 'returns', label: 'Yêu cầu Trả hàng', icon: RotateCcw, badge: 0 },
     { id: 'products', label: 'Sản phẩm & Tồn kho', icon: Boxes, badge: lowStockCount, badgeColor: 'bg-amber-300 text-amber-950' },
+    { id: 'services', label: 'Dịch vụ & Đặt lịch', icon: Scissors, badge: 0 },
+    { id: 'marketing', label: 'Marketing & Ads', icon: Megaphone, badge: 0 },
+    { id: 'crm', label: 'CSKH & CRM', icon: MessageSquare, badge: 0 },
     { id: 'finance', label: 'Ví & Tài chính', icon: Wallet, badge: 0 },
-    { id: 'analytics', label: 'Thống kê Bán hàng', icon: BarChart3, badge: 0 },
+    { id: 'analytics', label: 'Thống kê & Sức khỏe', icon: BarChart3, badge: 0 },
     { id: 'storefront', label: 'KYC & Hồ sơ Shop', icon: ShieldCheck, badge: shopProfile?.kyc?.status === 'REJECTED' ? 1 : 0, badgeColor: 'bg-rose-500 text-white' },
   ];
 
@@ -296,6 +305,23 @@ export const ShopDashboardPage = () => {
           shopName={shopProfile?.shopName || user?.shopName || 'Petosory Flagship Store'}
           onProductsChanged={refreshProducts}
         />
+      ) : activeTab === 'services' ? (
+        <ShopServicesPanel
+          shopId={shopProfile?.id || 'shop-flagship'}
+          shopName={shopProfile?.shopName || user?.shopName || 'Petosory Flagship Store'}
+        />
+      ) : activeTab === 'marketing' ? (
+        <ShopMarketingPanel
+          products={products}
+          shopId={shopProfile?.id || 'shop-flagship'}
+          shopName={shopProfile?.shopName || user?.shopName || 'Petosory Flagship Store'}
+        />
+      ) : activeTab === 'crm' ? (
+        <ShopCrmPanel
+          products={products}
+          shopId={shopProfile?.id || 'shop-flagship'}
+          shopName={shopProfile?.shopName || user?.shopName || 'Petosory Flagship Store'}
+        />
       ) : activeTab === 'finance' ? (
         <ShopFinancePanel
           shopProfile={shopProfile}
@@ -318,7 +344,13 @@ export const ShopDashboardPage = () => {
           </div>
         )
       ) : (
-        <ShopAnalytics orders={orders} products={products} />
+        <ShopAnalytics
+          orders={orders}
+          products={products}
+          shopId={shopProfile?.id || 'shop-flagship'}
+          shopName={shopProfile?.shopName || user?.shopName || 'Petosory Flagship Store'}
+          onProductsChanged={refreshProducts}
+        />
       )}
     </div>
   );

@@ -47,6 +47,51 @@ import {
   SEED_SHIPPING_CLAIMS,
   calculateOrderFeeBreakdown,
 } from '../src/services/financeService.js';
+import {
+  DEFAULT_MARKETING_CONFIG,
+  BASELINE_AVG_30D_PRICES,
+  SEED_SHOP_PROMOTIONS,
+  SEED_PLATFORM_CAMPAIGNS,
+  SEED_CAMPAIGN_REGISTRATIONS,
+  SEED_SPONSORED_ADS,
+  SEED_COMMUNITY_CONTENTS,
+  detectPriceInflation,
+  scanVeterinaryMedicalRisks,
+} from '../src/services/marketingService.js';
+import {
+  DEFAULT_CRM_CONFIG,
+  CRM_SEGMENTS,
+  SEED_CHAT_SETTINGS,
+  SEED_CHAT_THREADS,
+  SEED_CHAT_MESSAGES,
+  SEED_CRM_REVIEWS,
+  SEED_PRODUCT_QAS,
+  SEED_CRM_CUSTOMERS,
+  SEED_CRM_BROADCASTS,
+  redactChatSensitiveContent,
+  maskCustomerPii,
+} from '../src/services/crmService.js';
+import {
+  DEFAULT_COMPLIANCE_CONFIG,
+  SEED_INSIGHTS_MEMBERSHIPS,
+  SEED_HEALTH_PENALTIES,
+  SEED_COMPLIANCE_APPEALS,
+  SEED_SUPPORT_TICKETS,
+  SEED_MARKET_TRENDS,
+  SEED_REMOVED_PRODUCT_FOR_APPEAL,
+  evaluateShopHealth,
+} from '../src/services/complianceService.js';
+import {
+  DEFAULT_SERVICE_GOV_CONFIG,
+  DEFAULT_WEIGHT_TIERS,
+  SEED_SERVICE_FACILITIES,
+  SEED_SERVICE_PACKAGES,
+  SEED_SERVICE_TIME_SLOTS,
+  SEED_SERVICE_BOOKINGS,
+  resolveWeightTierPrice,
+  calculateServiceBookingFinance,
+  buildShopServiceSettlementSummary,
+} from '../src/services/shopServicesBookingService.js';
 
 // Load optional .env entries into process.env without external dependencies
 try {
@@ -1637,6 +1682,634 @@ async function persistShippingClaimToSupabase(cl) {
   }
 }
 
+// ==================== FEATURE #5: MARKETING, CAMPAIGNS, SPONSORED ADS & COMMUNITY SUPABASE PERSISTENCE ====================
+async function persistMarketingConfigToSupabase(cfg) {
+  if (!supabase || sandboxMode || !cfg) return;
+  try {
+    await supabase.from('marketing_governance_config').upsert(
+      {
+        id: 'default',
+        allow_stack_shop_and_platform_voucher: Boolean(cfg.allowStackShopAndPlatformVoucher),
+        max_combined_discount_percent: Number(cfg.maxCombinedDiscountPercent) || 40,
+        max_price_inflation_percent: Number(cfg.maxPriceInflationPercent) || 15,
+        min_ad_budget_vnd: Number(cfg.minAdBudgetVnd) || 200000,
+        min_cpc_bid_vnd: Number(cfg.minCpcBidVnd) || 500,
+        anti_fraud_cooldown_sec: Number(cfg.antiFraudCooldownSec) || 60,
+        livestream_permissions: cfg.livestreamPermissions || {},
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip if table not yet created
+  }
+}
+
+async function persistShopPromoToSupabase(p) {
+  if (!supabase || sandboxMode || !p?.id) return;
+  try {
+    await supabase.from('shop_promotions').upsert(
+      {
+        id: p.id,
+        shop_id: p.shopId,
+        shop_name: p.shopName,
+        promo_type: p.promoType,
+        title: p.title,
+        code: p.code || null,
+        audience_scope: p.audienceScope || 'ALL_SHOP',
+        discount_type: p.discountType || 'FIXED',
+        discount_value: Number(p.discountValue) || 0,
+        min_order_value: Number(p.minOrderValue) || 0,
+        usage_limit: Number(p.usageLimit) || 100,
+        used_count: Number(p.usedCount) || 0,
+        main_product_id: p.mainProductId || null,
+        main_product_name: p.mainProductName || null,
+        addon_product_id: p.addonProductId || null,
+        addon_product_name: p.addonProductName || null,
+        addon_deal_price: Number(p.addonDealPrice) || 0,
+        flash_slot: p.flashSlot || null,
+        declared_original_price: Number(p.declaredOriginalPrice) || 0,
+        avg_30d_price: Number(p.avg30dPrice) || 0,
+        sale_price: Number(p.salePrice) || 0,
+        price_inflation_flagged: Boolean(p.priceInflationFlagged),
+        inflation_note: p.inflationNote || null,
+        status: p.status || 'ACTIVE',
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+async function persistCampaignToSupabase(c) {
+  if (!supabase || sandboxMode || !c?.id) return;
+  try {
+    await supabase.from('platform_campaigns').upsert(
+      {
+        id: c.id,
+        name: c.name,
+        campaign_type: c.campaignType || 'MEGA_SALE',
+        description: c.description || '',
+        banner_badge: c.bannerBadge || null,
+        start_date: c.startDate,
+        end_date: c.endDate,
+        min_rating: Number(c.minRating) || 4.5,
+        min_discount_percent: Number(c.minDiscountPercent) || 15,
+        status: c.status || 'OPEN_FOR_REGISTRATION',
+        created_by: c.createdBy || null,
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+async function persistCampaignRegToSupabase(r) {
+  if (!supabase || sandboxMode || !r?.id) return;
+  try {
+    await supabase.from('campaign_registrations').upsert(
+      {
+        id: r.id,
+        campaign_id: r.campaignId,
+        campaign_name: r.campaignName,
+        shop_id: r.shopId,
+        shop_name: r.shopName,
+        product_id: r.productId,
+        product_name: r.productName,
+        product_rating: Number(r.productRating) || 5.0,
+        avg_30d_price: Number(r.avg30dPrice) || 0,
+        committed_price: Number(r.committedPrice) || 0,
+        discount_percent: Number(r.discountPercent) || 0,
+        stock_allocated: Number(r.stockAllocated) || 20,
+        criteria_passed: Boolean(r.criteriaPassed),
+        criteria_note: r.criteriaNote || null,
+        status: r.status || 'PENDING',
+        admin_note: r.adminNote || null,
+        reviewed_by: r.reviewedBy || null,
+        reviewed_at: r.reviewedAt ? toIsoOrNull(r.reviewedAt) : null,
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+async function persistSponsoredAdToSupabase(ad) {
+  if (!supabase || sandboxMode || !ad?.id) return;
+  try {
+    await supabase.from('sponsored_ads').upsert(
+      {
+        id: ad.id,
+        shop_id: ad.shopId,
+        shop_name: ad.shopName,
+        product_id: ad.productId,
+        product_name: ad.productName,
+        product_image: ad.productImage || null,
+        ad_type: ad.adType || 'KEYWORD_SEARCH',
+        keywords: Array.isArray(ad.keywords) ? ad.keywords : [],
+        banner_headline: ad.bannerHeadline || '',
+        bid_cpc_vnd: Number(ad.bidCpcVnd) || 1000,
+        budget_vnd: Number(ad.budgetVnd) || 200000,
+        spent_vnd: Number(ad.spentVnd) || 0,
+        funding_source: ad.fundingSource || 'SELLER_WALLET',
+        impressions: Number(ad.impressions) || 0,
+        valid_clicks: Number(ad.validClicks) || 0,
+        blocked_fraud_clicks: Number(ad.blockedFraudClicks) || 0,
+        status: ad.status || 'PENDING_MODERATION',
+        admin_note: ad.adminNote || null,
+        reviewed_by: ad.reviewedBy || null,
+        reviewed_at: ad.reviewedAt ? toIsoOrNull(ad.reviewedAt) : null,
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+async function persistCommunityContentToSupabase(cc) {
+  if (!supabase || sandboxMode || !cc?.id) return;
+  try {
+    await supabase.from('shop_community_contents').upsert(
+      {
+        id: cc.id,
+        shop_id: cc.shopId,
+        shop_name: cc.shopName,
+        content_type: cc.contentType || 'FEED_POST',
+        title: cc.title,
+        body: cc.body,
+        cover_image: cc.coverImage || null,
+        stream_schedule: cc.streamSchedule || null,
+        viewer_count: Number(cc.viewerCount) || 0,
+        tagged_products: Array.isArray(cc.taggedProducts) ? cc.taggedProducts : [],
+        medical_risk_flagged: Boolean(cc.medicalRiskFlagged),
+        medical_risk_reasons: Array.isArray(cc.medicalRiskReasons) ? cc.medicalRiskReasons : [],
+        status: cc.status || 'PENDING_MODERATION',
+        admin_note: cc.adminNote || null,
+        reviewed_by: cc.reviewedBy || null,
+        reviewed_at: cc.reviewedAt ? toIsoOrNull(cc.reviewedAt) : null,
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+// ==================== FEATURE #6: CRM, CHAT, REVIEWS/Q&A & BROADCAST SUPABASE PERSISTENCE ====================
+async function persistCrmConfigToSupabase(cfg) {
+  if (!supabase || sandboxMode || !cfg) return;
+  try {
+    await supabase.from('crm_governance_config').upsert(
+      {
+        id: 'default',
+        block_phone_numbers: Boolean(cfg.blockPhoneNumbers),
+        block_bank_accounts: Boolean(cfg.blockBankAccounts),
+        block_external_links: Boolean(cfg.blockExternalLinks),
+        mask_completed_order_pii: Boolean(cfg.maskCompletedOrderPii),
+        max_broadcasts_per_week: Number(cfg.maxBroadcastsPerWeek) || 2,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+async function persistChatSettingsToSupabase(s) {
+  if (!supabase || sandboxMode || !s?.shopId) return;
+  try {
+    await supabase.from('shop_chat_settings').upsert(
+      {
+        shop_id: s.shopId,
+        shop_name: s.shopName,
+        auto_reply_enabled: Boolean(s.autoReplyEnabled),
+        off_hours_message: s.offHoursMessage || '',
+        working_hours_label: s.workingHoursLabel || '08:00 - 21:00 hàng ngày',
+        faq_items: Array.isArray(s.faqItems) ? s.faqItems : [],
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'shop_id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+async function persistChatThreadToSupabase(t) {
+  if (!supabase || sandboxMode || !t?.id) return;
+  try {
+    await supabase.from('crm_chat_threads').upsert(
+      {
+        id: t.id,
+        shop_id: t.shopId,
+        shop_name: t.shopName,
+        customer_email: t.customerEmail,
+        customer_name: t.customerName,
+        product_context_id: t.productContextId || null,
+        product_context_name: t.productContextName || null,
+        last_message: t.lastMessage || '',
+        unread_by_shop: Number(t.unreadByShop) || 0,
+        filtered_violations_count: Number(t.filteredViolationsCount) || 0,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+async function persistChatMessageToSupabase(m) {
+  if (!supabase || sandboxMode || !m?.id) return;
+  try {
+    await supabase.from('crm_chat_messages').upsert(
+      {
+        id: m.id,
+        thread_id: m.threadId,
+        shop_id: m.shopId,
+        sender_role: m.senderRole,
+        sender_name: m.senderName,
+        text_sanitized: m.textSanitized,
+        text_raw_archive: m.textRawArchive,
+        was_filtered: Boolean(m.wasFiltered),
+        blocked_types: Array.isArray(m.blockedTypes) ? m.blockedTypes : [],
+        product_card: m.productCard || null,
+        voucher_card: m.voucherCard || null,
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+async function persistCrmReviewToSupabase(r) {
+  if (!supabase || sandboxMode || !r?.id) return;
+  try {
+    await supabase.from('crm_product_reviews').upsert(
+      {
+        id: r.id,
+        product_id: r.productId,
+        product_name: r.productName,
+        shop_id: r.shopId,
+        shop_name: r.shopName,
+        customer_name: r.customerName,
+        customer_email: r.customerEmail || null,
+        rating: Number(r.rating) || 5,
+        comment: r.comment,
+        shop_reply: r.shopReply || null,
+        shop_replied_at: r.shopRepliedAt ? toIsoOrNull(r.shopRepliedAt) : null,
+        moderation_status: r.moderationStatus || 'VISIBLE',
+        report_reason: r.reportReason || null,
+        reported_by: r.reportedBy || null,
+        reported_at: r.reportedAt ? toIsoOrNull(r.reportedAt) : null,
+        admin_note: r.adminNote || null,
+        moderated_by: r.moderatedBy || null,
+        moderated_at: r.moderatedAt ? toIsoOrNull(r.moderatedAt) : null,
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+async function persistProductQaToSupabase(q) {
+  if (!supabase || sandboxMode || !q?.id) return;
+  try {
+    await supabase.from('crm_product_qas').upsert(
+      {
+        id: q.id,
+        product_id: q.productId,
+        product_name: q.productName,
+        shop_id: q.shopId,
+        shop_name: q.shopName,
+        customer_name: q.customerName,
+        customer_email: q.customerEmail || null,
+        question: q.question,
+        answer: q.answer || null,
+        answered_by: q.answeredBy || null,
+        answered_at: q.answeredAt ? toIsoOrNull(q.answeredAt) : null,
+        status: q.status || 'UNANSWERED',
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+async function persistBroadcastToSupabase(b) {
+  if (!supabase || sandboxMode || !b?.id) return;
+  try {
+    await supabase.from('crm_broadcasts').upsert(
+      {
+        id: b.id,
+        shop_id: b.shopId,
+        shop_name: b.shopName,
+        segment_id: b.segmentId,
+        segment_label: b.segmentLabel,
+        recipient_count: Number(b.recipientCount) || 0,
+        title: b.title,
+        message_sanitized: b.messageSanitized,
+        product_card: b.productCard || null,
+        voucher_card: b.voucherCard || null,
+        sent_by: b.sentBy || null,
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+// ---------- Feature #7: Analytics, Shop Health, Penalty Tiers, Appeals & Tickets Supabase Sync ----------
+async function persistComplianceConfigToSupabase(cfg) {
+  if (!supabase || sandboxMode || !cfg) return;
+  try {
+    await supabase.from('compliance_governance_config').upsert(
+      {
+        id: 'default',
+        max_late_shipment_rate: Number(cfg.maxLateShipmentRate) || 5,
+        max_shop_cancel_rate: Number(cfg.maxShopCancelRate) || 3,
+        max_return_refund_rate: Number(cfg.maxReturnRefundRate) || 4,
+        min_chat_response_rate: Number(cfg.minChatResponseRate) || 85,
+        tier_thresholds: cfg.tierThresholds || DEFAULT_COMPLIANCE_CONFIG.tierThresholds,
+        ticket_sla_hours: cfg.ticketSlaHours || DEFAULT_COMPLIANCE_CONFIG.ticketSlaHours,
+        pro_trends_monthly_fee: Number(cfg.proTrendsMonthlyFee) || 499000,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+async function persistInsightsMembershipToSupabase(m) {
+  if (!supabase || sandboxMode || !m?.shopId) return;
+  try {
+    await supabase.from('shop_insights_memberships').upsert(
+      {
+        shop_id: m.shopId,
+        shop_name: m.shopName,
+        tier: m.tier || 'FREE',
+        monthly_fee: Number(m.monthlyFee) || 499000,
+        unlocked_by: m.unlockedBy || null,
+        activated_at: m.activatedAt || null,
+        expires_at: m.expiresAt || null,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'shop_id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+async function persistHealthPenaltyToSupabase(p) {
+  if (!supabase || sandboxMode || !p?.id) return;
+  try {
+    await supabase.from('shop_health_penalties').upsert(
+      {
+        id: p.id,
+        shop_id: p.shopId,
+        shop_name: p.shopName,
+        category: p.category || 'LATE_SHIPMENT',
+        points: Number(p.points) || 1,
+        reason: p.reason,
+        related_order_id: p.relatedOrderId || null,
+        related_product_id: p.relatedProductId || null,
+        status: p.status || 'ACTIVE',
+        issued_by: p.issuedBy || 'Hệ thống chấm điểm tự động',
+        created_at: p.createdAt || formatNowVi(),
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+async function persistComplianceAppealToSupabase(a) {
+  if (!supabase || sandboxMode || !a?.id) return;
+  try {
+    await supabase.from('shop_compliance_appeals').upsert(
+      {
+        id: a.id,
+        shop_id: a.shopId,
+        shop_name: a.shopName,
+        appeal_type: a.appealType,
+        penalty_id: a.penaltyId || null,
+        product_id: a.productId || null,
+        product_name: a.productName || null,
+        reason: a.reason,
+        evidence_summary: a.evidenceSummary || null,
+        evidence_url: a.evidenceUrl || null,
+        status: a.status || 'PENDING',
+        admin_decision_note: a.adminDecisionNote || null,
+        reviewed_by: a.reviewedBy || null,
+        reviewed_at: a.reviewedAt || null,
+        created_at: a.createdAt || formatNowVi(),
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+async function persistSupportTicketToSupabase(t) {
+  if (!supabase || sandboxMode || !t?.id) return;
+  try {
+    await supabase.from('partner_support_tickets').upsert(
+      {
+        id: t.id,
+        shop_id: t.shopId,
+        shop_name: t.shopName,
+        category: t.category || 'TECHNICAL',
+        priority: t.priority || 'MEDIUM',
+        subject: t.subject,
+        description: t.description,
+        status: t.status || 'OPEN',
+        sla_hours: Number(t.slaHours) || 12,
+        sla_deadline_iso: t.slaDeadlineIso,
+        replies: Array.isArray(t.replies) ? t.replies : [],
+        created_by: t.createdBy || null,
+        created_at: t.createdAt || formatNowVi(),
+        updated_at: t.updatedAt || formatNowVi(),
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+async function persistMarketTrendToSupabase(tr) {
+  if (!supabase || sandboxMode || !tr?.id) return;
+  try {
+    await supabase.from('market_trend_keywords').upsert(
+      {
+        id: tr.id,
+        keyword: tr.keyword,
+        category: tr.category,
+        search_volume_30d: Number(tr.searchVolume30d) || 0,
+        growth_pct: Number(tr.growthPct) || 0,
+        avg_price: Number(tr.avgPrice) || 0,
+        competition_level: tr.competitionLevel || 'MEDIUM',
+        demand_tag: tr.demandTag || null,
+        updated_at: tr.updatedAt || formatNowVi(),
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+// ---------- Feature #8: Pet Shop Ecosystem Services (Facility, Packages, Slots, Bookings & Deposit) Supabase Sync ----------
+async function persistServiceGovConfigToSupabase(cfg) {
+  if (!supabase || sandboxMode || !cfg) return;
+  try {
+    await supabase.from('shop_service_governance_config').upsert(
+      {
+        id: 'default',
+        deposit_percent: Number(cfg.depositPercent) || 30,
+        no_show_shop_comp_percent: Number(cfg.noShowShopCompPercent) || 80,
+        commission_rates: cfg.commissionRates || DEFAULT_SERVICE_GOV_CONFIG.commissionRates,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+async function persistServiceFacilityToSupabase(f) {
+  if (!supabase || sandboxMode || !f?.shopId) return;
+  try {
+    await supabase.from('shop_service_facilities').upsert(
+      {
+        shop_id: f.shopId,
+        shop_name: f.shopName,
+        address: f.address,
+        area_sqm: Number(f.areaSqm) || 60,
+        service_types: Array.isArray(f.serviceTypes) ? f.serviceTypes : [],
+        grooming_cert_no: f.groomingCertNo || null,
+        vet_license_no: f.vetLicenseNo || null,
+        hygiene_notes: f.hygieneNotes || null,
+        facility_photos: Array.isArray(f.facilityPhotos) ? f.facilityPhotos : [],
+        approval_status: f.approvalStatus || 'PENDING_REVIEW',
+        admin_note: f.adminNote || null,
+        reviewed_by: f.reviewedBy || null,
+        reviewed_at: f.reviewedAt || null,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'shop_id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+async function persistServicePackageToSupabase(p) {
+  if (!supabase || sandboxMode || !p?.id) return;
+  try {
+    await supabase.from('shop_service_packages').upsert(
+      {
+        id: p.id,
+        shop_id: p.shopId,
+        shop_name: p.shopName,
+        category: p.category || 'SPA_GROOMING',
+        name: p.name,
+        description: p.description || '',
+        duration_minutes: Number(p.durationMinutes) || 60,
+        unit_label: p.unitLabel || 'lần',
+        weight_pricing: Array.isArray(p.weightPricing) ? p.weightPricing : [],
+        is_active: p.isActive !== false,
+        created_at: p.createdAt || formatNowVi(),
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+async function persistServiceSlotToSupabase(s) {
+  if (!supabase || sandboxMode || !s?.id) return;
+  try {
+    await supabase.from('shop_service_time_slots').upsert(
+      {
+        id: s.id,
+        shop_id: s.shopId,
+        slot_date: s.slotDate,
+        start_time: s.startTime,
+        end_time: s.endTime,
+        capacity: Number(s.capacity) || 2,
+        booked_count: Number(s.bookedCount) || 0,
+        status: s.status || 'OPEN',
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+async function persistServiceBookingToSupabase(b) {
+  if (!supabase || sandboxMode || !b?.id) return;
+  try {
+    await supabase.from('shop_service_bookings').upsert(
+      {
+        id: b.id,
+        shop_id: b.shopId,
+        shop_name: b.shopName,
+        service_id: b.serviceId,
+        service_name: b.serviceName,
+        service_category: b.serviceCategory,
+        slot_id: b.slotId,
+        slot_date: b.slotDate,
+        slot_time: b.slotTime,
+        customer_email: b.customerEmail,
+        customer_name: b.customerName,
+        customer_phone: b.customerPhone || null,
+        pet_name: b.petName,
+        pet_species: b.petSpecies || 'Chó',
+        pet_weight_kg: Number(b.petWeightKg) || 5,
+        weight_tier_label: b.weightTierLabel,
+        qty: Number(b.qty) || 1,
+        total_price: Number(b.totalPrice) || 0,
+        deposit_percent: Number(b.depositPercent) || 30,
+        deposit_amount: Number(b.depositAmount) || 0,
+        deposit_status: b.depositStatus || 'PAID_HELD_BY_PLATFORM',
+        commission_percent: Number(b.commissionPercent) || 10,
+        commission_amount: Number(b.commissionAmount) || 0,
+        shop_net_payout: Number(b.shopNetPayout) || 0,
+        status: b.status || 'PENDING_CONFIRM',
+        reschedule_history: Array.isArray(b.rescheduleHistory) ? b.rescheduleHistory : [],
+        notes: b.notes || null,
+        created_at: b.createdAt || formatNowVi(),
+        updated_at: b.updatedAt || formatNowVi(),
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
 const stripUndefined = (obj) => {
   const out = {};
   Object.entries(obj || {}).forEach(([k, v]) => {
@@ -2125,6 +2798,578 @@ async function hydrateFromSupabase() {
         for (const c of state.shippingClaims) await persistShippingClaimToSupabase(c);
       }
     }
+
+    // Hydrate Feature #5 Marketing, Campaigns, Sponsored Ads & Community tables if present
+    const [
+      { data: mktCfgRows, error: mktCfgErr },
+      { data: spRows, error: spErr },
+      { data: campRows, error: campErr },
+      { data: cregRows, error: cregErr },
+      { data: adRows, error: adErr },
+      { data: commRows, error: commErr },
+    ] = await Promise.all([
+      supabase.from('marketing_governance_config').select('*').eq('id', 'default'),
+      supabase.from('shop_promotions').select('*').order('created_at', { ascending: false }),
+      supabase.from('platform_campaigns').select('*').order('created_at', { ascending: false }),
+      supabase.from('campaign_registrations').select('*').order('created_at', { ascending: false }),
+      supabase.from('sponsored_ads').select('*').order('created_at', { ascending: false }),
+      supabase.from('shop_community_contents').select('*').order('created_at', { ascending: false }),
+    ]);
+
+    if (!mktCfgErr && Array.isArray(mktCfgRows)) {
+      if (mktCfgRows.length > 0) {
+        const r = mktCfgRows[0];
+        state.marketingConfig = {
+          allowStackShopAndPlatformVoucher: Boolean(r.allow_stack_shop_and_platform_voucher),
+          maxCombinedDiscountPercent: Number(r.max_combined_discount_percent) || 40,
+          maxPriceInflationPercent: Number(r.max_price_inflation_percent) || 15,
+          minAdBudgetVnd: Number(r.min_ad_budget_vnd) || 200000,
+          minCpcBidVnd: Number(r.min_cpc_bid_vnd) || 500,
+          antiFraudCooldownSec: Number(r.anti_fraud_cooldown_sec) || 60,
+          livestreamPermissions: r.livestream_permissions || state.marketingConfig.livestreamPermissions,
+        };
+      } else {
+        await persistMarketingConfigToSupabase(state.marketingConfig);
+      }
+    }
+    if (!spErr && Array.isArray(spRows)) {
+      if (spRows.length > 0) {
+        state.shopPromotions = spRows.map((p) => ({
+          id: p.id,
+          shopId: p.shop_id,
+          shopName: p.shop_name,
+          promoType: p.promo_type,
+          title: p.title,
+          code: p.code || null,
+          audienceScope: p.audience_scope || 'ALL_SHOP',
+          discountType: p.discount_type || 'FIXED',
+          discountValue: Number(p.discount_value) || 0,
+          minOrderValue: Number(p.min_order_value) || 0,
+          usageLimit: Number(p.usage_limit) || 100,
+          usedCount: Number(p.used_count) || 0,
+          mainProductId: p.main_product_id || null,
+          mainProductName: p.main_product_name || null,
+          addonProductId: p.addon_product_id || null,
+          addonProductName: p.addon_product_name || null,
+          addonDealPrice: Number(p.addon_deal_price) || 0,
+          flashSlot: p.flash_slot || null,
+          declaredOriginalPrice: Number(p.declared_original_price) || 0,
+          avg30dPrice: Number(p.avg_30d_price) || 0,
+          salePrice: Number(p.sale_price) || 0,
+          priceInflationFlagged: Boolean(p.price_inflation_flagged),
+          inflationNote: p.inflation_note || '',
+          status: p.status || 'ACTIVE',
+          createdAt: formatIsoToVi(p.created_at) || '',
+        }));
+      } else {
+        for (const p of state.shopPromotions) await persistShopPromoToSupabase(p);
+      }
+    }
+    if (!campErr && Array.isArray(campRows)) {
+      if (campRows.length > 0) {
+        state.platformCampaigns = campRows.map((c) => ({
+          id: c.id,
+          name: c.name,
+          campaignType: c.campaign_type || 'MEGA_SALE',
+          description: c.description || '',
+          bannerBadge: c.banner_badge || '',
+          startDate: c.start_date,
+          endDate: c.end_date,
+          minRating: Number(c.min_rating) || 4.5,
+          minDiscountPercent: Number(c.min_discount_percent) || 15,
+          status: c.status || 'OPEN_FOR_REGISTRATION',
+          createdBy: c.created_by || 'Quản trị viên Petosory',
+          createdAt: formatIsoToVi(c.created_at) || '',
+        }));
+      } else {
+        for (const c of state.platformCampaigns) await persistCampaignToSupabase(c);
+      }
+    }
+    if (!cregErr && Array.isArray(cregRows)) {
+      if (cregRows.length > 0) {
+        state.campaignRegistrations = cregRows.map((r) => ({
+          id: r.id,
+          campaignId: r.campaign_id,
+          campaignName: r.campaign_name,
+          shopId: r.shop_id,
+          shopName: r.shop_name,
+          productId: r.product_id,
+          productName: r.product_name,
+          productRating: Number(r.product_rating) || 5.0,
+          avg30dPrice: Number(r.avg_30d_price) || 0,
+          committedPrice: Number(r.committed_price) || 0,
+          discountPercent: Number(r.discount_percent) || 0,
+          stockAllocated: Number(r.stock_allocated) || 20,
+          criteriaPassed: Boolean(r.criteria_passed),
+          criteriaNote: r.criteria_note || '',
+          status: r.status || 'PENDING',
+          adminNote: r.admin_note || null,
+          reviewedBy: r.reviewed_by || null,
+          reviewedAt: r.reviewed_at ? formatIsoToVi(r.reviewed_at) : null,
+          createdAt: formatIsoToVi(r.created_at) || '',
+        }));
+      } else {
+        for (const r of state.campaignRegistrations) await persistCampaignRegToSupabase(r);
+      }
+    }
+    if (!adErr && Array.isArray(adRows)) {
+      if (adRows.length > 0) {
+        state.sponsoredAds = adRows.map((a) => ({
+          id: a.id,
+          shopId: a.shop_id,
+          shopName: a.shop_name,
+          productId: a.product_id,
+          productName: a.product_name,
+          productImage: a.product_image || '',
+          adType: a.ad_type || 'KEYWORD_SEARCH',
+          keywords: Array.isArray(a.keywords) ? a.keywords : [],
+          bannerHeadline: a.banner_headline || '',
+          bidCpcVnd: Number(a.bid_cpc_vnd) || 1000,
+          budgetVnd: Number(a.budget_vnd) || 200000,
+          spentVnd: Number(a.spent_vnd) || 0,
+          fundingSource: a.funding_source || 'SELLER_WALLET',
+          impressions: Number(a.impressions) || 0,
+          validClicks: Number(a.valid_clicks) || 0,
+          blockedFraudClicks: Number(a.blocked_fraud_clicks) || 0,
+          status: a.status || 'PENDING_MODERATION',
+          adminNote: a.admin_note || null,
+          reviewedBy: a.reviewed_by || null,
+          reviewedAt: a.reviewed_at ? formatIsoToVi(a.reviewed_at) : null,
+          createdAt: formatIsoToVi(a.created_at) || '',
+        }));
+      } else {
+        for (const a of state.sponsoredAds) await persistSponsoredAdToSupabase(a);
+      }
+    }
+    if (!commErr && Array.isArray(commRows)) {
+      if (commRows.length > 0) {
+        state.communityContents = commRows.map((cc) => ({
+          id: cc.id,
+          shopId: cc.shop_id,
+          shopName: cc.shop_name,
+          contentType: cc.content_type || 'FEED_POST',
+          title: cc.title,
+          body: cc.body,
+          coverImage: cc.cover_image || '',
+          streamSchedule: cc.stream_schedule || null,
+          viewerCount: Number(cc.viewer_count) || 0,
+          taggedProducts: Array.isArray(cc.tagged_products) ? cc.tagged_products : [],
+          medicalRiskFlagged: Boolean(cc.medical_risk_flagged),
+          medicalRiskReasons: Array.isArray(cc.medical_risk_reasons) ? cc.medical_risk_reasons : [],
+          status: cc.status || 'PENDING_MODERATION',
+          adminNote: cc.admin_note || null,
+          reviewedBy: cc.reviewed_by || null,
+          reviewedAt: cc.reviewed_at ? formatIsoToVi(cc.reviewed_at) : null,
+          createdAt: formatIsoToVi(cc.created_at) || '',
+        }));
+      } else {
+        for (const cc of state.communityContents) await persistCommunityContentToSupabase(cc);
+      }
+    }
+
+    // Hydrate Feature #6 CRM, Live Chat, Reviews/Q&A & Broadcasts if present
+    const [
+      { data: crmCfgRows, error: crmCfgErr },
+      { data: csRows, error: csErr },
+      { data: thrRows, error: thrErr },
+      { data: msgRows, error: msgErr },
+      { data: revRows, error: revErr },
+      { data: qaRows, error: qaErr },
+      { data: bcRows, error: bcErr },
+    ] = await Promise.all([
+      supabase.from('crm_governance_config').select('*').eq('id', 'default'),
+      supabase.from('shop_chat_settings').select('*'),
+      supabase.from('crm_chat_threads').select('*').order('updated_at', { ascending: false }),
+      supabase.from('crm_chat_messages').select('*').order('created_at', { ascending: true }),
+      supabase.from('crm_product_reviews').select('*').order('created_at', { ascending: false }),
+      supabase.from('crm_product_qas').select('*').order('created_at', { ascending: false }),
+      supabase.from('crm_broadcasts').select('*').order('created_at', { ascending: false }),
+    ]);
+
+    if (!crmCfgErr && Array.isArray(crmCfgRows)) {
+      if (crmCfgRows.length > 0) {
+        const r = crmCfgRows[0];
+        state.crmConfig = {
+          blockPhoneNumbers: Boolean(r.block_phone_numbers),
+          blockBankAccounts: Boolean(r.block_bank_accounts),
+          blockExternalLinks: Boolean(r.block_external_links),
+          maskCompletedOrderPii: Boolean(r.mask_completed_order_pii),
+          maxBroadcastsPerWeek: Number(r.max_broadcasts_per_week) || 2,
+        };
+      } else {
+        await persistCrmConfigToSupabase(state.crmConfig);
+      }
+    }
+    if (!csErr && Array.isArray(csRows)) {
+      if (csRows.length > 0) {
+        state.chatSettings.clear();
+        csRows.forEach((s) => {
+          state.chatSettings.set(s.shop_id, {
+            shopId: s.shop_id,
+            shopName: s.shop_name,
+            autoReplyEnabled: Boolean(s.auto_reply_enabled),
+            offHoursMessage: s.off_hours_message || '',
+            workingHoursLabel: s.working_hours_label || '08:00 - 21:00 hàng ngày',
+            faqItems: Array.isArray(s.faq_items) ? s.faq_items : [],
+          });
+        });
+      } else {
+        for (const s of state.chatSettings.values()) await persistChatSettingsToSupabase(s);
+      }
+    }
+    if (!thrErr && Array.isArray(thrRows)) {
+      if (thrRows.length > 0) {
+        state.chatThreads = thrRows.map((t) => ({
+          id: t.id,
+          shopId: t.shop_id,
+          shopName: t.shop_name,
+          customerEmail: t.customer_email,
+          customerName: t.customer_name,
+          productContextId: t.product_context_id || null,
+          productContextName: t.product_context_name || null,
+          lastMessage: t.last_message || '',
+          unreadByShop: Number(t.unread_by_shop) || 0,
+          filteredViolationsCount: Number(t.filtered_violations_count) || 0,
+          updatedAt: formatIsoToVi(t.updated_at) || '',
+        }));
+      } else {
+        for (const t of state.chatThreads) await persistChatThreadToSupabase(t);
+      }
+    }
+    if (!msgErr && Array.isArray(msgRows)) {
+      if (msgRows.length > 0) {
+        state.chatMessages = msgRows.map((m) => ({
+          id: m.id,
+          threadId: m.thread_id,
+          shopId: m.shop_id,
+          senderRole: m.sender_role,
+          senderName: m.sender_name,
+          textSanitized: m.text_sanitized,
+          textRawArchive: m.text_raw_archive,
+          wasFiltered: Boolean(m.was_filtered),
+          blockedTypes: Array.isArray(m.blocked_types) ? m.blocked_types : [],
+          productCard: m.product_card || null,
+          voucherCard: m.voucher_card || null,
+          createdAt: formatIsoToVi(m.created_at) || '',
+        }));
+      } else {
+        for (const m of state.chatMessages) await persistChatMessageToSupabase(m);
+      }
+    }
+    if (!revErr && Array.isArray(revRows)) {
+      if (revRows.length > 0) {
+        state.crmReviews = revRows.map((r) => ({
+          id: r.id,
+          productId: r.product_id,
+          productName: r.product_name,
+          shopId: r.shop_id,
+          shopName: r.shop_name,
+          customerName: r.customer_name,
+          customerEmail: r.customer_email || null,
+          rating: Number(r.rating) || 5,
+          comment: r.comment,
+          shopReply: r.shop_reply || null,
+          shopRepliedAt: r.shop_replied_at ? formatIsoToVi(r.shop_replied_at) : null,
+          moderationStatus: r.moderation_status || 'VISIBLE',
+          reportReason: r.report_reason || null,
+          reportedBy: r.reported_by || null,
+          reportedAt: r.reported_at ? formatIsoToVi(r.reported_at) : null,
+          adminNote: r.admin_note || null,
+          moderatedBy: r.moderated_by || null,
+          moderatedAt: r.moderated_at ? formatIsoToVi(r.moderated_at) : null,
+          createdAt: formatIsoToVi(r.created_at) || '',
+        }));
+      } else {
+        for (const r of state.crmReviews) await persistCrmReviewToSupabase(r);
+      }
+    }
+    if (!qaErr && Array.isArray(qaRows)) {
+      if (qaRows.length > 0) {
+        state.productQAs = qaRows.map((q) => ({
+          id: q.id,
+          productId: q.product_id,
+          productName: q.product_name,
+          shopId: q.shop_id,
+          shopName: q.shop_name,
+          customerName: q.customer_name,
+          customerEmail: q.customer_email || null,
+          question: q.question,
+          answer: q.answer || null,
+          answeredBy: q.answered_by || null,
+          answeredAt: q.answered_at ? formatIsoToVi(q.answered_at) : null,
+          status: q.status || 'UNANSWERED',
+          createdAt: formatIsoToVi(q.created_at) || '',
+        }));
+      } else {
+        for (const q of state.productQAs) await persistProductQaToSupabase(q);
+      }
+    }
+    if (!bcErr && Array.isArray(bcRows)) {
+      if (bcRows.length > 0) {
+        state.crmBroadcasts = bcRows.map((b) => ({
+          id: b.id,
+          shopId: b.shop_id,
+          shopName: b.shop_name,
+          segmentId: b.segment_id,
+          segmentLabel: b.segment_label,
+          recipientCount: Number(b.recipient_count) || 0,
+          title: b.title,
+          messageSanitized: b.message_sanitized,
+          productCard: b.product_card || null,
+          voucherCard: b.voucher_card || null,
+          sentBy: b.sent_by || null,
+          createdAt: formatIsoToVi(b.created_at) || '',
+          sentTimestampMs: b.created_at ? new Date(b.created_at).getTime() : Date.now(),
+        }));
+      }
+    }
+
+    // Hydrate Feature #7 Analytics & Compliance tables (silent if SQL not yet run)
+    const [
+      { data: compCfgRows, error: compCfgErr },
+      { data: memRows, error: memErr },
+      { data: hPenRows, error: hPenErr },
+      { data: appRows, error: appErr },
+      { data: tktRows, error: tktErr },
+      { data: trdRows, error: trdErr },
+    ] = await Promise.all([
+      supabase.from('compliance_governance_config').select('*').limit(1),
+      supabase.from('shop_insights_memberships').select('*'),
+      supabase.from('shop_health_penalties').select('*'),
+      supabase.from('shop_compliance_appeals').select('*'),
+      supabase.from('partner_support_tickets').select('*'),
+      supabase.from('market_trend_keywords').select('*'),
+    ]);
+    if (!compCfgErr && Array.isArray(compCfgRows)) {
+      if (compCfgRows.length > 0) {
+        const c = compCfgRows[0];
+        state.complianceConfig = {
+          maxLateShipmentRate: Number(c.max_late_shipment_rate) || 5,
+          maxShopCancelRate: Number(c.max_shop_cancel_rate) || 3,
+          maxReturnRefundRate: Number(c.max_return_refund_rate) || 4,
+          minChatResponseRate: Number(c.min_chat_response_rate) || 85,
+          tierThresholds: c.tier_thresholds || DEFAULT_COMPLIANCE_CONFIG.tierThresholds,
+          ticketSlaHours: c.ticket_sla_hours || DEFAULT_COMPLIANCE_CONFIG.ticketSlaHours,
+          proTrendsMonthlyFee: Number(c.pro_trends_monthly_fee) || 499000,
+        };
+      } else {
+        await persistComplianceConfigToSupabase(state.complianceConfig);
+      }
+    }
+    if (!memErr && Array.isArray(memRows)) {
+      if (memRows.length > 0) {
+        state.insightsMemberships.clear();
+        memRows.forEach((m) => {
+          state.insightsMemberships.set(m.shop_id, {
+            shopId: m.shop_id,
+            shopName: m.shop_name,
+            tier: m.tier || 'FREE',
+            monthlyFee: Number(m.monthly_fee) || 499000,
+            unlockedBy: m.unlocked_by || null,
+            activatedAt: m.activated_at || null,
+            expiresAt: m.expires_at || null,
+          });
+        });
+      } else {
+        for (const m of state.insightsMemberships.values()) await persistInsightsMembershipToSupabase(m);
+      }
+    }
+    if (!hPenErr && Array.isArray(hPenRows)) {
+      if (hPenRows.length > 0) {
+        state.healthPenalties = hPenRows.map((p) => ({
+          id: p.id,
+          shopId: p.shop_id,
+          shopName: p.shop_name,
+          category: p.category,
+          points: Number(p.points) || 1,
+          reason: p.reason,
+          relatedOrderId: p.related_order_id || null,
+          relatedProductId: p.related_product_id || null,
+          status: p.status || 'ACTIVE',
+          issuedBy: p.issued_by || 'Hệ thống chấm điểm tự động',
+          createdAt: p.created_at || '',
+        }));
+      } else {
+        for (const p of state.healthPenalties) await persistHealthPenaltyToSupabase(p);
+      }
+    }
+    if (!appErr && Array.isArray(appRows) && appRows.length > 0) {
+      state.complianceAppeals = appRows.map((a) => ({
+        id: a.id,
+        shopId: a.shop_id,
+        shopName: a.shop_name,
+        appealType: a.appeal_type,
+        penaltyId: a.penalty_id || null,
+        productId: a.product_id || null,
+        productName: a.product_name || null,
+        reason: a.reason,
+        evidenceSummary: a.evidence_summary || '',
+        evidenceUrl: a.evidence_url || '',
+        status: a.status || 'PENDING',
+        adminDecisionNote: a.admin_decision_note || null,
+        reviewedBy: a.reviewed_by || null,
+        reviewedAt: a.reviewed_at || null,
+        createdAt: a.created_at || '',
+      }));
+    }
+    if (!tktErr && Array.isArray(tktRows)) {
+      if (tktRows.length > 0) {
+        state.supportTickets = tktRows.map((t) => ({
+          id: t.id,
+          shopId: t.shop_id,
+          shopName: t.shop_name,
+          category: t.category,
+          priority: t.priority || 'MEDIUM',
+          subject: t.subject,
+          description: t.description,
+          status: t.status || 'OPEN',
+          slaHours: Number(t.sla_hours) || 12,
+          slaDeadlineIso: t.sla_deadline_iso,
+          replies: Array.isArray(t.replies) ? t.replies : [],
+          createdBy: t.created_by || null,
+          createdAt: t.created_at || '',
+          updatedAt: t.updated_at || '',
+        }));
+      } else {
+        for (const t of state.supportTickets) await persistSupportTicketToSupabase(t);
+      }
+    }
+    if (!trdErr && Array.isArray(trdRows)) {
+      if (trdRows.length > 0) {
+        state.marketTrends = trdRows.map((tr) => ({
+          id: tr.id,
+          keyword: tr.keyword,
+          category: tr.category,
+          searchVolume30d: Number(tr.search_volume_30d) || 0,
+          growthPct: Number(tr.growth_pct) || 0,
+          avgPrice: Number(tr.avg_price) || 0,
+          competitionLevel: tr.competition_level || 'MEDIUM',
+          demandTag: tr.demand_tag || '',
+          updatedAt: tr.updated_at || '',
+        }));
+      } else {
+        for (const tr of state.marketTrends) await persistMarketTrendToSupabase(tr);
+      }
+    }
+
+    // Hydrate Feature #8 Shop Ecosystem Services tables (silent if SQL not yet run)
+    const [
+      { data: svcCfgRows, error: svcCfgErr },
+      { data: facRows, error: facErr },
+      { data: pkgRows, error: pkgErr },
+      { data: slotRows, error: slotErr },
+      { data: sbkRows, error: sbkErr },
+    ] = await Promise.all([
+      supabase.from('shop_service_governance_config').select('*').limit(1),
+      supabase.from('shop_service_facilities').select('*'),
+      supabase.from('shop_service_packages').select('*'),
+      supabase.from('shop_service_time_slots').select('*'),
+      supabase.from('shop_service_bookings').select('*'),
+    ]);
+    if (!svcCfgErr && Array.isArray(svcCfgRows)) {
+      if (svcCfgRows.length > 0) {
+        const c = svcCfgRows[0];
+        state.serviceGovConfig = {
+          depositPercent: Number(c.deposit_percent) || 30,
+          noShowShopCompPercent: Number(c.no_show_shop_comp_percent) || 80,
+          commissionRates: c.commission_rates || DEFAULT_SERVICE_GOV_CONFIG.commissionRates,
+        };
+      } else {
+        await persistServiceGovConfigToSupabase(state.serviceGovConfig);
+      }
+    }
+    if (!facErr && Array.isArray(facRows)) {
+      if (facRows.length > 0) {
+        state.serviceFacilities.clear();
+        facRows.forEach((f) => {
+          state.serviceFacilities.set(f.shop_id, {
+            shopId: f.shop_id,
+            shopName: f.shop_name,
+            address: f.address,
+            areaSqm: Number(f.area_sqm) || 60,
+            serviceTypes: Array.isArray(f.service_types) ? f.service_types : [],
+            groomingCertNo: f.grooming_cert_no || '',
+            vetLicenseNo: f.vet_license_no || '',
+            hygieneNotes: f.hygiene_notes || '',
+            facilityPhotos: Array.isArray(f.facility_photos) ? f.facility_photos : [],
+            approvalStatus: f.approval_status || 'PENDING_REVIEW',
+            adminNote: f.admin_note || null,
+            reviewedBy: f.reviewed_by || null,
+            reviewedAt: f.reviewed_at || null,
+          });
+        });
+      } else {
+        for (const f of state.serviceFacilities.values()) await persistServiceFacilityToSupabase(f);
+      }
+    }
+    if (!pkgErr && Array.isArray(pkgRows)) {
+      if (pkgRows.length > 0) {
+        state.servicePackages = pkgRows.map((p) => ({
+          id: p.id,
+          shopId: p.shop_id,
+          shopName: p.shop_name,
+          category: p.category || 'SPA_GROOMING',
+          name: p.name,
+          description: p.description || '',
+          durationMinutes: Number(p.duration_minutes) || 60,
+          unitLabel: p.unit_label || 'lần',
+          weightPricing: Array.isArray(p.weight_pricing) ? p.weight_pricing : [],
+          isActive: p.is_active !== false,
+          createdAt: p.created_at || '',
+        }));
+      } else {
+        for (const p of state.servicePackages) await persistServicePackageToSupabase(p);
+      }
+    }
+    if (!slotErr && Array.isArray(slotRows)) {
+      if (slotRows.length > 0) {
+        state.serviceTimeSlots = slotRows.map((s) => ({
+          id: s.id,
+          shopId: s.shop_id,
+          slotDate: s.slot_date,
+          startTime: s.start_time,
+          endTime: s.end_time,
+          capacity: Number(s.capacity) || 2,
+          bookedCount: Number(s.booked_count) || 0,
+          status: s.status || 'OPEN',
+        }));
+      } else {
+        for (const s of state.serviceTimeSlots) await persistServiceSlotToSupabase(s);
+      }
+    }
+    if (!sbkErr && Array.isArray(sbkRows) && sbkRows.length > 0) {
+      state.serviceBookings = sbkRows.map((b) => ({
+        id: b.id,
+        shopId: b.shop_id,
+        shopName: b.shop_name,
+        serviceId: b.service_id,
+        serviceName: b.service_name,
+        serviceCategory: b.service_category,
+        slotId: b.slot_id,
+        slotDate: b.slot_date,
+        slotTime: b.slot_time,
+        customerEmail: b.customer_email,
+        customerName: b.customer_name,
+        customerPhone: b.customer_phone || '',
+        petName: b.pet_name,
+        petSpecies: b.pet_species || 'Chó',
+        petWeightKg: Number(b.pet_weight_kg) || 5,
+        weightTierLabel: b.weight_tier_label,
+        qty: Number(b.qty) || 1,
+        totalPrice: Number(b.total_price) || 0,
+        depositPercent: Number(b.deposit_percent) || 30,
+        depositAmount: Number(b.deposit_amount) || 0,
+        depositStatus: b.deposit_status || 'PAID_HELD_BY_PLATFORM',
+        commissionPercent: Number(b.commission_percent) || 10,
+        commissionAmount: Number(b.commission_amount) || 0,
+        shopNetPayout: Number(b.shop_net_payout) || 0,
+        status: b.status || 'PENDING_CONFIRM',
+        rescheduleHistory: Array.isArray(b.reschedule_history) ? b.reschedule_history : [],
+        notes: b.notes || '',
+        createdAt: b.created_at || '',
+        updatedAt: b.updated_at || '',
+      }));
+    }
   } catch (err) {
     console.warn('[Supabase hydrate skipped]:', err?.message || err);
   }
@@ -2188,7 +3433,10 @@ function createFreshState() {
     spaReviewsMap.set(s.id, buildSeedReviewsForSpa(cloned));
   }
   return {
-    products: new Map(SEED_PRODUCTS.map((p) => [p.id, structuredClone(p)])),
+    products: new Map([
+      ...SEED_PRODUCTS.map((p) => [p.id, structuredClone(p)]),
+      [SEED_REMOVED_PRODUCT_FOR_APPEAL.id, structuredClone(SEED_REMOVED_PRODUCT_FOR_APPEAL)],
+    ]),
     vouchers: new Map(SEED_VOUCHERS.map((v) => [v.code, structuredClone(v)])),
     users: new Map(SEED_USERS.map((u) => [u.id, structuredClone(u)])),
     addresses: new Map(SEED_ADDRESSES.map((a) => [a.id, structuredClone(a)])),
@@ -2226,6 +3474,38 @@ function createFreshState() {
     withdrawals: structuredClone(SEED_WITHDRAWALS),
     vatInvoices: structuredClone(SEED_VAT_INVOICES),
     shippingClaims: structuredClone(SEED_SHIPPING_CLAIMS),
+    marketingConfig: structuredClone(DEFAULT_MARKETING_CONFIG),
+    shopPromotions: structuredClone(SEED_SHOP_PROMOTIONS),
+    platformCampaigns: structuredClone(SEED_PLATFORM_CAMPAIGNS),
+    campaignRegistrations: structuredClone(SEED_CAMPAIGN_REGISTRATIONS),
+    sponsoredAds: structuredClone(SEED_SPONSORED_ADS),
+    communityContents: structuredClone(SEED_COMMUNITY_CONTENTS),
+    adClickFingerprints: new Map(),
+    crmConfig: structuredClone(DEFAULT_CRM_CONFIG),
+    chatSettings: new Map(
+      SEED_CHAT_SETTINGS.map((s) => [s.shopId, structuredClone(s)])
+    ),
+    chatThreads: structuredClone(SEED_CHAT_THREADS),
+    chatMessages: structuredClone(SEED_CHAT_MESSAGES),
+    crmReviews: structuredClone(SEED_CRM_REVIEWS),
+    productQAs: structuredClone(SEED_PRODUCT_QAS),
+    crmCustomers: structuredClone(SEED_CRM_CUSTOMERS),
+    crmBroadcasts: structuredClone(SEED_CRM_BROADCASTS),
+    complianceConfig: structuredClone(DEFAULT_COMPLIANCE_CONFIG),
+    insightsMemberships: new Map(
+      SEED_INSIGHTS_MEMBERSHIPS.map((m) => [m.shopId, structuredClone(m)])
+    ),
+    healthPenalties: structuredClone(SEED_HEALTH_PENALTIES),
+    complianceAppeals: structuredClone(SEED_COMPLIANCE_APPEALS),
+    supportTickets: structuredClone(SEED_SUPPORT_TICKETS),
+    marketTrends: structuredClone(SEED_MARKET_TRENDS),
+    serviceGovConfig: structuredClone(DEFAULT_SERVICE_GOV_CONFIG),
+    serviceFacilities: new Map(
+      SEED_SERVICE_FACILITIES.map((f) => [f.shopId, structuredClone(f)])
+    ),
+    servicePackages: structuredClone(SEED_SERVICE_PACKAGES),
+    serviceTimeSlots: structuredClone(SEED_SERVICE_TIME_SLOTS),
+    serviceBookings: structuredClone(SEED_SERVICE_BOOKINGS),
     bookings: new Map(),
     bookingIdempotency: new Map(),
     loginAttempts: new Map(),
@@ -4407,6 +5687,26 @@ const server = http.createServer(async (req, res) => {
       const body = await readBody(req);
       const auth = authenticateRequest(req);
       const isAdmin = auth.ok && auth.user.role === 'admin';
+      if (!isAdmin) {
+        const reqShopId = sanitizeText(body.shopId || 'shop-flagship', 60);
+        const shopHealth = evaluateShopHealth({
+          shopId: reqShopId,
+          shopName: state.shopProfiles.get(reqShopId)?.shopName || 'Petosory Flagship Store',
+          orders: Array.from(state.orders.values()),
+          crmThreads: state.chatThreads || [],
+          crmMessages: state.chatMessages || [],
+          penalties: state.healthPenalties || [],
+          config: state.complianceConfig,
+        });
+        if (shopHealth.restrictions.blockedFromNewProducts || shopHealth.restrictions.permanentlyClosed) {
+          return sendJson(res, 403, {
+            code: 'SHOP_PENALTY_TIER_BLOCKED',
+            tier: shopHealth.tier,
+            activePoints: shopHealth.activePenaltyPoints,
+            message: `Gian hàng đang ở ${shopHealth.tierMeta.label} (${shopHealth.activePenaltyPoints} điểm phạt) — bị khóa quyền đăng sản phẩm mới! Vui lòng gửi Kháng nghị kèm bằng chứng tại mục Thống kê & Sức khỏe để Admin xét gỡ phạt.`,
+          });
+        }
+      }
       const name = sanitizeText(body.name || '', 160);
       const price = Number(body.price);
       if (name.length < 2 || !Number.isFinite(price) || price <= 0) {
@@ -8705,6 +10005,1942 @@ const server = http.createServer(async (req, res) => {
         return { status: 200, body: { claim: cl, wallet } };
       });
       return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // =========================================================================
+    // FEATURE #5: MARKETING, SHOP PROMOTIONS, CAMPAIGNS, SPONSORED CPC ADS & COMMUNITY
+    // =========================================================================
+
+    // GET /api/marketing/state — Complete Marketing, Campaigns, Sponsored Ads & Community snapshot
+    if (req.method === 'GET' && pathname === '/api/marketing/state') {
+      return sendJson(res, 200, {
+        config: state.marketingConfig,
+        shopPromotions: state.shopPromotions,
+        platformCampaigns: state.platformCampaigns,
+        campaignRegistrations: state.campaignRegistrations,
+        sponsoredAds: state.sponsoredAds,
+        communityContents: state.communityContents,
+        baselinePrices: { ...BASELINE_AVG_30D_PRICES },
+      });
+    }
+
+    // POST /api/marketing/shop-promotions — Shop creates Shop Voucher / Combo Deal / Shop Flash Sale
+    if (req.method === 'POST' && pathname === '/api/marketing/shop-promotions') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (!isStaffOrAdminUser(auth.user)) {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Chủ Shop hoặc Admin mới được tạo khuyến mãi gian hàng.' });
+      }
+      const body = await readBody(req);
+      if (auth.user.role !== 'admin') {
+        const reqShopId = sanitizeText(body.shopId || 'shop-flagship', 60);
+        const shopHealth = evaluateShopHealth({
+          shopId: reqShopId,
+          shopName: state.shopProfiles.get(reqShopId)?.shopName || 'Petosory Flagship Store',
+          orders: Array.from(state.orders.values()),
+          crmThreads: state.chatThreads || [],
+          crmMessages: state.chatMessages || [],
+          penalties: state.healthPenalties || [],
+          config: state.complianceConfig,
+        });
+        if (shopHealth.restrictions.bannedFromPromotions) {
+          return sendJson(res, 403, {
+            code: 'SHOP_PENALTY_PROMO_BANNED',
+            tier: shopHealth.tier,
+            message: `Gian hàng đang ở ${shopHealth.tierMeta.label} (${shopHealth.activePenaltyPoints} điểm phạt) — tạm cấm tạo khuyến mãi & tham gia sự kiện sàn.`,
+          });
+        }
+      }
+      const promoType = ['SHOP_VOUCHER', 'COMBO_DEAL', 'SHOP_FLASH_SALE'].includes(body.promoType)
+        ? body.promoType
+        : 'SHOP_VOUCHER';
+      const title = sanitizeText(body.title || '', 160);
+      if (title.length < 4) {
+        return sendJson(res, 400, { code: 'INVALID_PROMO', message: 'Vui lòng nhập tên chương trình khuyến mãi (tối thiểu 4 ký tự).' });
+      }
+
+      const promo = await withTransactionLock(async () => {
+        const shopId = sanitizeText(body.shopId || 'shop-flagship', 60);
+        const shopObj = state.shopProfiles.get(shopId);
+        const mainProd = body.mainProductId ? state.products.get(body.mainProductId) : null;
+        const addonProd = body.addonProductId ? state.products.get(body.addonProductId) : null;
+
+        const avg30d =
+          Number(BASELINE_AVG_30D_PRICES[mainProd?.id]) || Number(mainProd?.price) || 0;
+        const declaredOrig = Number(body.declaredOriginalPrice) || avg30d;
+        const salePrice = Number(body.salePrice) || 0;
+
+        const inflation =
+          promoType === 'SHOP_FLASH_SALE' && avg30d > 0
+            ? detectPriceInflation({
+                declaredOriginalPrice: declaredOrig,
+                avg30dPrice: avg30d,
+                salePrice,
+                maxInflationPercent: state.marketingConfig.maxPriceInflationPercent,
+              })
+            : { flagged: false, note: '' };
+
+        const created = {
+          id: `spromo-${Date.now()}-${crypto.randomInt(10, 99)}`,
+          shopId,
+          shopName: sanitizeText(body.shopName || shopObj?.shopName || 'Petosory Flagship Store', 100),
+          promoType,
+          title,
+          code: promoType === 'SHOP_VOUCHER' ? sanitizeText(body.code || `SHOP${crypto.randomInt(100, 999)}`, 32).toUpperCase() : null,
+          audienceScope: body.audienceScope || 'ALL_SHOP',
+          discountType: body.discountType === 'PERCENT' ? 'PERCENT' : 'FIXED',
+          discountValue: Math.max(0, Number(body.discountValue) || 0),
+          minOrderValue: Math.max(0, Number(body.minOrderValue) || 0),
+          usageLimit: Math.max(1, Number(body.usageLimit) || 100),
+          usedCount: 0,
+          mainProductId: mainProd?.id || body.mainProductId || null,
+          mainProductName: mainProd?.name || sanitizeText(body.mainProductName || '', 160) || null,
+          addonProductId: addonProd?.id || body.addonProductId || null,
+          addonProductName: addonProd?.name || sanitizeText(body.addonProductName || '', 160) || null,
+          addonDealPrice: Math.max(0, Number(body.addonDealPrice) || 0),
+          flashSlot: promoType === 'SHOP_FLASH_SALE' ? sanitizeText(body.flashSlot || '20:00 - 22:00', 40) : null,
+          declaredOriginalPrice: declaredOrig,
+          avg30dPrice: avg30d,
+          salePrice,
+          priceInflationFlagged: inflation.flagged,
+          inflationNote: inflation.note || '',
+          status: inflation.flagged ? 'FLAGGED_FAKE_DISCOUNT' : 'ACTIVE',
+          createdAt: formatNowVi(),
+        };
+        state.shopPromotions = [created, ...(state.shopPromotions || [])];
+        await persistShopPromoToSupabase(created);
+        return created;
+      });
+      return sendJson(res, 201, { promotion: promo });
+    }
+
+    // POST /api/admin/marketing/shop-promotions/:id/moderate — Admin disables or approves flagged fake-discount promo
+    const spModMatch = pathname.match(/^\/api\/admin\/marketing\/shop-promotions\/([^/]+)\/moderate$/);
+    if (req.method === 'POST' && spModMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ADMIN', message: 'Chỉ Quản trị viên mới được kiểm duyệt khuyến mãi gian hàng.' });
+      }
+      const promoId = decodeURIComponent(spModMatch[1]);
+      const body = await readBody(req);
+      const nextStatus = ['ACTIVE', 'DISABLED_BY_ADMIN', 'PAUSED'].includes(body.status)
+        ? body.status
+        : 'DISABLED_BY_ADMIN';
+      const txRes = await withTransactionLock(async () => {
+        const target = state.shopPromotions.find((p) => p.id === promoId);
+        if (!target) return { status: 404, body: { code: 'NOT_FOUND', message: 'Không tìm thấy khuyến mãi.' } };
+        target.status = nextStatus;
+        if (nextStatus === 'ACTIVE') target.priceInflationFlagged = false;
+        if (body.note) target.inflationNote = sanitizeText(body.note, 300);
+        await persistShopPromoToSupabase(target);
+        return { status: 200, body: { promotion: target } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // PUT /api/admin/marketing/config — Admin configures voucher stacking, price-inflation guard, CPC min budget & anti-fraud cooldown
+    if (req.method === 'PUT' && pathname === '/api/admin/marketing/config') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ADMIN', message: 'Chỉ Quản trị viên mới được cấu hình luật Marketing & CPC.' });
+      }
+      const body = await readBody(req);
+      const updated = await withTransactionLock(async () => {
+        if (body.allowStackShopAndPlatformVoucher !== undefined) {
+          state.marketingConfig.allowStackShopAndPlatformVoucher = Boolean(body.allowStackShopAndPlatformVoucher);
+        }
+        if (body.maxCombinedDiscountPercent !== undefined) {
+          state.marketingConfig.maxCombinedDiscountPercent = Math.max(10, Math.min(80, Number(body.maxCombinedDiscountPercent) || 40));
+        }
+        if (body.maxPriceInflationPercent !== undefined) {
+          state.marketingConfig.maxPriceInflationPercent = Math.max(5, Math.min(50, Number(body.maxPriceInflationPercent) || 15));
+        }
+        if (body.minAdBudgetVnd !== undefined) {
+          state.marketingConfig.minAdBudgetVnd = Math.max(50000, Number(body.minAdBudgetVnd) || 200000);
+        }
+        if (body.minCpcBidVnd !== undefined) {
+          state.marketingConfig.minCpcBidVnd = Math.max(100, Number(body.minCpcBidVnd) || 500);
+        }
+        if (body.antiFraudCooldownSec !== undefined) {
+          state.marketingConfig.antiFraudCooldownSec = Math.max(10, Math.min(3600, Number(body.antiFraudCooldownSec) || 60));
+        }
+        await persistMarketingConfigToSupabase(state.marketingConfig);
+        return state.marketingConfig;
+      });
+      return sendJson(res, 200, { config: updated });
+    }
+
+    // POST /api/admin/marketing/campaigns — Admin creates Platform Campaign with auto eligibility criteria
+    if (req.method === 'POST' && pathname === '/api/admin/marketing/campaigns') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ADMIN', message: 'Chỉ Quản trị viên mới được tạo chiến dịch của Sàn.' });
+      }
+      const body = await readBody(req);
+      const name = sanitizeText(body.name || '', 160);
+      if (name.length < 4) {
+        return sendJson(res, 400, { code: 'INVALID_CAMPAIGN', message: 'Vui lòng nhập tên chiến dịch hợp lệ.' });
+      }
+      const camp = await withTransactionLock(async () => {
+        const created = {
+          id: `camp-${Date.now()}-${crypto.randomInt(10, 99)}`,
+          name,
+          campaignType: ['MEGA_SALE', 'PET_FESTIVAL', 'HOME_FLASH_SALE'].includes(body.campaignType)
+            ? body.campaignType
+            : 'MEGA_SALE',
+          description: sanitizeText(body.description || '', 400),
+          bannerBadge: sanitizeText(body.bannerBadge || name.slice(0, 28).toUpperCase(), 40),
+          startDate: sanitizeText(body.startDate || '2026-12-20', 20),
+          endDate: sanitizeText(body.endDate || '2026-12-31', 20),
+          minRating: Math.max(1, Math.min(5, Number(body.minRating) || 4.5)),
+          minDiscountPercent: Math.max(5, Math.min(80, Number(body.minDiscountPercent) || 15)),
+          status: 'OPEN_FOR_REGISTRATION',
+          createdBy: auth.user.fullName || 'Quản trị viên Petosory',
+          createdAt: formatNowVi(),
+        };
+        state.platformCampaigns = [created, ...(state.platformCampaigns || [])];
+        await persistCampaignToSupabase(created);
+        return created;
+      });
+      return sendJson(res, 201, { campaign: camp });
+    }
+
+    // POST /api/marketing/campaigns/:id/register — Shop registers product into Platform Campaign (auto-validates minRating & minDiscountPercent vs 30d avg!)
+    const campRegMatch = pathname.match(/^\/api\/marketing\/campaigns\/([^/]+)\/register$/);
+    if (req.method === 'POST' && campRegMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (!isStaffOrAdminUser(auth.user)) {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Chủ Shop mới được đăng ký tham gia chiến dịch.' });
+      }
+      const campaignId = decodeURIComponent(campRegMatch[1]);
+      const body = await readBody(req);
+      if (auth.user.role !== 'admin') {
+        const reqShopId = sanitizeText(body.shopId || 'shop-flagship', 60);
+        const shopHealth = evaluateShopHealth({
+          shopId: reqShopId,
+          shopName: state.shopProfiles.get(reqShopId)?.shopName || 'Petosory Flagship Store',
+          orders: Array.from(state.orders.values()),
+          crmThreads: state.chatThreads || [],
+          crmMessages: state.chatMessages || [],
+          penalties: state.healthPenalties || [],
+          config: state.complianceConfig,
+        });
+        if (shopHealth.restrictions.bannedFromPromotions) {
+          return sendJson(res, 403, {
+            code: 'SHOP_PENALTY_PROMO_BANNED',
+            tier: shopHealth.tier,
+            message: `Gian hàng đang ở ${shopHealth.tierMeta.label} (${shopHealth.activePenaltyPoints} điểm phạt) — tạm cấm đăng ký chiến dịch khuyến mãi của sàn.`,
+          });
+        }
+      }
+      const txRes = await withTransactionLock(async () => {
+        const camp = state.platformCampaigns.find((c) => c.id === campaignId);
+        if (!camp) return { status: 404, body: { code: 'NOT_FOUND', message: 'Không tìm thấy chiến dịch.' } };
+        const prod = state.products.get(body.productId);
+        if (!prod) return { status: 404, body: { code: 'PRODUCT_NOT_FOUND', message: 'Không tìm thấy sản phẩm đăng ký.' } };
+
+        const avg30d = Number(BASELINE_AVG_30D_PRICES[prod.id]) || Number(prod.price) || 100000;
+        const committedPrice = Math.max(1000, Math.floor(Number(body.committedPrice) || 0));
+        const discountPercent = Number((((avg30d - committedPrice) / avg30d) * 100).toFixed(1));
+        const rating = Number(prod.rating) || 4.8;
+
+        const ratingOk = rating >= Number(camp.minRating);
+        const discountOk = discountPercent >= Number(camp.minDiscountPercent);
+        const criteriaPassed = ratingOk && discountOk;
+        const criteriaNote = criteriaPassed
+          ? `Đạt chuẩn ${rating}★ (≥ ${camp.minRating}★) & giảm thật ${discountPercent}% (≥ ${camp.minDiscountPercent}%) so với giá TB 30 ngày.`
+          : `Chưa đạt tiêu chí: ${!ratingOk ? `Sao ${rating}★ < ${camp.minRating}★. ` : ''}${!discountOk ? `Giảm ${discountPercent}% < yêu cầu ${camp.minDiscountPercent}% so với giá TB 30 ngày (${avg30d.toLocaleString('vi-VN')}₫).` : ''}`;
+
+        const shopId = sanitizeText(body.shopId || 'shop-flagship', 60);
+        const shopObj = state.shopProfiles.get(shopId);
+        const reg = {
+          id: `creg-${Date.now()}-${crypto.randomInt(10, 99)}`,
+          campaignId: camp.id,
+          campaignName: camp.name,
+          shopId,
+          shopName: sanitizeText(body.shopName || shopObj?.shopName || 'Petosory Flagship Store', 100),
+          productId: prod.id,
+          productName: prod.name,
+          productRating: rating,
+          avg30dPrice: avg30d,
+          committedPrice,
+          discountPercent,
+          stockAllocated: Math.max(5, Number(body.stockAllocated) || 20),
+          criteriaPassed,
+          criteriaNote,
+          status: 'PENDING',
+          adminNote: null,
+          reviewedBy: null,
+          reviewedAt: null,
+          createdAt: formatNowVi(),
+        };
+        state.campaignRegistrations = [reg, ...(state.campaignRegistrations || [])];
+        await persistCampaignRegToSupabase(reg);
+        return { status: 201, body: { registration: reg } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // POST /api/admin/marketing/campaign-registrations/:id/review — Admin approves or rejects Shop's campaign slot
+    const cregRevMatch = pathname.match(/^\/api\/admin\/marketing\/campaign-registrations\/([^/]+)\/review$/);
+    if (req.method === 'POST' && cregRevMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ADMIN', message: 'Chỉ Quản trị viên mới được duyệt suất chiến dịch.' });
+      }
+      const regId = decodeURIComponent(cregRevMatch[1]);
+      const body = await readBody(req);
+      const decision = String(body.decision || '').toUpperCase() === 'APPROVED' ? 'APPROVED' : 'REJECTED';
+      const txRes = await withTransactionLock(async () => {
+        const reg = state.campaignRegistrations.find((r) => r.id === regId);
+        if (!reg) return { status: 404, body: { code: 'NOT_FOUND', message: 'Không tìm thấy hồ sơ đăng ký.' } };
+        reg.status = decision;
+        reg.adminNote = sanitizeText(
+          body.adminNote ||
+            (decision === 'APPROVED'
+              ? 'Đã duyệt suất hiển thị nổi bật trên Cửa hàng & Trang chủ.'
+              : 'Từ chối do chưa đạt tiêu chí giảm giá / đánh giá tối thiểu của chiến dịch.'),
+          300
+        );
+        reg.reviewedBy = auth.user.fullName || 'Quản trị viên Petosory';
+        reg.reviewedAt = formatNowVi();
+        await persistCampaignRegToSupabase(reg);
+        return { status: 200, body: { registration: reg } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // POST /api/marketing/ads — Shop creates Sponsored CPC Ad (deducts Seller Wallet if fundingSource === SELLER_WALLET!)
+    if (req.method === 'POST' && pathname === '/api/marketing/ads') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (!isStaffOrAdminUser(auth.user)) {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Chủ Shop mới được tạo quảng cáo nội sàn.' });
+      }
+      const body = await readBody(req);
+      const minBudget = Number(state.marketingConfig.minAdBudgetVnd) || 200000;
+      const minCpc = Number(state.marketingConfig.minCpcBidVnd) || 500;
+      const budgetVnd = Math.floor(Number(body.budgetVnd) || 0);
+      const bidCpcVnd = Math.floor(Number(body.bidCpcVnd) || 0);
+      if (budgetVnd < minBudget) {
+        return sendJson(res, 400, {
+          code: 'BELOW_MIN_AD_BUDGET',
+          message: `Ngân sách quảng cáo tối thiểu theo quy định sàn là ${minBudget.toLocaleString('vi-VN')}₫.`,
+        });
+      }
+      if (bidCpcVnd < minCpc) {
+        return sendJson(res, 400, {
+          code: 'BELOW_MIN_CPC',
+          message: `Giá thầu CPC tối thiểu là ${minCpc.toLocaleString('vi-VN')}₫/click.`,
+        });
+      }
+
+      const txRes = await withTransactionLock(async () => {
+        const shopId = sanitizeText(body.shopId || 'shop-flagship', 60);
+        const shopObj = state.shopProfiles.get(shopId);
+        const prod = state.products.get(body.productId);
+        if (!prod) return { status: 404, body: { code: 'PRODUCT_NOT_FOUND', message: 'Không tìm thấy sản phẩm quảng cáo.' } };
+
+        const fundingSource = body.fundingSource === 'DIRECT_TOPUP' ? 'DIRECT_TOPUP' : 'SELLER_WALLET';
+        let wallet = null;
+        if (fundingSource === 'SELLER_WALLET') {
+          wallet = getOrCreateWallet(shopId, shopObj?.shopName || shopId);
+          if (wallet.isFrozen) {
+            return { status: 403, body: { code: 'WALLET_FROZEN', message: 'Ví Shop đang bị đóng băng — không thể trích ngân sách quảng cáo.' } };
+          }
+          if (wallet.availableBalance < budgetVnd) {
+            return {
+              status: 400,
+              body: {
+                code: 'INSUFFICIENT_WALLET_FOR_ADS',
+                message: `Số dư khả dụng (${wallet.availableBalance.toLocaleString('vi-VN')}₫) không đủ để nạp ngân sách quảng cáo ${budgetVnd.toLocaleString('vi-VN')}₫.`,
+              },
+            };
+          }
+          wallet.availableBalance -= budgetVnd;
+          wallet.updatedAt = formatNowVi();
+          await persistSellerWalletToSupabase(wallet);
+        }
+
+        const keywords = Array.isArray(body.keywords)
+          ? body.keywords.map((k) => sanitizeText(k, 50).toLowerCase()).filter(Boolean)
+          : String(body.keywords || '')
+              .split(',')
+              .map((k) => sanitizeText(k, 50).toLowerCase())
+              .filter(Boolean);
+
+        const created = {
+          id: `ad-${Date.now()}-${crypto.randomInt(10, 99)}`,
+          shopId,
+          shopName: sanitizeText(body.shopName || shopObj?.shopName || 'Petosory Flagship Store', 100),
+          productId: prod.id,
+          productName: prod.name,
+          productImage: prod.image || '',
+          adType: body.adType === 'SIMILAR_PRODUCTS' ? 'SIMILAR_PRODUCTS' : 'KEYWORD_SEARCH',
+          keywords,
+          bannerHeadline: sanitizeText(body.bannerHeadline || `${prod.name} — Chính hãng giao nhanh 2H`, 160),
+          bidCpcVnd,
+          budgetVnd,
+          spentVnd: 0,
+          fundingSource,
+          impressions: 0,
+          validClicks: 0,
+          blockedFraudClicks: 0,
+          status: 'PENDING_MODERATION',
+          adminNote: null,
+          reviewedBy: null,
+          reviewedAt: null,
+          createdAt: formatNowVi(),
+        };
+        state.sponsoredAds = [created, ...(state.sponsoredAds || [])];
+        await persistSponsoredAdToSupabase(created);
+
+        if (wallet) {
+          await appendLedgerEntry({
+            shopId,
+            shopName: wallet.shopName,
+            entryType: 'ADS_BUDGET_DEBIT',
+            bucket: 'AVAILABLE',
+            amount: -budgetVnd,
+            balanceAfter: wallet.availableBalance,
+            description: `Trích ngân sách Quảng cáo CPC #${created.id} (${created.productName} • Thầu ${bidCpcVnd.toLocaleString('vi-VN')}₫/click)`,
+            actor: auth.user.fullName || 'Chủ Shop',
+          });
+        }
+
+        return { status: 201, body: { ad: created, wallet } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // POST /api/admin/marketing/ads/:id/moderate — Admin approves or rejects Ad banner (refunds unused budget on reject!)
+    const adModMatch = pathname.match(/^\/api\/admin\/marketing\/ads\/([^/]+)\/moderate$/);
+    if (req.method === 'POST' && adModMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ADMIN', message: 'Chỉ Quản trị viên mới được kiểm duyệt banner quảng cáo.' });
+      }
+      const adId = decodeURIComponent(adModMatch[1]);
+      const body = await readBody(req);
+      const decision = String(body.decision || '').toUpperCase() === 'APPROVED' ? 'APPROVED' : 'REJECTED';
+      const txRes = await withTransactionLock(async () => {
+        const ad = state.sponsoredAds.find((a) => a.id === adId);
+        if (!ad) return { status: 404, body: { code: 'NOT_FOUND', message: 'Không tìm thấy chiến dịch quảng cáo.' } };
+        const prevStatus = ad.status;
+        ad.status = decision === 'APPROVED' ? 'ACTIVE' : 'REJECTED';
+        ad.adminNote = sanitizeText(
+          body.adminNote ||
+            (decision === 'APPROVED'
+              ? 'Đã duyệt nội dung quảng cáo — kích hoạt hiển thị đấu thầu CPC ngay.'
+              : 'Từ chối do nội dung banner chưa đạt quy chuẩn — hoàn lại ngân sách chưa dùng vào Ví Shop.'),
+          300
+        );
+        ad.reviewedBy = auth.user.fullName || 'Quản trị viên Petosory';
+        ad.reviewedAt = formatNowVi();
+        await persistSponsoredAdToSupabase(ad);
+
+        if (decision === 'REJECTED' && prevStatus !== 'REJECTED' && ad.fundingSource === 'SELLER_WALLET') {
+          const refund = Math.max(0, ad.budgetVnd - ad.spentVnd);
+          if (refund > 0) {
+            const wallet = getOrCreateWallet(ad.shopId, ad.shopName);
+            wallet.availableBalance += refund;
+            wallet.updatedAt = formatNowVi();
+            await persistSellerWalletToSupabase(wallet);
+            await appendLedgerEntry({
+              shopId: ad.shopId,
+              shopName: ad.shopName,
+              entryType: 'ADS_BUDGET_REFUND',
+              bucket: 'AVAILABLE',
+              amount: refund,
+              balanceAfter: wallet.availableBalance,
+              description: `Hoàn ngân sách Quảng cáo #${ad.id} bị từ chối kiểm duyệt`,
+              actor: auth.user.fullName || 'Quản trị viên Petosory',
+            });
+          }
+        }
+        return { status: 200, body: { ad } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // POST /api/marketing/ads/:id/click — Record Sponsored Ad Click with Admin Anti-Click-Fraud Protection!
+    const adClickMatch = pathname.match(/^\/api\/marketing\/ads\/([^/]+)\/click$/);
+    if (req.method === 'POST' && adClickMatch) {
+      const adId = decodeURIComponent(adClickMatch[1]);
+      const body = await readBody(req).catch(() => ({}));
+      const visitorKey = sanitizeText(body.visitorKey || req.socket?.remoteAddress || 'anon', 80);
+      const txRes = await withTransactionLock(async () => {
+        const ad = state.sponsoredAds.find((a) => a.id === adId);
+        if (!ad) return { status: 404, body: { code: 'NOT_FOUND', message: 'Không tìm thấy quảng cáo.' } };
+        if (ad.status !== 'ACTIVE') return { status: 200, body: { ad, charged: false, fraudBlocked: false } };
+
+        const fpKey = `${ad.id}:${visitorKey}`;
+        const nowMs = Date.now();
+        const cooldownMs = (Number(state.marketingConfig.antiFraudCooldownSec) || 60) * 1000;
+        const lastClickMs = state.adClickFingerprints.get(fpKey) || 0;
+
+        if (nowMs - lastClickMs < cooldownMs) {
+          ad.blockedFraudClicks = (Number(ad.blockedFraudClicks) || 0) + 1;
+          await persistSponsoredAdToSupabase(ad);
+          return {
+            status: 200,
+            body: {
+              ad,
+              charged: false,
+              fraudBlocked: true,
+              message: `Hệ thống chống click ảo đã chặn lượt bấm trùng lặp trong vòng ${state.marketingConfig.antiFraudCooldownSec}s (không trừ tiền CPC của Shop).`,
+            },
+          };
+        }
+
+        state.adClickFingerprints.set(fpKey, nowMs);
+        ad.validClicks = (Number(ad.validClicks) || 0) + 1;
+        ad.impressions = Math.max(ad.impressions + 1, ad.validClicks);
+        ad.spentVnd = Math.min(ad.budgetVnd, (Number(ad.spentVnd) || 0) + Number(ad.bidCpcVnd || 0));
+        if (ad.spentVnd >= ad.budgetVnd) {
+          ad.status = 'BUDGET_EXHAUSTED';
+        }
+        await persistSponsoredAdToSupabase(ad);
+        return {
+          status: 200,
+          body: {
+            ad,
+            charged: true,
+            chargedAmount: ad.bidCpcVnd,
+            fraudBlocked: false,
+            message: `Ghi nhận click hợp lệ (-${Number(ad.bidCpcVnd).toLocaleString('vi-VN')}₫ CPC).`,
+          },
+        };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // POST /api/admin/marketing/shops/:shopId/livestream-access — Admin grants or revokes Shop Livestream permission
+    const lsAccessMatch = pathname.match(/^\/api\/admin\/marketing\/shops\/([^/]+)\/livestream-access$/);
+    if (req.method === 'POST' && lsAccessMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ADMIN', message: 'Chỉ Quản trị viên mới được cấp/thu hồi quyền Livestream.' });
+      }
+      const shopId = decodeURIComponent(lsAccessMatch[1]);
+      const body = await readBody(req);
+      const allowed = Boolean(body.allowed);
+      const updated = await withTransactionLock(async () => {
+        state.marketingConfig.livestreamPermissions = {
+          ...(state.marketingConfig.livestreamPermissions || {}),
+          [shopId]: allowed,
+        };
+        await persistMarketingConfigToSupabase(state.marketingConfig);
+        return state.marketingConfig;
+      });
+      return sendJson(res, 200, { config: updated });
+    }
+
+    // POST /api/marketing/community — Shop posts Community Feed/Blog with tagged products OR schedules/launches Livestream
+    if (req.method === 'POST' && pathname === '/api/marketing/community') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (!isStaffOrAdminUser(auth.user)) {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Chủ Shop hoặc Admin mới được đăng bài cộng đồng / livestream.' });
+      }
+      const body = await readBody(req);
+      const shopId = sanitizeText(body.shopId || 'shop-flagship', 60);
+      const contentType = body.contentType === 'LIVESTREAM' ? 'LIVESTREAM' : 'FEED_POST';
+      if (contentType === 'LIVESTREAM' && !state.marketingConfig.livestreamPermissions?.[shopId]) {
+        return sendJson(res, 403, {
+          code: 'LIVESTREAM_NOT_GRANTED',
+          message: 'Gian hàng chưa được Admin cấp quyền phát Livestream bán hàng. Vui lòng liên hệ Admin phê duyệt.',
+        });
+      }
+      const title = sanitizeText(body.title || '', 180);
+      const contentBody = sanitizeText(body.body || '', 2000);
+      if (title.length < 5 || contentBody.length < 10) {
+        return sendJson(res, 400, { code: 'INVALID_CONTENT', message: 'Vui lòng nhập tiêu đề và nội dung đầy đủ.' });
+      }
+
+      const content = await withTransactionLock(async () => {
+        const shopObj = state.shopProfiles.get(shopId);
+        const riskReasons = scanVeterinaryMedicalRisks(`${title} ${contentBody}`);
+        const taggedIds = Array.isArray(body.taggedProductIds) ? body.taggedProductIds : [];
+        const taggedProducts = taggedIds
+          .map((pid) => state.products.get(pid))
+          .filter(Boolean)
+          .map((p) => ({ id: p.id, name: p.name, price: p.price, image: p.image }));
+
+        const created = {
+          id: `comm-${Date.now()}-${crypto.randomInt(10, 99)}`,
+          shopId,
+          shopName: sanitizeText(body.shopName || shopObj?.shopName || 'Petosory Flagship Store', 100),
+          contentType,
+          title,
+          body: contentBody,
+          coverImage:
+            sanitizeText(body.coverImage || '', 400) ||
+            taggedProducts[0]?.image ||
+            'https://images.unsplash.com/photo-1450778869180-41d0601e046e?w=800&auto=format&fit=crop&q=80',
+          streamSchedule: contentType === 'LIVESTREAM' ? sanitizeText(body.streamSchedule || 'Đang phát trực tiếp', 80) : null,
+          viewerCount: contentType === 'LIVESTREAM' ? 1 : 0,
+          taggedProducts,
+          medicalRiskFlagged: riskReasons.length > 0,
+          medicalRiskReasons: riskReasons,
+          status: 'PENDING_MODERATION',
+          adminNote: riskReasons.length > 0 ? 'Hệ thống tự động gắn cờ nghi vấn tư vấn y tế thú y nguy hiểm.' : null,
+          reviewedBy: null,
+          reviewedAt: null,
+          createdAt: formatNowVi(),
+        };
+        state.communityContents = [created, ...(state.communityContents || [])];
+        await persistCommunityContentToSupabase(created);
+        return created;
+      });
+      return sendJson(res, 201, { content });
+    }
+
+    // POST /api/admin/marketing/community/:id/moderate — Admin moderates Shop Feed/Blog or Livestream (medical misinformation check)
+    const commModMatch = pathname.match(/^\/api\/admin\/marketing\/community\/([^/]+)\/moderate$/);
+    if (req.method === 'POST' && commModMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ADMIN', message: 'Chỉ Quản trị viên mới được kiểm duyệt nội dung cộng đồng.' });
+      }
+      const cid = decodeURIComponent(commModMatch[1]);
+      const body = await readBody(req);
+      const nextStatus = ['APPROVED', 'LIVE', 'REJECTED'].includes(body.status) ? body.status : 'REJECTED';
+      const txRes = await withTransactionLock(async () => {
+        const target = state.communityContents.find((c) => c.id === cid);
+        if (!target) return { status: 404, body: { code: 'NOT_FOUND', message: 'Không tìm thấy nội dung.' } };
+        target.status = nextStatus;
+        target.adminNote = sanitizeText(
+          body.adminNote ||
+            (nextStatus === 'REJECTED'
+              ? 'Từ chối đăng do chứa nội dung tư vấn y tế thú y không an toàn / sai lệch.'
+              : 'Đã kiểm duyệt nội dung an toàn — cho phép hiển thị trên Cộng đồng Petosory.'),
+          300
+        );
+        target.reviewedBy = auth.user.fullName || 'Quản trị viên Petosory';
+        target.reviewedAt = formatNowVi();
+        await persistCommunityContentToSupabase(target);
+        return { status: 200, body: { content: target } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // =========================================================================
+    // FEATURE #6: CRM, LIVE CHAT, ANTI-LEAK ARCHIVE, REVIEWS/Q&A & BROADCAST
+    // =========================================================================
+
+    const getWeeklyBroadcastCount = (shopId) => {
+      const weekAgoMs = Date.now() - 7 * 86400000;
+      return (state.crmBroadcasts || []).filter(
+        (b) => b.shopId === shopId && (Number(b.sentTimestampMs) || Date.now()) >= weekAgoMs
+      ).length;
+    };
+
+    // GET /api/crm/state — Role-aware CRM snapshot (Admin gets raw chat archive & unmasked PII; Shop/Customer get masked PII & sanitized chat only!)
+    if (req.method === 'GET' && pathname === '/api/crm/state') {
+      const maybeAuth = authenticateRequest(req);
+      const isAdminRequester = maybeAuth.ok && maybeAuth.user?.role === 'admin';
+
+      const safeMessages = (state.chatMessages || []).map((m) =>
+        isAdminRequester ? m : { ...m, textRawArchive: undefined }
+      );
+      const safeCustomers = (state.crmCustomers || []).map((c) =>
+        isAdminRequester
+          ? { ...c, piiMasked: false }
+          : maskCustomerPii(c, Boolean(state.crmConfig.maskCompletedOrderPii))
+      );
+
+      const weeklyBroadcastCountByShop = {};
+      for (const sp of state.shopProfiles.values()) {
+        weeklyBroadcastCountByShop[sp.id] = getWeeklyBroadcastCount(sp.id);
+      }
+
+      return sendJson(res, 200, {
+        config: state.crmConfig,
+        chatSettings: Array.from(state.chatSettings.values()),
+        threads: state.chatThreads,
+        messages: safeMessages,
+        reviews: state.crmReviews,
+        qas: state.productQAs,
+        customers: safeCustomers,
+        broadcasts: state.crmBroadcasts,
+        weeklyBroadcastCountByShop,
+      });
+    }
+
+    // POST /api/crm/chat/messages — Real-time Chat message (Product Card, Voucher Card, Admin Anti-Leak Redaction & Shop Auto-Reply!)
+    if (req.method === 'POST' && pathname === '/api/crm/chat/messages') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      const body = await readBody(req);
+      const rawText = sanitizeText(body.text || '', 1500);
+      if (!rawText && !body.productCard && !body.voucherCard) {
+        return sendJson(res, 400, { code: 'EMPTY_MESSAGE', message: 'Vui lòng nhập nội dung tin nhắn hoặc chọn thẻ sản phẩm / voucher.' });
+      }
+
+      const txRes = await withTransactionLock(async () => {
+        const shopId = sanitizeText(body.shopId || 'shop-flagship', 60);
+        const shopObj = state.shopProfiles.get(shopId);
+        const shopName = shopObj?.shopName || sanitizeText(body.shopName || 'Petosory Flagship Store', 100);
+        const isShopSender = auth.user.role === 'shop_owner' || auth.user.role === 'admin';
+        const senderRole = isShopSender ? 'SHOP_OWNER' : 'CUSTOMER';
+        const customerEmail = isShopSender
+          ? sanitizeText(body.customerEmail || 'customer@petosory.vn', 120)
+          : auth.user.email;
+        const customerName = isShopSender
+          ? sanitizeText(body.customerName || 'Khách hàng', 80)
+          : auth.user.fullName || 'Khách hàng';
+
+        let thread = body.threadId
+          ? state.chatThreads.find((t) => t.id === body.threadId)
+          : state.chatThreads.find(
+              (t) =>
+                t.shopId === shopId &&
+                String(t.customerEmail || '').toLowerCase() === String(customerEmail).toLowerCase()
+            );
+
+        if (!thread) {
+          thread = {
+            id: `thr-${Date.now()}-${crypto.randomInt(10, 99)}`,
+            shopId,
+            shopName,
+            customerEmail,
+            customerName,
+            productContextId: body.productContextId || null,
+            productContextName: sanitizeText(body.productContextName || '', 140) || null,
+            lastMessage: '',
+            unreadByShop: 0,
+            filteredViolationsCount: 0,
+            updatedAt: formatNowVi(),
+          };
+          state.chatThreads = [thread, ...(state.chatThreads || [])];
+        }
+
+        // Apply Admin Anti-Leak Filter (phone, bank account, external links)
+        const redacted = redactChatSensitiveContent(rawText, state.crmConfig);
+        const nowText = formatNowVi();
+
+        let productCard = null;
+        if (body.productCard?.id) {
+          const dbP = state.products.get(body.productCard.id);
+          productCard = dbP
+            ? { id: dbP.id, name: dbP.name, price: dbP.price, image: dbP.image }
+            : {
+                id: sanitizeText(body.productCard.id, 60),
+                name: sanitizeText(body.productCard.name || '', 140),
+                price: Number(body.productCard.price) || 0,
+                image: sanitizeText(body.productCard.image || '', 400),
+              };
+        }
+
+        let voucherCard = null;
+        if (body.voucherCard?.code) {
+          voucherCard = {
+            code: sanitizeText(body.voucherCard.code, 32).toUpperCase(),
+            title: sanitizeText(body.voucherCard.title || 'Mã giảm giá ưu đãi', 120),
+            discountValue: Number(body.voucherCard.discountValue) || 0,
+          };
+        }
+
+        const msg = {
+          id: `msg-${Date.now()}-${crypto.randomInt(100, 999)}`,
+          threadId: thread.id,
+          shopId,
+          senderRole,
+          senderName: isShopSender ? shopName : customerName,
+          textSanitized:
+            redacted.sanitizedText ||
+            (productCard ? `Gửi thẻ sản phẩm gợi ý: ${productCard.name}` : `Gửi mã giảm giá ${voucherCard.code}`),
+          textRawArchive: rawText || (productCard ? `[ProductCard:${productCard.id}]` : `[VoucherCard:${voucherCard.code}]`),
+          wasFiltered: redacted.wasFiltered,
+          blockedTypes: redacted.blockedTypes,
+          productCard,
+          voucherCard,
+          createdAt: nowText,
+        };
+        state.chatMessages.push(msg);
+        await persistChatMessageToSupabase(msg);
+
+        thread.lastMessage = msg.textSanitized;
+        thread.updatedAt = nowText;
+        if (redacted.wasFiltered) {
+          thread.filteredViolationsCount = (Number(thread.filteredViolationsCount) || 0) + 1;
+        }
+        if (senderRole === 'CUSTOMER') {
+          thread.unreadByShop = (Number(thread.unreadByShop) || 0) + 1;
+        } else {
+          thread.unreadByShop = 0;
+        }
+
+        // Trigger Shop Off-Hours Auto-Reply automatically if customer messaged & Shop enabled Auto-reply
+        let autoReplyMsg = null;
+        const settings = state.chatSettings.get(shopId);
+        if (senderRole === 'CUSTOMER' && settings?.autoReplyEnabled && body.triggerAutoReply !== false) {
+          const alreadyAutoRepliedRecently = state.chatMessages
+            .filter((m) => m.threadId === thread.id)
+            .slice(-3)
+            .some((m) => m.senderRole === 'AUTO_REPLY');
+          if (!alreadyAutoRepliedRecently && settings.offHoursMessage) {
+            autoReplyMsg = {
+              id: `msg-auto-${Date.now()}-${crypto.randomInt(100, 999)}`,
+              threadId: thread.id,
+              shopId,
+              senderRole: 'AUTO_REPLY',
+              senderName: `${shopName} (Trả lời tự động)`,
+              textSanitized: settings.offHoursMessage,
+              textRawArchive: settings.offHoursMessage,
+              wasFiltered: false,
+              blockedTypes: [],
+              productCard: null,
+              voucherCard: null,
+              createdAt: nowText,
+            };
+            state.chatMessages.push(autoReplyMsg);
+            await persistChatMessageToSupabase(autoReplyMsg);
+          }
+        }
+
+        await persistChatThreadToSupabase(thread);
+        return {
+          status: 201,
+          body: {
+            thread,
+            message: { ...msg, textRawArchive: undefined },
+            autoReply: autoReplyMsg ? { ...autoReplyMsg, textRawArchive: undefined } : null,
+            wasFiltered: redacted.wasFiltered,
+            blockedTypes: redacted.blockedTypes,
+          },
+        };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // PUT /api/crm/chat/settings/:shopId — Shop updates Auto-reply & FAQ items
+    const chatSetMatch = pathname.match(/^\/api\/crm\/chat\/settings\/([^/]+)$/);
+    if (req.method === 'PUT' && chatSetMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (!isStaffOrAdminUser(auth.user)) {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Chủ Shop hoặc Admin mới cài đặt Auto-reply & FAQ.' });
+      }
+      const shopId = decodeURIComponent(chatSetMatch[1]);
+      const body = await readBody(req);
+      const saved = await withTransactionLock(async () => {
+        const shopObj = state.shopProfiles.get(shopId);
+        const prev = state.chatSettings.get(shopId) || SEED_CHAT_SETTINGS[0];
+        const next = {
+          shopId,
+          shopName: shopObj?.shopName || prev.shopName || 'Petosory Flagship Store',
+          autoReplyEnabled: body.autoReplyEnabled !== undefined ? Boolean(body.autoReplyEnabled) : prev.autoReplyEnabled,
+          workingHoursLabel: sanitizeText(body.workingHoursLabel || prev.workingHoursLabel || '08:00 - 21:00', 80),
+          offHoursMessage: sanitizeText(body.offHoursMessage || prev.offHoursMessage || '', 600),
+          faqItems: Array.isArray(body.faqItems)
+            ? body.faqItems
+                .filter((f) => f?.question && f?.answer)
+                .slice(0, 12)
+                .map((f, idx) => ({
+                  id: f.id || `faq-${Date.now()}-${idx}`,
+                  question: sanitizeText(f.question, 200),
+                  answer: sanitizeText(f.answer, 600),
+                }))
+            : prev.faqItems,
+        };
+        state.chatSettings.set(shopId, next);
+        await persistChatSettingsToSupabase(next);
+        return next;
+      });
+      return sendJson(res, 200, { settings: saved });
+    }
+
+    // POST /api/crm/reviews/:id/reply — Shop replies publicly to a customer review
+    const revReplyMatch = pathname.match(/^\/api\/crm\/reviews\/([^/]+)\/reply$/);
+    if (req.method === 'POST' && revReplyMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (!isStaffOrAdminUser(auth.user)) {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Chủ Shop hoặc Admin mới phản hồi đánh giá.' });
+      }
+      const revId = decodeURIComponent(revReplyMatch[1]);
+      const body = await readBody(req);
+      const reply = sanitizeText(body.shopReply || '', 800);
+      if (reply.length < 3) {
+        return sendJson(res, 400, { code: 'INVALID_REPLY', message: 'Vui lòng nhập nội dung phản hồi đánh giá.' });
+      }
+      const txRes = await withTransactionLock(async () => {
+        const target = state.crmReviews.find((r) => r.id === revId);
+        if (!target) return { status: 404, body: { code: 'NOT_FOUND', message: 'Không tìm thấy đánh giá.' } };
+        target.shopReply = reply;
+        target.shopRepliedAt = formatNowVi();
+        await persistCrmReviewToSupabase(target);
+        return { status: 200, body: { review: target } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // POST /api/crm/reviews/:id/report — Shop reports spam/abusive/competitor review to Admin
+    const revReportMatch = pathname.match(/^\/api\/crm\/reviews\/([^/]+)\/report$/);
+    if (req.method === 'POST' && revReportMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (!isStaffOrAdminUser(auth.user)) {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Chủ Shop hoặc Admin mới báo cáo đánh giá.' });
+      }
+      const revId = decodeURIComponent(revReportMatch[1]);
+      const body = await readBody(req);
+      const reason = sanitizeText(body.reason || 'Đánh giá rác / đối thủ chơi xấu', 300);
+      const txRes = await withTransactionLock(async () => {
+        const target = state.crmReviews.find((r) => r.id === revId);
+        if (!target) return { status: 404, body: { code: 'NOT_FOUND', message: 'Không tìm thấy đánh giá.' } };
+        target.moderationStatus = 'REPORTED';
+        target.reportReason = reason;
+        target.reportedBy = auth.user.fullName || 'Chủ Shop';
+        target.reportedAt = formatNowVi();
+        await persistCrmReviewToSupabase(target);
+        return { status: 200, body: { review: target } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // POST /api/admin/crm/reviews/:id/moderate — Admin decides KEEP or HIDE on reported review
+    const revModMatch = pathname.match(/^\/api\/admin\/crm\/reviews\/([^/]+)\/moderate$/);
+    if (req.method === 'POST' && revModMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ADMIN', message: 'Chỉ Quản trị viên mới được kiểm duyệt đánh giá bị báo cáo.' });
+      }
+      const revId = decodeURIComponent(revModMatch[1]);
+      const body = await readBody(req);
+      const decision = String(body.decision || '').toUpperCase() === 'HIDE' ? 'HIDE' : 'KEEP';
+      const txRes = await withTransactionLock(async () => {
+        const target = state.crmReviews.find((r) => r.id === revId);
+        if (!target) return { status: 404, body: { code: 'NOT_FOUND', message: 'Không tìm thấy đánh giá.' } };
+        target.moderationStatus = decision === 'HIDE' ? 'HIDDEN_BY_ADMIN' : 'KEPT_BY_ADMIN';
+        target.adminNote = sanitizeText(
+          body.adminNote ||
+            (decision === 'HIDE'
+              ? 'Đã ẩn/gỡ bỏ đánh giá do vi phạm chính sách cộng đồng (ngôn từ xúc phạm / spam điều hướng).'
+              : 'Đánh giá phản ánh trải nghiệm hợp lệ — giữ nguyên hiển thị.'),
+          300
+        );
+        target.moderatedBy = auth.user.fullName || 'Quản trị viên Petosory';
+        target.moderatedAt = formatNowVi();
+        await persistCrmReviewToSupabase(target);
+        return { status: 200, body: { review: target } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // POST /api/crm/qa — Customer asks public product Q&A
+    if (req.method === 'POST' && pathname === '/api/crm/qa') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      const body = await readBody(req);
+      const question = sanitizeText(body.question || '', 500);
+      if (question.length < 5) {
+        return sendJson(res, 400, { code: 'INVALID_QA', message: 'Vui lòng nhập câu hỏi rõ ràng (tối thiểu 5 ký tự).' });
+      }
+      const qa = await withTransactionLock(async () => {
+        const prod = state.products.get(body.productId);
+        const created = {
+          id: `qa-${Date.now()}-${crypto.randomInt(10, 99)}`,
+          productId: prod?.id || sanitizeText(body.productId || 'prod-1', 60),
+          productName: prod?.name || sanitizeText(body.productName || 'Sản phẩm Petosory', 160),
+          shopId: sanitizeText(body.shopId || 'shop-flagship', 60),
+          shopName: prod?.shopName || 'Petosory Flagship Store',
+          customerName: auth.user.fullName || 'Khách hàng',
+          customerEmail: auth.user.email,
+          question,
+          answer: null,
+          answeredBy: null,
+          answeredAt: null,
+          status: 'UNANSWERED',
+          createdAt: formatNowVi(),
+        };
+        state.productQAs = [created, ...(state.productQAs || [])];
+        await persistProductQaToSupabase(created);
+        return created;
+      });
+      return sendJson(res, 201, { qa });
+    }
+
+    // POST /api/crm/qa/:id/answer — Shop answers public product Q&A
+    const qaAnsMatch = pathname.match(/^\/api\/crm\/qa\/([^/]+)\/answer$/);
+    if (req.method === 'POST' && qaAnsMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (!isStaffOrAdminUser(auth.user)) {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Chủ Shop hoặc Admin mới trả lời Hỏi đáp công khai.' });
+      }
+      const qaId = decodeURIComponent(qaAnsMatch[1]);
+      const body = await readBody(req);
+      const answer = sanitizeText(body.answer || '', 800);
+      if (answer.length < 3) {
+        return sendJson(res, 400, { code: 'INVALID_ANSWER', message: 'Vui lòng nhập câu trả lời cho khách hàng.' });
+      }
+      const txRes = await withTransactionLock(async () => {
+        const target = state.productQAs.find((q) => q.id === qaId);
+        if (!target) return { status: 404, body: { code: 'NOT_FOUND', message: 'Không tìm thấy câu hỏi.' } };
+        target.answer = answer;
+        target.answeredBy = target.shopName || auth.user.fullName || 'Chủ Shop';
+        target.answeredAt = formatNowVi();
+        target.status = 'ANSWERED';
+        await persistProductQaToSupabase(target);
+        return { status: 200, body: { qa: target } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // POST /api/crm/broadcasts — Shop sends Chat Broadcast to a customer segment (enforces Admin weekly quota & anti-leak filter!)
+    if (req.method === 'POST' && pathname === '/api/crm/broadcasts') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (!isStaffOrAdminUser(auth.user)) {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Chủ Shop hoặc Admin mới được gửi Chat Broadcast.' });
+      }
+      const body = await readBody(req);
+      const shopId = sanitizeText(body.shopId || 'shop-flagship', 60);
+      const title = sanitizeText(body.title || '', 140);
+      const rawMsg = sanitizeText(body.message || '', 800);
+      if (title.length < 3 || rawMsg.length < 5) {
+        return sendJson(res, 400, { code: 'INVALID_BROADCAST', message: 'Vui lòng nhập tiêu đề và nội dung tin nhắn Broadcast.' });
+      }
+
+      const txRes = await withTransactionLock(async () => {
+        const maxPerWeek = Number(state.crmConfig.maxBroadcastsPerWeek) || 2;
+        const usedThisWeek = getWeeklyBroadcastCount(shopId);
+        if (usedThisWeek >= maxPerWeek) {
+          return {
+            status: 429,
+            body: {
+              code: 'BROADCAST_QUOTA_EXCEEDED',
+              message: `Shop đã đạt giới hạn chống spam của Admin (${usedThisWeek}/${maxPerWeek} tin Broadcast trong 7 ngày). Vui lòng chờ kỳ tuần sau!`,
+            },
+          };
+        }
+
+        const segId = sanitizeText(body.segmentId || 'ALL_BUYERS', 40);
+        const segObj = CRM_SEGMENTS.find((s) => s.id === segId) || CRM_SEGMENTS[0];
+        const recipients = (state.crmCustomers || []).filter(
+          (c) => c.shopId === shopId && (segId === 'ALL_BUYERS' || (c.segments || []).includes(segId))
+        );
+        const redacted = redactChatSensitiveContent(rawMsg, state.crmConfig);
+        const shopObj = state.shopProfiles.get(shopId);
+        const shopName = shopObj?.shopName || 'Petosory Flagship Store';
+        const nowText = formatNowVi();
+
+        const created = {
+          id: `bc-${Date.now()}-${crypto.randomInt(10, 99)}`,
+          shopId,
+          shopName,
+          segmentId: segObj.id,
+          segmentLabel: segObj.label,
+          recipientCount: recipients.length,
+          title,
+          messageSanitized: redacted.sanitizedText,
+          productCard: body.productCard || null,
+          voucherCard: body.voucherCard || null,
+          sentBy: auth.user.fullName || 'Chủ Shop',
+          createdAt: nowText,
+          sentTimestampMs: Date.now(),
+        };
+        state.crmBroadcasts = [created, ...(state.crmBroadcasts || [])];
+        await persistBroadcastToSupabase(created);
+
+        // Deliver broadcast message into matching customer chat threads so customers see it in chat
+        for (const rec of recipients) {
+          const thr = state.chatThreads.find(
+            (t) => t.shopId === shopId && String(t.customerEmail).toLowerCase() === String(rec.email).toLowerCase()
+          );
+          if (thr) {
+            const bMsg = {
+              id: `msg-bc-${Date.now()}-${crypto.randomInt(100, 999)}`,
+              threadId: thr.id,
+              shopId,
+              senderRole: 'BROADCAST',
+              senderName: `${shopName} (Ưu đãi CRM)`,
+              textSanitized: `[${title}] ${redacted.sanitizedText}`,
+              textRawArchive: `[${title}] ${rawMsg}`,
+              wasFiltered: redacted.wasFiltered,
+              blockedTypes: redacted.blockedTypes,
+              productCard: created.productCard,
+              voucherCard: created.voucherCard,
+              createdAt: nowText,
+            };
+            state.chatMessages.push(bMsg);
+            thr.lastMessage = bMsg.textSanitized;
+            thr.updatedAt = nowText;
+            await persistChatMessageToSupabase(bMsg);
+            await persistChatThreadToSupabase(thr);
+          }
+        }
+
+        return {
+          status: 201,
+          body: {
+            broadcast: created,
+            usedThisWeek: usedThisWeek + 1,
+            maxPerWeek,
+          },
+        };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // PUT /api/admin/crm/config — Admin configures anti-leak chat filters, PII masking & weekly broadcast spam limit
+    if (req.method === 'PUT' && pathname === '/api/admin/crm/config') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ADMIN', message: 'Chỉ Quản trị viên mới được sửa cấu hình bảo mật & CRM.' });
+      }
+      const body = await readBody(req);
+      const updated = await withTransactionLock(async () => {
+        if (body.blockPhoneNumbers !== undefined) state.crmConfig.blockPhoneNumbers = Boolean(body.blockPhoneNumbers);
+        if (body.blockBankAccounts !== undefined) state.crmConfig.blockBankAccounts = Boolean(body.blockBankAccounts);
+        if (body.blockExternalLinks !== undefined) state.crmConfig.blockExternalLinks = Boolean(body.blockExternalLinks);
+        if (body.maskCompletedOrderPii !== undefined) state.crmConfig.maskCompletedOrderPii = Boolean(body.maskCompletedOrderPii);
+        if (body.maxBroadcastsPerWeek !== undefined) {
+          state.crmConfig.maxBroadcastsPerWeek = Math.max(1, Math.min(10, Number(body.maxBroadcastsPerWeek) || 2));
+        }
+        await persistCrmConfigToSupabase(state.crmConfig);
+        return state.crmConfig;
+      });
+      return sendJson(res, 200, { config: updated });
+    }
+
+    // ==================== FEATURE #7: ANALYTICS, SHOP HEALTH, PENALTY TIERS, APPEALS & TICKETS ====================
+
+    const buildShopHealthMap = () => {
+      const allOrders = Array.from(state.orders.values());
+      const result = {};
+      const shops = Array.from(state.shopProfiles.values());
+      if (shops.length === 0) {
+        result['shop-flagship'] = evaluateShopHealth({
+          shopId: 'shop-flagship',
+          shopName: 'Petosory Flagship Store',
+          orders: allOrders,
+          crmThreads: state.chatThreads || [],
+          crmMessages: state.chatMessages || [],
+          penalties: state.healthPenalties || [],
+          config: state.complianceConfig,
+        });
+      } else {
+        shops.forEach((sp) => {
+          result[sp.id] = evaluateShopHealth({
+            shopId: sp.id,
+            shopName: sp.shopName,
+            orders: allOrders,
+            crmThreads: state.chatThreads || [],
+            crmMessages: state.chatMessages || [],
+            penalties: state.healthPenalties || [],
+            config: state.complianceConfig,
+          });
+        });
+      }
+      return result;
+    };
+
+    // GET /api/compliance/state — Full Analytics, Shop Health, Penalties, Appeals, Tickets & Market Trends snapshot
+    if (req.method === 'GET' && pathname === '/api/compliance/state') {
+      const shopHealthByShop = buildShopHealthMap();
+      const removedProducts = Array.from(state.products.values()).filter(
+        (p) => !p.isDeleted && (p.isHidden || p.moderationStatus === 'VIOLATION')
+      );
+      return sendJson(res, 200, {
+        config: state.complianceConfig,
+        memberships: Array.from(state.insightsMemberships.values()),
+        penalties: state.healthPenalties || [],
+        appeals: state.complianceAppeals || [],
+        tickets: state.supportTickets || [],
+        marketTrends: state.marketTrends || [],
+        shopHealthByShop,
+        removedProducts,
+      });
+    }
+
+    // POST /api/compliance/membership/upgrade — Shop upgrades to PRO_TRENDS OR Admin grants/revokes tier
+    if (req.method === 'POST' && pathname === '/api/compliance/membership/upgrade') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (!isStaffOrAdminUser(auth.user)) {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Chủ Shop hoặc Admin mới được quản lý gói Xu hướng Thị trường.' });
+      }
+      const body = await readBody(req);
+      const shopId = sanitizeText(body.shopId || 'shop-flagship', 60);
+      const requestedTier = String(body.tier || 'PRO_TRENDS').toUpperCase() === 'FREE' ? 'FREE' : 'PRO_TRENDS';
+      if (requestedTier === 'FREE' && auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ADMIN', message: 'Chỉ Admin mới được thu hồi gói thành viên.' });
+      }
+      const updated = await withTransactionLock(async () => {
+        const shopObj = state.shopProfiles.get(shopId);
+        const shopName = shopObj?.shopName || 'Petosory Flagship Store';
+        const fee = Number(state.complianceConfig.proTrendsMonthlyFee) || 499000;
+        const expires = new Date(Date.now() + 30 * 24 * 3600 * 1000);
+        const expiresLabel = `${String(expires.getDate()).padStart(2, '0')}/${String(expires.getMonth() + 1).padStart(2, '0')}/${expires.getFullYear()}`;
+        const rec = {
+          shopId,
+          shopName,
+          tier: requestedTier,
+          monthlyFee: fee,
+          unlockedBy: requestedTier === 'PRO_TRENDS' ? (auth.user.fullName || auth.user.role) : null,
+          activatedAt: requestedTier === 'PRO_TRENDS' ? formatNowVi() : null,
+          expiresAt: requestedTier === 'PRO_TRENDS' ? expiresLabel : null,
+        };
+        state.insightsMemberships.set(shopId, rec);
+        await persistInsightsMembershipToSupabase(rec);
+        return rec;
+      });
+      return sendJson(res, 200, { membership: updated });
+    }
+
+    // PUT /api/admin/compliance/config — Admin configures health benchmarks, 5-tier thresholds & ticket SLA
+    if (req.method === 'PUT' && pathname === '/api/admin/compliance/config') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ADMIN', message: 'Chỉ Quản trị viên mới được chỉnh luật Sức khỏe Gian hàng & SLA.' });
+      }
+      const body = await readBody(req);
+      const updated = await withTransactionLock(async () => {
+        const cfg = state.complianceConfig;
+        if (body.maxLateShipmentRate !== undefined) cfg.maxLateShipmentRate = Math.max(0.5, Number(body.maxLateShipmentRate) || 5);
+        if (body.maxShopCancelRate !== undefined) cfg.maxShopCancelRate = Math.max(0.5, Number(body.maxShopCancelRate) || 3);
+        if (body.maxReturnRefundRate !== undefined) cfg.maxReturnRefundRate = Math.max(0.5, Number(body.maxReturnRefundRate) || 4);
+        if (body.minChatResponseRate !== undefined) cfg.minChatResponseRate = Math.min(100, Math.max(50, Number(body.minChatResponseRate) || 85));
+        if (body.proTrendsMonthlyFee !== undefined) cfg.proTrendsMonthlyFee = Math.max(50000, Number(body.proTrendsMonthlyFee) || 499000);
+        if (body.tierThresholds && typeof body.tierThresholds === 'object') {
+          const t = body.tierThresholds;
+          cfg.tierThresholds = {
+            tier1: Math.max(1, Number(t.tier1) || 3),
+            tier2: Math.max(2, Number(t.tier2) || 6),
+            tier3: Math.max(3, Number(t.tier3) || 9),
+            tier4: Math.max(4, Number(t.tier4) || 12),
+            tier5: Math.max(5, Number(t.tier5) || 15),
+          };
+        }
+        if (body.ticketSlaHours && typeof body.ticketSlaHours === 'object') {
+          const s = body.ticketSlaHours;
+          cfg.ticketSlaHours = {
+            URGENT: Math.max(1, Number(s.URGENT) || 2),
+            HIGH: Math.max(1, Number(s.HIGH) || 4),
+            MEDIUM: Math.max(2, Number(s.MEDIUM) || 12),
+            LOW: Math.max(4, Number(s.LOW) || 24),
+          };
+        }
+        await persistComplianceConfigToSupabase(cfg);
+        return cfg;
+      });
+      return sendJson(res, 200, { config: updated, shopHealthByShop: buildShopHealthMap() });
+    }
+
+    // POST /api/admin/compliance/penalties — Admin issues operational/policy penalty points (recomputes tier immediately!)
+    if (req.method === 'POST' && pathname === '/api/admin/compliance/penalties') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ADMIN', message: 'Chỉ Quản trị viên mới được ghi nhận điểm phạt gian hàng.' });
+      }
+      const body = await readBody(req);
+      const shopId = sanitizeText(body.shopId || 'shop-flagship', 60);
+      const points = Math.max(1, Math.min(15, Math.floor(Number(body.points) || 2)));
+      const reason = sanitizeText(body.reason || '', 300);
+      if (reason.length < 5) {
+        return sendJson(res, 400, { code: 'INVALID_PENALTY', message: 'Vui lòng nhập lý do chấm điểm phạt (tối thiểu 5 ký tự).' });
+      }
+      const resObj = await withTransactionLock(async () => {
+        const shopObj = state.shopProfiles.get(shopId);
+        const shopName = shopObj?.shopName || 'Petosory Flagship Store';
+        const pen = {
+          id: `pen-${Date.now()}-${crypto.randomInt(10, 99)}`,
+          shopId,
+          shopName,
+          category: sanitizeText(body.category || 'POLICY_VIOLATION', 40),
+          points,
+          reason,
+          relatedOrderId: sanitizeText(body.relatedOrderId || '', 60) || null,
+          relatedProductId: sanitizeText(body.relatedProductId || '', 60) || null,
+          status: 'ACTIVE',
+          issuedBy: auth.user.fullName || 'Quản trị viên Petosory',
+          createdAt: formatNowVi(),
+        };
+        state.healthPenalties = [pen, ...(state.healthPenalties || [])];
+        await persistHealthPenaltyToSupabase(pen);
+
+        const healthMap = buildShopHealthMap();
+        const myHealth = healthMap[shopId];
+        // Tier 5 auto-suspends shop profile
+        if (myHealth?.restrictions?.permanentlyClosed && shopObj) {
+          shopObj.kyc = { ...(shopObj.kyc || {}), status: 'SUSPENDED' };
+          await persistShopProfileToSupabase(shopObj);
+        }
+        return { penalty: pen, shopHealth: myHealth };
+      });
+      return sendJson(res, 201, resObj);
+    }
+
+    // POST /api/compliance/appeals — Shop submits Appeal (PENALTY_APPEAL or PRODUCT_REMOVAL_APPEAL) with evidence
+    if (req.method === 'POST' && pathname === '/api/compliance/appeals') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (!isStaffOrAdminUser(auth.user)) {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Chủ Shop mới được gửi đơn kháng nghị.' });
+      }
+      const body = await readBody(req);
+      const appealType =
+        body.appealType === 'PRODUCT_REMOVAL_APPEAL' ? 'PRODUCT_REMOVAL_APPEAL' : 'PENALTY_APPEAL';
+      const reason = sanitizeText(body.reason || '', 600);
+      const evidenceSummary = sanitizeText(body.evidenceSummary || '', 500);
+      const evidenceUrl = sanitizeText(body.evidenceUrl || '', 400);
+      if (reason.length < 8) {
+        return sendJson(res, 400, { code: 'INVALID_APPEAL', message: 'Vui lòng mô tả rõ lý do kháng nghị (tối thiểu 8 ký tự).' });
+      }
+
+      const txRes = await withTransactionLock(async () => {
+        const shopId = sanitizeText(body.shopId || 'shop-flagship', 60);
+        const shopObj = state.shopProfiles.get(shopId);
+        const shopName = shopObj?.shopName || 'Petosory Flagship Store';
+
+        let penaltyId = null;
+        let productId = null;
+        let productName = null;
+
+        if (appealType === 'PENALTY_APPEAL') {
+          const pen = (state.healthPenalties || []).find((p) => p.id === body.penaltyId);
+          if (!pen) return { status: 404, body: { code: 'PENALTY_NOT_FOUND', message: 'Không tìm thấy khoản điểm phạt cần kháng nghị.' } };
+          if (pen.status === 'REMOVED_BY_APPEAL') {
+            return { status: 400, body: { code: 'ALREADY_REMOVED', message: 'Khoản phạt này đã được gỡ trước đó.' } };
+          }
+          penaltyId = pen.id;
+          pen.status = 'APPEALED';
+          await persistHealthPenaltyToSupabase(pen);
+        } else {
+          const prod = state.products.get(body.productId);
+          if (!prod) return { status: 404, body: { code: 'PRODUCT_NOT_FOUND', message: 'Không tìm thấy sản phẩm bị gỡ để kháng nghị.' } };
+          productId = prod.id;
+          productName = prod.name;
+        }
+
+        const appeal = {
+          id: `apl-${Date.now()}-${crypto.randomInt(10, 99)}`,
+          shopId,
+          shopName,
+          appealType,
+          penaltyId,
+          productId,
+          productName,
+          reason,
+          evidenceSummary: evidenceSummary || 'Đính kèm biên bản bàn giao / chứng từ xác minh từ Shop.',
+          evidenceUrl,
+          status: 'PENDING',
+          adminDecisionNote: null,
+          reviewedBy: null,
+          reviewedAt: null,
+          createdAt: formatNowVi(),
+        };
+        state.complianceAppeals = [appeal, ...(state.complianceAppeals || [])];
+        await persistComplianceAppealToSupabase(appeal);
+        return { status: 201, body: { appeal } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // POST /api/admin/compliance/appeals/:id/resolve — Admin approves (removes penalty OR restores product!) or rejects Appeal
+    const aplResMatch = pathname.match(/^\/api\/admin\/compliance\/appeals\/([^/]+)\/resolve$/);
+    if (req.method === 'POST' && aplResMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ADMIN', message: 'Chỉ Quản trị viên mới được duyệt đơn kháng nghị.' });
+      }
+      const appealId = decodeURIComponent(aplResMatch[1]);
+      const body = await readBody(req);
+      const decision = String(body.decision || '').toUpperCase() === 'REJECT' ? 'REJECT' : 'APPROVE';
+
+      const txRes = await withTransactionLock(async () => {
+        const appeal = (state.complianceAppeals || []).find((a) => a.id === appealId);
+        if (!appeal) return { status: 404, body: { code: 'NOT_FOUND', message: 'Không tìm thấy đơn kháng nghị.' } };
+
+        appeal.status = decision === 'APPROVE' ? 'APPROVED' : 'REJECTED';
+        appeal.adminDecisionNote = sanitizeText(
+          body.adminDecisionNote ||
+            (decision === 'APPROVE'
+              ? 'Đã xác minh bằng chứng hợp lệ — chấp thuận kháng nghị.'
+              : 'Bằng chứng chưa đủ cơ sở để gỡ phạt / khôi phục.'),
+          400
+        );
+        appeal.reviewedBy = auth.user.fullName || 'Quản trị viên Petosory';
+        appeal.reviewedAt = formatNowVi();
+        await persistComplianceAppealToSupabase(appeal);
+
+        let restoredProduct = null;
+        if (appeal.appealType === 'PENALTY_APPEAL' && appeal.penaltyId) {
+          const pen = (state.healthPenalties || []).find((p) => p.id === appeal.penaltyId);
+          if (pen) {
+            pen.status = decision === 'APPROVE' ? 'REMOVED_BY_APPEAL' : 'ACTIVE';
+            await persistHealthPenaltyToSupabase(pen);
+          }
+        } else if (
+          decision === 'APPROVE' &&
+          appeal.appealType === 'PRODUCT_REMOVAL_APPEAL' &&
+          appeal.productId
+        ) {
+          const prod = state.products.get(appeal.productId);
+          if (prod) {
+            prod.isHidden = false;
+            prod.moderationStatus = 'APPROVED';
+            prod.violationReason = null;
+            prod.moderatedAt = formatNowVi();
+            await persistProductToSupabase(prod);
+            restoredProduct = prod;
+          }
+        }
+
+        return {
+          status: 200,
+          body: {
+            appeal,
+            restoredProduct,
+            shopHealthByShop: buildShopHealthMap(),
+          },
+        };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // POST /api/compliance/tickets — Shop creates Partner Support Ticket with SLA priority
+    if (req.method === 'POST' && pathname === '/api/compliance/tickets') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (!isStaffOrAdminUser(auth.user)) {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Chủ Shop hoặc nhân viên gian hàng mới được tạo Ticket đối tác.' });
+      }
+      const body = await readBody(req);
+      const subject = sanitizeText(body.subject || '', 160);
+      const description = sanitizeText(body.description || '', 1000);
+      if (subject.length < 5 || description.length < 8) {
+        return sendJson(res, 400, { code: 'INVALID_TICKET', message: 'Vui lòng nhập tiêu đề và mô tả sự cố chi tiết.' });
+      }
+
+      const ticket = await withTransactionLock(async () => {
+        const shopId = sanitizeText(body.shopId || 'shop-flagship', 60);
+        const shopObj = state.shopProfiles.get(shopId);
+        const shopName = shopObj?.shopName || 'Petosory Flagship Store';
+        const priority = ['URGENT', 'HIGH', 'MEDIUM', 'LOW'].includes(body.priority)
+          ? body.priority
+          : 'MEDIUM';
+        const slaHours = Number(state.complianceConfig.ticketSlaHours?.[priority]) || 12;
+        const nowText = formatNowVi();
+        const created = {
+          id: `tkt-${Date.now()}-${crypto.randomInt(10, 99)}`,
+          shopId,
+          shopName,
+          category: sanitizeText(body.category || 'TECHNICAL', 40),
+          priority,
+          subject,
+          description,
+          status: 'OPEN',
+          slaHours,
+          slaDeadlineIso: new Date(Date.now() + slaHours * 3600 * 1000).toISOString(),
+          replies: [],
+          createdBy: auth.user.fullName || shopName,
+          createdAt: nowText,
+          updatedAt: nowText,
+        };
+        state.supportTickets = [created, ...(state.supportTickets || [])];
+        await persistSupportTicketToSupabase(created);
+        return created;
+      });
+      return sendJson(res, 201, { ticket });
+    }
+
+    // POST /api/compliance/tickets/:id/reply — Shop or Admin replies to Support Ticket; Admin can update status
+    const tktRepMatch = pathname.match(/^\/api\/compliance\/tickets\/([^/]+)\/reply$/);
+    if (req.method === 'POST' && tktRepMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (!isStaffOrAdminUser(auth.user)) {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Không có quyền phản hồi Ticket đối tác.' });
+      }
+      const ticketId = decodeURIComponent(tktRepMatch[1]);
+      const body = await readBody(req);
+      const message = sanitizeText(body.message || '', 800);
+      const nextStatus = ['OPEN', 'IN_PROGRESS', 'RESOLVED', 'CLOSED'].includes(body.status)
+        ? body.status
+        : null;
+      if (!message && !nextStatus) {
+        return sendJson(res, 400, { code: 'EMPTY_REPLY', message: 'Vui lòng nhập nội dung phản hồi hoặc cập nhật trạng thái.' });
+      }
+
+      const txRes = await withTransactionLock(async () => {
+        const ticket = (state.supportTickets || []).find((t) => t.id === ticketId);
+        if (!ticket) return { status: 404, body: { code: 'NOT_FOUND', message: 'Không tìm thấy Ticket hỗ trợ.' } };
+        const nowText = formatNowVi();
+        if (message) {
+          ticket.replies = [
+            ...(ticket.replies || []),
+            {
+              id: `rep-${Date.now()}-${crypto.randomInt(10, 99)}`,
+              senderRole: auth.user.role === 'admin' ? 'ADMIN' : 'SHOP_OWNER',
+              senderName:
+                auth.user.role === 'admin'
+                  ? auth.user.fullName || 'Đội Hỗ trợ Đối tác Petosory'
+                  : ticket.shopName,
+              message,
+              createdAt: nowText,
+            },
+          ];
+        }
+        if (nextStatus && auth.user.role === 'admin') {
+          ticket.status = nextStatus;
+        } else if (auth.user.role === 'admin' && ticket.status === 'OPEN') {
+          ticket.status = 'IN_PROGRESS';
+        }
+        ticket.updatedAt = nowText;
+        await persistSupportTicketToSupabase(ticket);
+        return { status: 200, body: { ticket } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // POST /api/admin/compliance/market-trends — Admin adds a hot Market Trend keyword for Pro Shops
+    if (req.method === 'POST' && pathname === '/api/admin/compliance/market-trends') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ADMIN', message: 'Chỉ Quản trị viên mới được xuất bản dữ liệu xu hướng thị trường.' });
+      }
+      const body = await readBody(req);
+      const keyword = sanitizeText(body.keyword || '', 120);
+      if (keyword.length < 3) {
+        return sendJson(res, 400, { code: 'INVALID_TREND', message: 'Vui lòng nhập từ khóa xu hướng hợp lệ.' });
+      }
+      const trend = await withTransactionLock(async () => {
+        const created = {
+          id: `trd-${Date.now()}-${crypto.randomInt(10, 99)}`,
+          keyword,
+          category: sanitizeText(body.category || 'Thức ăn & Phụ kiện', 80),
+          searchVolume30d: Math.max(100, Math.floor(Number(body.searchVolume30d) || 5000)),
+          growthPct: Number((Number(body.growthPct) || 25).toFixed(1)),
+          avgPrice: Math.max(10000, Math.floor(Number(body.avgPrice) || 190000)),
+          competitionLevel: ['LOW', 'MEDIUM', 'HIGH'].includes(body.competitionLevel)
+            ? body.competitionLevel
+            : 'MEDIUM',
+          demandTag: sanitizeText(body.demandTag || 'Xu hướng mới nổi từ Admin', 120),
+          updatedAt: formatNowVi().slice(0, 10),
+        };
+        state.marketTrends = [created, ...(state.marketTrends || [])];
+        await persistMarketTrendToSupabase(created);
+        return created;
+      });
+      return sendJson(res, 201, { trend });
+    }
+
+    // ==================== FEATURE #8: PET SHOP ECOSYSTEM SERVICES (SPA, GROOMING, HOTEL, VET) ====================
+
+    // GET /api/shop-services/state — Full snapshot of facilities, weight-priced services, open slots, bookings & settlement
+    if (req.method === 'GET' && pathname === '/api/shop-services/state') {
+      const bookings = state.serviceBookings || [];
+      const settlementSummaryByShop = {};
+      const shopIds = new Set([
+        ...Array.from(state.shopProfiles.keys()),
+        ...Array.from(state.serviceFacilities.keys()),
+      ]);
+      shopIds.forEach((sid) => {
+        settlementSummaryByShop[sid] = buildShopServiceSettlementSummary(
+          bookings.filter((b) => b.shopId === sid)
+        );
+      });
+      return sendJson(res, 200, {
+        config: state.serviceGovConfig,
+        facilities: Array.from(state.serviceFacilities.values()),
+        services: state.servicePackages || [],
+        slots: state.serviceTimeSlots || [],
+        bookings,
+        settlementSummaryByShop,
+        platformSettlementSummary: buildShopServiceSettlementSummary(bookings),
+      });
+    }
+
+    // PUT /api/shop-services/facility/:shopId — Shop Owner submits/updates facility dossier & certificates for Admin review
+    const facPutMatch = pathname.match(/^\/api\/shop-services\/facility\/([^/]+)$/);
+    if (req.method === 'PUT' && facPutMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (!isStaffOrAdminUser(auth.user)) {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Chủ Shop hoặc Admin mới được cập nhật hồ sơ cơ sở vật chất.' });
+      }
+      const shopId = decodeURIComponent(facPutMatch[1]);
+      const body = await readBody(req);
+      const updated = await withTransactionLock(async () => {
+        const prev = state.serviceFacilities.get(shopId) || {};
+        const shopObj = state.shopProfiles.get(shopId);
+        const rec = {
+          shopId,
+          shopName: shopObj?.shopName || prev.shopName || 'Petosory Flagship Store',
+          address: sanitizeText(body.address || prev.address || 'Hà Nội', 240),
+          areaSqm: Math.max(10, Number(body.areaSqm) || prev.areaSqm || 60),
+          serviceTypes:
+            Array.isArray(body.serviceTypes) && body.serviceTypes.length > 0
+              ? body.serviceTypes
+              : prev.serviceTypes || ['SPA_GROOMING'],
+          groomingCertNo: sanitizeText(body.groomingCertNo ?? prev.groomingCertNo ?? '', 80),
+          vetLicenseNo: sanitizeText(body.vetLicenseNo ?? prev.vetLicenseNo ?? '', 80),
+          hygieneNotes: sanitizeText(body.hygieneNotes ?? prev.hygieneNotes ?? '', 500),
+          facilityPhotos: Array.isArray(body.facilityPhotos)
+            ? body.facilityPhotos.slice(0, 6)
+            : prev.facilityPhotos || [],
+          approvalStatus: auth.user.role === 'admin' ? (prev.approvalStatus || 'APPROVED') : 'PENDING_REVIEW',
+          adminNote: auth.user.role === 'admin' ? prev.adminNote || null : null,
+          reviewedBy: auth.user.role === 'admin' ? prev.reviewedBy || null : null,
+          reviewedAt: auth.user.role === 'admin' ? prev.reviewedAt || null : null,
+        };
+        state.serviceFacilities.set(shopId, rec);
+        await persistServiceFacilityToSupabase(rec);
+        return rec;
+      });
+      return sendJson(res, 200, { facility: updated });
+    }
+
+    // POST /api/admin/shop-services/facility/:shopId/review — Admin approves or rejects facility & certificates
+    const facRevMatch = pathname.match(/^\/api\/admin\/shop-services\/facility\/([^/]+)\/review$/);
+    if (req.method === 'POST' && facRevMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ADMIN', message: 'Chỉ Quản trị viên mới được duyệt hồ sơ cơ sở dịch vụ.' });
+      }
+      const shopId = decodeURIComponent(facRevMatch[1]);
+      const body = await readBody(req);
+      const decision = String(body.decision || '').toUpperCase() === 'REJECT' ? 'REJECT' : 'APPROVE';
+      const txRes = await withTransactionLock(async () => {
+        const fac = state.serviceFacilities.get(shopId);
+        if (!fac) return { status: 404, body: { code: 'NOT_FOUND', message: 'Không tìm thấy hồ sơ cơ sở dịch vụ của Shop.' } };
+        fac.approvalStatus = decision === 'APPROVE' ? 'APPROVED' : 'REJECTED';
+        fac.adminNote = sanitizeText(
+          body.adminNote ||
+            (decision === 'APPROVE'
+              ? 'Cơ sở vật chất & chứng chỉ hành nghề đạt chuẩn Petosory — đã cấp quyền mở nhận lịch hẹn.'
+              : 'Hồ sơ cơ sở vật chất chưa đủ chứng chỉ vệ sinh/thú y — vui lòng bổ sung.'),
+          360
+        );
+        fac.reviewedBy = auth.user.fullName || 'Quản trị viên Petosory';
+        fac.reviewedAt = formatNowVi();
+        await persistServiceFacilityToSupabase(fac);
+        return { status: 200, body: { facility: fac } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // POST /api/shop-services/packages — Shop Owner creates service package with weight-based pricing tiers
+    if (req.method === 'POST' && pathname === '/api/shop-services/packages') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (!isStaffOrAdminUser(auth.user)) {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Chủ Shop mới được tạo gói dịch vụ.' });
+      }
+      const body = await readBody(req);
+      const name = sanitizeText(body.name || '', 160);
+      if (name.length < 4) {
+        return sendJson(res, 400, { code: 'INVALID_SERVICE', message: 'Vui lòng nhập tên gói dịch vụ (tối thiểu 4 ký tự).' });
+      }
+      const created = await withTransactionLock(async () => {
+        const shopId = sanitizeText(body.shopId || 'shop-flagship', 60);
+        const shopObj = state.shopProfiles.get(shopId);
+        const category = ['SPA_GROOMING', 'PET_HOTEL', 'VET_CLINIC'].includes(body.category)
+          ? body.category
+          : 'SPA_GROOMING';
+        const rawTiers =
+          Array.isArray(body.weightPricing) && body.weightPricing.length > 0
+            ? body.weightPricing
+            : DEFAULT_WEIGHT_TIERS;
+        const weightPricing = rawTiers.map((t, idx) => ({
+          id: sanitizeText(t.id || `w${idx + 1}`, 20),
+          label: sanitizeText(t.label || `Nấc ${idx + 1}`, 40),
+          minKg: Number(t.minKg) || 0,
+          maxKg: Number(t.maxKg) || 99,
+          price: Math.max(10000, Math.round(Number(t.price) || 200000)),
+        }));
+        const pkg = {
+          id: `ssvc-${Date.now()}-${crypto.randomInt(10, 99)}`,
+          shopId,
+          shopName: shopObj?.shopName || 'Petosory Flagship Store',
+          category,
+          name,
+          description: sanitizeText(body.description || '', 500),
+          durationMinutes: Math.max(15, Number(body.durationMinutes) || (category === 'PET_HOTEL' ? 1440 : 60)),
+          unitLabel: category === 'PET_HOTEL' ? 'đêm' : 'lần',
+          weightPricing,
+          isActive: true,
+          createdAt: formatNowVi(),
+        };
+        state.servicePackages = [pkg, ...(state.servicePackages || [])];
+        await persistServicePackageToSupabase(pkg);
+        return pkg;
+      });
+      return sendJson(res, 201, { service: created });
+    }
+
+    // POST /api/shop-services/slots — Shop Owner opens a new time slot or toggles OPEN/CLOSED
+    if (req.method === 'POST' && pathname === '/api/shop-services/slots') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (!isStaffOrAdminUser(auth.user)) {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Chủ Shop mới được quản lý khung giờ trống.' });
+      }
+      const body = await readBody(req);
+      const txRes = await withTransactionLock(async () => {
+        if (body.slotId && body.status) {
+          const existing = (state.serviceTimeSlots || []).find((s) => s.id === body.slotId);
+          if (!existing) return { status: 404, body: { code: 'SLOT_NOT_FOUND', message: 'Không tìm thấy khung giờ.' } };
+          existing.status = body.status === 'CLOSED' ? 'CLOSED' : existing.bookedCount >= existing.capacity ? 'FULL' : 'OPEN';
+          await persistServiceSlotToSupabase(existing);
+          return { status: 200, body: { slot: existing } };
+        }
+        const shopId = sanitizeText(body.shopId || 'shop-flagship', 60);
+        const slotDate = sanitizeText(body.slotDate || '', 20);
+        const startTime = sanitizeText(body.startTime || '', 10);
+        const endTime = sanitizeText(body.endTime || '', 10);
+        if (!slotDate || !startTime || !endTime) {
+          return { status: 400, body: { code: 'INVALID_SLOT', message: 'Vui lòng chọn ngày, giờ bắt đầu và giờ kết thúc.' } };
+        }
+        const slot = {
+          id: `slot-${Date.now()}-${crypto.randomInt(10, 99)}`,
+          shopId,
+          slotDate,
+          startTime,
+          endTime,
+          capacity: Math.max(1, Math.min(20, Math.floor(Number(body.capacity) || 2))),
+          bookedCount: 0,
+          status: 'OPEN',
+        };
+        state.serviceTimeSlots = [slot, ...(state.serviceTimeSlots || [])];
+        await persistServiceSlotToSupabase(slot);
+        return { status: 201, body: { slot } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // POST /api/shop-services/bookings — Customer books approved shop service with weight-based pricing & platform deposit
+    if (req.method === 'POST' && pathname === '/api/shop-services/bookings') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      const body = await readBody(req);
+      const txRes = await withTransactionLock(async () => {
+        const service = (state.servicePackages || []).find((s) => s.id === body.serviceId);
+        if (!service) return { status: 404, body: { code: 'SERVICE_NOT_FOUND', message: 'Không tìm thấy gói dịch vụ.' } };
+
+        const fac = state.serviceFacilities.get(service.shopId);
+        if (!fac || fac.approvalStatus !== 'APPROVED') {
+          return {
+            status: 403,
+            body: {
+              code: 'FACILITY_NOT_APPROVED',
+              message: 'Cơ sở dịch vụ của Shop chưa được Admin phê duyệt cơ sở vật chất & chứng chỉ nên chưa thể nhận đặt lịch!',
+            },
+          };
+        }
+
+        const slot = (state.serviceTimeSlots || []).find((sl) => sl.id === body.slotId && sl.shopId === service.shopId);
+        if (!slot) return { status: 404, body: { code: 'SLOT_NOT_FOUND', message: 'Không tìm thấy khung giờ đã chọn.' } };
+        if (slot.status !== 'OPEN' || slot.bookedCount >= slot.capacity) {
+          return { status: 409, body: { code: 'SLOT_FULL', message: 'Khung giờ này đã kín chỗ hoặc tạm đóng. Vui lòng chọn khung giờ khác!' } };
+        }
+
+        const petName = sanitizeText(body.petName || '', 60);
+        if (petName.length < 1) {
+          return { status: 400, body: { code: 'INVALID_PET', message: 'Vui lòng nhập tên thú cưng.' } };
+        }
+
+        const petWeightKg = Math.max(0.5, Number(body.petWeightKg) || 5);
+        const qty = Math.max(1, Math.min(30, Math.floor(Number(body.qty) || 1)));
+        const tierPrice = resolveWeightTierPrice(service, petWeightKg);
+        const totalPrice = tierPrice.unitPrice * qty;
+        const fin = calculateServiceBookingFinance({
+          totalPrice,
+          category: service.category,
+          config: state.serviceGovConfig,
+        });
+
+        const seq = String((state.serviceBookings || []).length + 1).padStart(4, '0');
+        const nowText = formatNowVi();
+        const booking = {
+          id: `SSB-${seq}`,
+          shopId: service.shopId,
+          shopName: service.shopName,
+          serviceId: service.id,
+          serviceName: service.name,
+          serviceCategory: service.category,
+          slotId: slot.id,
+          slotDate: slot.slotDate,
+          slotTime: `${slot.startTime} - ${slot.endTime}`,
+          customerEmail: auth.user.email,
+          customerName: sanitizeText(body.customerName || auth.user.fullName || 'Khách hàng', 80),
+          customerPhone: sanitizeText(body.customerPhone || auth.user.phone || '0912345678', 24),
+          petName,
+          petSpecies: sanitizeText(body.petSpecies || 'Chó', 30),
+          petWeightKg,
+          weightTierLabel: tierPrice.label,
+          qty,
+          totalPrice,
+          depositPercent: fin.depositPercent,
+          depositAmount: fin.depositAmount,
+          depositStatus: 'PAID_HELD_BY_PLATFORM', // Sàn giữ cọc chống khách bom lịch
+          commissionPercent: fin.commissionPercent,
+          commissionAmount: fin.commissionAmount,
+          shopNetPayout: fin.shopNetPayout,
+          status: 'PENDING_CONFIRM',
+          rescheduleHistory: [],
+          notes: sanitizeText(body.notes || '', 300),
+          createdAt: nowText,
+          updatedAt: nowText,
+        };
+
+        slot.bookedCount = (Number(slot.bookedCount) || 0) + 1;
+        if (slot.bookedCount >= slot.capacity) slot.status = 'FULL';
+
+        state.serviceBookings = [booking, ...(state.serviceBookings || [])];
+        await persistServiceSlotToSupabase(slot);
+        await persistServiceBookingToSupabase(booking);
+        return { status: 201, body: { booking } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // POST /api/shop-services/bookings/:id/action — Shop confirms, reschedules, completes (calculates commission!), or marks NO_SHOW (forfeits deposit!)
+    const sbkActMatch = pathname.match(/^\/api\/shop-services\/bookings\/([^/]+)\/action$/);
+    if (req.method === 'POST' && sbkActMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (!isStaffOrAdminUser(auth.user)) {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Chủ Shop hoặc Admin mới được xử lý lịch hẹn dịch vụ.' });
+      }
+      const bookingId = decodeURIComponent(sbkActMatch[1]);
+      const body = await readBody(req);
+      const action = String(body.action || '').toUpperCase();
+
+      const txRes = await withTransactionLock(async () => {
+        const b = (state.serviceBookings || []).find((item) => item.id === bookingId);
+        if (!b) return { status: 404, body: { code: 'NOT_FOUND', message: 'Không tìm thấy lịch hẹn dịch vụ.' } };
+        const nowText = formatNowVi();
+
+        if (action === 'CONFIRM') {
+          b.status = 'CONFIRMED';
+        } else if (action === 'RESCHEDULE') {
+          const newSlot = (state.serviceTimeSlots || []).find(
+            (sl) => sl.id === body.newSlotId && sl.shopId === b.shopId
+          );
+          if (!newSlot || newSlot.status !== 'OPEN' || newSlot.bookedCount >= newSlot.capacity) {
+            return { status: 409, body: { code: 'NEW_SLOT_UNAVAILABLE', message: 'Khung giờ dời sang không còn chỗ trống.' } };
+          }
+          // Release old slot capacity
+          const oldSlot = (state.serviceTimeSlots || []).find((sl) => sl.id === b.slotId);
+          if (oldSlot) {
+            oldSlot.bookedCount = Math.max(0, (Number(oldSlot.bookedCount) || 1) - 1);
+            if (oldSlot.status === 'FULL' && oldSlot.bookedCount < oldSlot.capacity) {
+              oldSlot.status = 'OPEN';
+            }
+            await persistServiceSlotToSupabase(oldSlot);
+          }
+          // Reserve new slot capacity
+          newSlot.bookedCount = (Number(newSlot.bookedCount) || 0) + 1;
+          if (newSlot.bookedCount >= newSlot.capacity) newSlot.status = 'FULL';
+          await persistServiceSlotToSupabase(newSlot);
+
+          b.rescheduleHistory = [
+            ...(b.rescheduleHistory || []),
+            {
+              from: `${b.slotDate} (${b.slotTime})`,
+              to: `${newSlot.slotDate} (${newSlot.startTime} - ${newSlot.endTime})`,
+              reason: sanitizeText(body.reason || 'Chủ Shop sắp xếp lại khung giờ phục vụ tốt hơn', 200),
+              at: nowText,
+            },
+          ];
+          b.slotId = newSlot.id;
+          b.slotDate = newSlot.slotDate;
+          b.slotTime = `${newSlot.startTime} - ${newSlot.endTime}`;
+          b.status = 'RESCHEDULED';
+        } else if (action === 'COMPLETE') {
+          const fin = calculateServiceBookingFinance({
+            totalPrice: b.totalPrice,
+            category: b.serviceCategory,
+            config: state.serviceGovConfig,
+          });
+          b.commissionPercent = fin.commissionPercent;
+          b.commissionAmount = fin.commissionAmount;
+          b.shopNetPayout = fin.shopNetPayout;
+          b.depositStatus = 'APPLIED_TO_SETTLEMENT';
+          b.status = 'COMPLETED';
+        } else if (action === 'NO_SHOW') {
+          // Customer missed appointment -> forfeit platform deposit to compensate Shop!
+          const fin = calculateServiceBookingFinance({
+            totalPrice: b.totalPrice,
+            category: b.serviceCategory,
+            config: state.serviceGovConfig,
+          });
+          b.depositStatus = 'FORFEITED_NO_SHOW';
+          b.shopNetPayout = fin.noShowShopPayout;
+          b.commissionAmount = fin.noShowPlatformFee;
+          b.status = 'NO_SHOW';
+        } else if (action === 'CANCEL') {
+          const oldSlot = (state.serviceTimeSlots || []).find((sl) => sl.id === b.slotId);
+          if (oldSlot) {
+            oldSlot.bookedCount = Math.max(0, (Number(oldSlot.bookedCount) || 1) - 1);
+            if (oldSlot.status === 'FULL' && oldSlot.bookedCount < oldSlot.capacity) {
+              oldSlot.status = 'OPEN';
+            }
+            await persistServiceSlotToSupabase(oldSlot);
+          }
+          b.depositStatus = 'REFUNDED_TO_CUSTOMER';
+          b.commissionAmount = 0;
+          b.shopNetPayout = 0;
+          b.status = 'CANCELLED';
+        } else {
+          return { status: 400, body: { code: 'INVALID_ACTION', message: 'Thao tác không hợp lệ.' } };
+        }
+
+        b.updatedAt = nowText;
+        await persistServiceBookingToSupabase(b);
+        return { status: 200, body: { booking: b } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // PUT /api/admin/shop-services/config — Admin updates deposit % anti-no-show & commission rates per category
+    if (req.method === 'PUT' && pathname === '/api/admin/shop-services/config') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ADMIN', message: 'Chỉ Quản trị viên mới được chỉnh tỷ lệ cọc & hoa hồng dịch vụ.' });
+      }
+      const body = await readBody(req);
+      const updated = await withTransactionLock(async () => {
+        const cfg = state.serviceGovConfig;
+        if (body.depositPercent !== undefined) {
+          cfg.depositPercent = Math.max(10, Math.min(100, Number(body.depositPercent) || 30));
+        }
+        if (body.noShowShopCompPercent !== undefined) {
+          cfg.noShowShopCompPercent = Math.max(50, Math.min(100, Number(body.noShowShopCompPercent) || 80));
+        }
+        if (body.commissionRates && typeof body.commissionRates === 'object') {
+          cfg.commissionRates = {
+            SPA_GROOMING: Math.max(1, Math.min(30, Number(body.commissionRates.SPA_GROOMING) || 10)),
+            PET_HOTEL: Math.max(1, Math.min(30, Number(body.commissionRates.PET_HOTEL) || 12)),
+            VET_CLINIC: Math.max(1, Math.min(30, Number(body.commissionRates.VET_CLINIC) || 10)),
+          };
+        }
+        await persistServiceGovConfigToSupabase(cfg);
+        return cfg;
+      });
+      return sendJson(res, 200, { config: updated });
     }
 
     return sendJson(res, 404, { code: 'NOT_FOUND', message: `Không tìm thấy endpoint ${pathname}` });

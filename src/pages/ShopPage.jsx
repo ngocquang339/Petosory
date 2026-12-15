@@ -1,22 +1,35 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useSearchParams, Link, useNavigate } from 'react-router-dom';
 import { productService } from '../services/productService';
 import { shopProfileService, SHOP_BADGE_META } from '../services/shopProfileService';
+import { marketingService } from '../services/marketingService';
+import {
+  shopServicesBookingService,
+  SERVICE_CATEGORIES,
+} from '../services/shopServicesBookingService';
+import { useAuth } from '../hooks/useAuth';
+import ShopServicesBookingModal from '../components/shop/ShopServicesBookingModal';
 import {
   PET_SPECIES,
   PET_LIFE_STAGES,
   PET_HEALTH_TAGS,
 } from '../services/catalogGovernanceService';
 import ProductCard from '../components/product/ProductCard';
-import { Filter, Search, ArrowUpDown, Award, CalendarClock } from 'lucide-react';
+import { formatCurrency } from '../utils/helpers';
+import { Filter, Search, ArrowUpDown, Award, CalendarClock, Sparkles, Zap, Megaphone, Scissors, ShieldCheck } from 'lucide-react';
 
 export const ShopPage = () => {
   const [searchParams, setSearchParams] = useSearchParams();
+  const navigate = useNavigate();
+  const { user, isAuthenticated } = useAuth();
   const initialCategory = searchParams.get('category') || 'all';
   const initialSearch = searchParams.get('search') || '';
 
   const [products, setProducts] = useState([]);
   const [shopProfiles, setShopProfiles] = useState(() => shopProfileService.getShopProfilesSync());
+  const [marketingState, setMarketingState] = useState(() => marketingService.getStateSync());
+  const [shopServicesState, setShopServicesState] = useState(() => shopServicesBookingService.getStateSync());
+  const [bookingModalService, setBookingModalService] = useState(null);
   const [categories, setCategories] = useState(() => productService.getCategoriesSync());
   const [loading, setLoading] = useState(true);
   const [selectedCategory, setSelectedCategory] = useState(initialCategory);
@@ -37,7 +50,7 @@ export const ShopPage = () => {
   const fetchProducts = useCallback(async () => {
     setLoading(true);
     try {
-      const [list, shops] = await Promise.all([
+      const [list, shops, mkt, svcState] = await Promise.all([
         productService.getProducts({
           category: selectedCategory,
           petType: selectedPetType,
@@ -50,9 +63,13 @@ export const ShopPage = () => {
           maxPrice,
         }),
         shopProfileService.getShopProfiles(),
+        marketingService.getState(),
+        shopServicesBookingService.getState(),
       ]);
       setProducts(list);
       setShopProfiles(Array.isArray(shops) ? shops : []);
+      if (mkt) setMarketingState(mkt);
+      if (svcState) setShopServicesState(svcState);
     } catch (err) {
       console.error('Failed to load products:', err);
     } finally {
@@ -72,13 +89,27 @@ export const ShopPage = () => {
         if (Array.isArray(list)) setShopProfiles(list);
       });
     };
+    const syncMkt = () => {
+      marketingService.getState().then((d) => {
+        if (d) setMarketingState(d);
+      });
+    };
+    const syncShopSvc = () => {
+      shopServicesBookingService.getState().then((d) => {
+        if (d) setShopServicesState(d);
+      });
+    };
     window.addEventListener('petosory:categories-updated', syncCategories);
     window.addEventListener('petosory:products-updated', syncProducts);
     window.addEventListener('petosory:shops-updated', syncShops);
+    window.addEventListener('petosory:marketing-updated', syncMkt);
+    window.addEventListener('petosory:shop-services-updated', syncShopSvc);
     return () => {
       window.removeEventListener('petosory:categories-updated', syncCategories);
       window.removeEventListener('petosory:products-updated', syncProducts);
       window.removeEventListener('petosory:shops-updated', syncShops);
+      window.removeEventListener('petosory:marketing-updated', syncMkt);
+      window.removeEventListener('petosory:shop-services-updated', syncShopSvc);
     };
   }, [fetchProducts]);
 
@@ -119,6 +150,54 @@ export const ShopPage = () => {
     return items.slice(0, 2);
   }, [shopProfiles]);
 
+  // CPC Sponsored Ads matching current search keyword (sorted by highest CPC bid)
+  const matchingSponsoredAds = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const activeAds = (marketingState?.sponsoredAds || []).filter((a) => a.status === 'ACTIVE');
+    const matched = q
+      ? activeAds.filter((a) => {
+          const kws = (a.keywords || []).map((k) => String(k).toLowerCase());
+          return (
+            kws.some((k) => k.includes(q) || q.includes(k)) ||
+            String(a.productName || '').toLowerCase().includes(q)
+          );
+        })
+      : activeAds.slice(0, 1);
+    return [...matched].sort((a, b) => (Number(b.bidCpcVnd) || 0) - (Number(a.bidCpcVnd) || 0));
+  }, [marketingState, searchQuery]);
+
+  // Approved Platform Campaign deals + Active Shop Combos/Flash Sales
+  const activeStorefrontDeals = useMemo(() => {
+    const campDeals = (marketingState?.campaignRegistrations || [])
+      .filter((r) => r.status === 'APPROVED')
+      .slice(0, 2)
+      .map((r) => ({
+        id: r.id,
+        badge: 'CHIẾN DỊCH SÀN',
+        title: `${r.productName} — ${formatCurrency(r.committedPrice)} (-${r.discountPercent}%)`,
+        subtitle: `${r.campaignName} • ${r.shopName}`,
+        productId: r.productId,
+        tone: 'amber',
+      }));
+    const shopDeals = (marketingState?.shopPromotions || [])
+      .filter((p) => p.status === 'ACTIVE' && (p.promoType === 'COMBO_DEAL' || p.promoType === 'SHOP_FLASH_SALE'))
+      .slice(0, 2)
+      .map((p) => ({
+        id: p.id,
+        badge: p.promoType === 'COMBO_DEAL' ? 'MUA KÈM DEAL SỐC' : `FLASH SALE ${p.flashSlot || ''}`,
+        title: p.title,
+        subtitle: p.shopName,
+        productId: p.mainProductId || 'prod-1',
+        tone: 'rose',
+      }));
+    return [...campDeals, ...shopDeals].slice(0, 3);
+  }, [marketingState]);
+
+  const handleSponsoredAdClick = async (ad) => {
+    await marketingService.recordAdClick(ad.id, 'shop-browser-visitor');
+    navigate(`/product/${ad.productId}`);
+  };
+
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
       {/* Banner */}
@@ -150,6 +229,7 @@ export const ShopPage = () => {
             </h4>
             <input
               type="text"
+              data-testid="shop-search-input"
               placeholder="Tên hạt, pate, nhãn hiệu..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
@@ -317,6 +397,79 @@ export const ShopPage = () => {
             </div>
           )}
 
+          {/* Sponsored CPC Ads (Top of Search Results by highest CPC Bid) */}
+          {matchingSponsoredAds.length > 0 && (
+            <div className="space-y-2.5" data-testid="shop-sponsored-ads-section">
+              {matchingSponsoredAds.slice(0, 2).map((ad) => (
+                <div
+                  key={ad.id}
+                  data-testid={`shop-sponsored-ad-banner-${ad.id}`}
+                  onClick={() => handleSponsoredAdClick(ad)}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => e.key === 'Enter' && handleSponsoredAdClick(ad)}
+                  className="p-4 rounded-2xl bg-gradient-to-r from-sky-50 via-white to-amber-50 dark:from-sky-950/40 dark:via-slate-800 dark:to-amber-950/30 border-2 border-sky-200 dark:border-sky-800 shadow-xs hover:shadow-md transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-3 cursor-pointer"
+                >
+                  <div className="flex items-center gap-3">
+                    {ad.productImage && (
+                      <img
+                        src={ad.productImage}
+                        alt={ad.productName}
+                        className="w-14 h-14 rounded-xl object-cover border border-sky-200 shrink-0"
+                      />
+                    )}
+                    <div className="space-y-0.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="px-2 py-0.5 rounded-full bg-sky-600 text-white text-[10px] font-black inline-flex items-center gap-1">
+                          <Megaphone className="w-3 h-3" /> Tài trợ • Top tìm kiếm
+                        </span>
+                        <span className="text-[11px] font-bold text-slate-500">{ad.shopName}</span>
+                      </div>
+                      <p className="text-sm font-black text-slate-900 dark:text-white">{ad.bannerHeadline}</p>
+                      <p className="text-[11px] text-slate-500">
+                        {ad.productName}
+                      </p>
+                    </div>
+                  </div>
+                  <span className="px-3.5 py-2 rounded-xl bg-sky-600 text-white text-xs font-extrabold shrink-0 text-center">
+                    Xem sản phẩm →
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* Active Platform Campaigns, Flash Sales & Shop Combo Deals */}
+          {activeStorefrontDeals.length > 0 && (
+            <div
+              data-testid="shop-active-deals-strip"
+              className="grid grid-cols-1 md:grid-cols-3 gap-3"
+            >
+              {activeStorefrontDeals.map((d) => (
+                <Link
+                  key={d.id}
+                  to={`/product/${d.productId}`}
+                  className={`p-3.5 rounded-2xl border text-xs space-y-1 transition-all hover:shadow-sm ${
+                    d.tone === 'amber'
+                      ? 'bg-amber-50/70 dark:bg-amber-950/30 border-amber-200 dark:border-amber-800'
+                      : 'bg-rose-50/70 dark:bg-rose-950/30 border-rose-200 dark:border-rose-800'
+                  }`}
+                >
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[9.5px] font-black inline-flex items-center gap-1 ${
+                      d.tone === 'amber' ? 'bg-amber-500 text-white' : 'bg-rose-600 text-white'
+                    }`}
+                  >
+                    {d.tone === 'amber' ? <Sparkles className="w-3 h-3" /> : <Zap className="w-3 h-3" />}
+                    {d.badge}
+                  </span>
+                  <p className="font-black text-slate-900 dark:text-white line-clamp-2">{d.title}</p>
+                  <p className="text-[11px] text-slate-500 truncate">{d.subtitle}</p>
+                </Link>
+              ))}
+            </div>
+          )}
+
           {/* Top Sort & Count Bar */}
           <div className="bg-white dark:bg-slate-800 p-4 rounded-2xl border border-slate-100 dark:border-slate-700 shadow-xs flex flex-col sm:flex-row items-center justify-between gap-4">
             <span className="text-xs text-slate-500">
@@ -378,6 +531,111 @@ export const ShopPage = () => {
           )}
         </div>
       </div>
+
+      {/* Pet Shop Offline Ecosystem Services (Admin-Approved Spa, Grooming, Hotel & Vet) */}
+      {(() => {
+        const approvedFacilityIds = new Set(
+          (shopServicesState?.facilities || [])
+            .filter((f) => f.approvalStatus === 'APPROVED')
+            .map((f) => f.shopId)
+        );
+        const approvedServices = (shopServicesState?.services || []).filter(
+          (s) => s.isActive !== false && approvedFacilityIds.has(s.shopId)
+        );
+        if (approvedServices.length === 0) return null;
+        return (
+          <section
+            data-testid="customer-shop-services-section"
+            className="mt-10 bg-gradient-to-br from-teal-50/80 via-white to-emerald-50/70 dark:from-slate-900 dark:via-slate-800 dark:to-teal-950/30 p-6 rounded-3xl border border-teal-200/80 dark:border-teal-900/60 space-y-4"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-teal-600 text-white text-[10px] font-black uppercase tracking-wider mb-1.5">
+                  <ShieldCheck className="w-3 h-3" />
+                  <span>Hệ sinh thái Dịch vụ Pet Shop đã kiểm định</span>
+                </div>
+                <h2 className="text-lg sm:text-xl font-black text-slate-900 dark:text-white flex items-center gap-2">
+                  <Scissors className="w-5 h-5 text-teal-600" />
+                  <span>Đặt lịch Spa, Grooming, Khách sạn &amp; Phòng khám ngay tại Pet Shop</span>
+                </h2>
+                <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
+                  Định giá minh bạch theo cân nặng bé cưng • Cọc giữ chỗ an toàn {shopServicesState?.config?.depositPercent || 30}% qua sàn Petosory.
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              {approvedServices.map((svc) => {
+                const minPrice = Math.min(
+                  ...(svc.weightPricing || []).map((t) => Number(t.price) || 0)
+                );
+                const catName =
+                  SERVICE_CATEGORIES.find((c) => c.id === svc.category)?.shortLabel || svc.category;
+                return (
+                  <div
+                    key={svc.id}
+                    data-testid={`customer-shop-svc-card-${svc.id}`}
+                    className="bg-white dark:bg-slate-800 p-4 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-xs flex flex-col justify-between gap-3"
+                  >
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2 text-[11px]">
+                        <span className="px-2 py-0.5 rounded-full bg-teal-100 text-teal-800 dark:bg-teal-950/60 dark:text-teal-300 font-extrabold">
+                          {catName}
+                        </span>
+                        <span className="text-slate-400 font-bold">{svc.shopName}</span>
+                      </div>
+                      <h3 className="text-sm font-black text-slate-900 dark:text-white leading-snug">
+                        {svc.name}
+                      </h3>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 line-clamp-2">
+                        {svc.description}
+                      </p>
+                    </div>
+
+                    <div className="pt-2 border-t border-slate-100 dark:border-slate-700 flex items-center justify-between gap-2">
+                      <div>
+                        <div className="text-[10px] text-slate-400 uppercase font-bold">Giá chỉ từ</div>
+                        <div className="text-sm font-black text-teal-600 dark:text-teal-400 tabular-nums">
+                          {formatCurrency(minPrice)}/{svc.unitLabel}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        data-testid={`customer-book-svc-btn-${svc.id}`}
+                        onClick={() => {
+                          if (!isAuthenticated || !user?.email) {
+                            navigate('/login', { state: { from: '/shop', reason: 'booking' } });
+                            return;
+                          }
+                          setBookingModalService(svc);
+                        }}
+                        className="px-3.5 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                      >
+                        <CalendarClock className="w-3.5 h-3.5" />
+                        <span>Đặt lịch ngay</span>
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        );
+      })()}
+
+      <ShopServicesBookingModal
+        isOpen={Boolean(bookingModalService)}
+        onClose={() => setBookingModalService(null)}
+        service={bookingModalService}
+        slots={shopServicesState?.slots || []}
+        config={shopServicesState?.config}
+        user={user}
+        onBooked={() => {
+          shopServicesBookingService.getState().then((d) => {
+            if (d) setShopServicesState(d);
+          });
+        }}
+      />
     </div>
   );
 };

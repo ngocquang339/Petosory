@@ -51,8 +51,8 @@ export const SUB_ACCOUNT_ROLES = {
   CHAT_AGENT: {
     id: 'CHAT_AGENT',
     label: 'Nhân viên trực chat & CSKH',
-    description: 'Chỉ xử lý Yêu cầu Đổi/Trả & phản hồi tin nhắn khách hàng. Không sửa kho hay xem báo cáo.',
-    allowedTabs: ['returns'],
+    description: 'Chỉ xử lý Yêu cầu Đổi/Trả, Live Chat, Đánh giá/Q&A & CSKH. Không sửa kho hay xem báo cáo.',
+    allowedTabs: ['crm', 'returns'],
     badgeColor: 'bg-violet-100 text-violet-700 dark:bg-violet-950/60 dark:text-violet-300',
   },
   ACCOUNTANT: {
@@ -65,8 +65,8 @@ export const SUB_ACCOUNT_ROLES = {
   STORE_MANAGER: {
     id: 'STORE_MANAGER',
     label: 'Quản lý vận hành cửa hàng',
-    description: 'Quản lý Đơn hàng, Đổi/Trả, Sản phẩm & Trang trí gian hàng (không đổi ngân hàng KYC hay nhân sự).',
-    allowedTabs: ['orders', 'returns', 'products', 'storefront'],
+    description: 'Quản lý Đơn hàng, Đổi/Trả, Sản phẩm, Marketing & Trang trí gian hàng (không đổi ngân hàng KYC hay rút tiền).',
+    allowedTabs: ['orders', 'returns', 'products', 'marketing', 'storefront'],
     badgeColor: 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300',
   },
 };

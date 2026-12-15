@@ -30,6 +30,9 @@ import {
   BarChart3,
   Repeat,
   Gavel,
+  Megaphone,
+  MessageSquare,
+  Scissors,
 } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
 import { orderService } from '../services/orderService';
@@ -55,8 +58,16 @@ import AdminUserManagement from '../components/admin/AdminUserManagement';
 import AdminPlatformAnalytics from '../components/admin/AdminPlatformAnalytics';
 import AdminFulfillmentGovernance from '../components/admin/AdminFulfillmentGovernance';
 import AdminFinanceGovernance from '../components/admin/AdminFinanceGovernance';
+import AdminMarketingGovernance from '../components/admin/AdminMarketingGovernance';
+import AdminCrmGovernance from '../components/admin/AdminCrmGovernance';
+import AdminComplianceGovernance from '../components/admin/AdminComplianceGovernance';
+import AdminShopServicesGovernance from '../components/admin/AdminShopServicesGovernance';
 import ReturnManagementPanel from '../components/order/ReturnManagementPanel';
 import { financeService } from '../services/financeService';
+import { marketingService } from '../services/marketingService';
+import { crmService } from '../services/crmService';
+import { complianceService } from '../services/complianceService';
+import { shopServicesBookingService } from '../services/shopServicesBookingService';
 
 const STATUS_TABS = [
   { id: 'ALL', label: 'Tất cả đơn' },
@@ -92,6 +103,10 @@ export const AdminDashboardPage = () => {
   const [ordersSubTab, setOrdersSubTab] = useState('monitor'); // 'monitor' | 'sla' | 'carriers' | 'autoship' | 'arbitration'
   const [fulfillmentState, setFulfillmentState] = useState(() => fulfillmentService.getStateSync());
   const [financeState, setFinanceState] = useState(() => financeService.getStateSync());
+  const [marketingState, setMarketingState] = useState(() => marketingService.getStateSync());
+  const [crmState, setCrmState] = useState(() => crmService.getStateSync());
+  const [complianceState, setComplianceState] = useState(() => complianceService.getStateSync());
+  const [shopServicesState, setShopServicesState] = useState(() => shopServicesBookingService.getStateSync());
   const [orders, setOrders] = useState([]);
   const [bookings, setBookings] = useState([]);
   const [spas, setSpas] = useState([]);
@@ -215,11 +230,51 @@ export const AdminDashboardPage = () => {
     }
   }, []);
 
+  const refreshMarketing = useCallback(async () => {
+    try {
+      const mkt = await marketingService.getState();
+      if (mkt) setMarketingState(mkt);
+    } catch (err) {
+      console.error('Admin refreshMarketing error:', err);
+    }
+  }, []);
+
+  const refreshCrm = useCallback(async () => {
+    try {
+      const crm = await crmService.getState();
+      if (crm) setCrmState(crm);
+    } catch (err) {
+      console.error('Admin refreshCrm error:', err);
+    }
+  }, []);
+
+  const refreshCompliance = useCallback(async () => {
+    try {
+      const comp = await complianceService.getState();
+      if (comp) setComplianceState(comp);
+    } catch (err) {
+      console.error('Admin refreshCompliance error:', err);
+    }
+  }, []);
+
+  const refreshShopServices = useCallback(async () => {
+    try {
+      const svc = await shopServicesBookingService.getState();
+      if (svc) setShopServicesState(svc);
+    } catch (err) {
+      console.error('Admin refreshShopServices error:', err);
+    }
+  }, []);
+
   useEffect(() => {
     if (role !== ROLES.ADMIN) return;
     refreshOrders();
     refreshFulfillment();
     refreshFinance();
+    refreshMarketing();
+    refreshCrm();
+    refreshCompliance();
+    refreshShopServices();
     loadAllAdminData(false);
     const unsubscribe = orderService.subscribeToOrders(() => {
       refreshOrders();
@@ -229,12 +284,18 @@ export const AdminDashboardPage = () => {
     const onProdsRefresh = () => refreshProducts();
     const onCatsRefresh = () => refreshCategories();
     const onFulfillmentRefresh = () => refreshFulfillment();
+    const onCrmRefresh = () => refreshCrm();
+    const onComplianceRefresh = () => refreshCompliance();
+    const onShopServicesRefresh = () => refreshShopServices();
     window.addEventListener('petosory:products-updated', onProdsRefresh);
     window.addEventListener('petosory:categories-updated', onCatsRefresh);
     window.addEventListener('petosory:spas-updated', onRefresh);
     window.addEventListener('petosory:shops-updated', onShopsRefresh);
     window.addEventListener('petosory:vouchers-updated', onRefresh);
     window.addEventListener('petosory:fulfillment-updated', onFulfillmentRefresh);
+    window.addEventListener('petosory:crm-updated', onCrmRefresh);
+    window.addEventListener('petosory:compliance-updated', onComplianceRefresh);
+    window.addEventListener('petosory:shop-services-updated', onShopServicesRefresh);
     return () => {
       if (typeof unsubscribe === 'function') unsubscribe();
       window.removeEventListener('petosory:products-updated', onProdsRefresh);
@@ -243,6 +304,9 @@ export const AdminDashboardPage = () => {
       window.removeEventListener('petosory:shops-updated', onShopsRefresh);
       window.removeEventListener('petosory:vouchers-updated', onRefresh);
       window.removeEventListener('petosory:fulfillment-updated', onFulfillmentRefresh);
+      window.removeEventListener('petosory:crm-updated', onCrmRefresh);
+      window.removeEventListener('petosory:compliance-updated', onComplianceRefresh);
+      window.removeEventListener('petosory:shop-services-updated', onShopServicesRefresh);
     };
   }, [
     role,
@@ -252,6 +316,11 @@ export const AdminDashboardPage = () => {
     refreshCategories,
     refreshOrders,
     refreshFulfillment,
+    refreshFinance,
+    refreshMarketing,
+    refreshCrm,
+    refreshCompliance,
+    refreshShopServices,
   ]);
 
   const pendingSpasCount = useMemo(
@@ -344,6 +413,46 @@ export const AdminDashboardPage = () => {
     ).length;
     return wdl + clm;
   }, [financeState]);
+
+  const pendingMarketingTasksCount = useMemo(() => {
+    const flagged = (marketingState?.shopPromotions || []).filter(
+      (p) => p.status === 'FLAGGED_FAKE_DISCOUNT'
+    ).length;
+    const regs = (marketingState?.campaignRegistrations || []).filter(
+      (r) => r.status === 'PENDING'
+    ).length;
+    const ads = (marketingState?.sponsoredAds || []).filter(
+      (a) => a.status === 'PENDING_MODERATION'
+    ).length;
+    const comm = (marketingState?.communityContents || []).filter(
+      (c) => c.status === 'PENDING_MODERATION'
+    ).length;
+    return flagged + regs + ads + comm;
+  }, [marketingState]);
+
+  const pendingCrmTasksCount = useMemo(() => {
+    const reported = (crmState?.reviews || []).filter(
+      (r) => r.moderationStatus === 'REPORTED'
+    ).length;
+    const violations = (crmState?.messages || []).filter((m) => m.wasFiltered).length;
+    return reported + violations;
+  }, [crmState]);
+
+  const pendingComplianceTasksCount = useMemo(() => {
+    const appealsPending = (complianceState?.appeals || []).filter(
+      (a) => a.status === 'PENDING'
+    ).length;
+    const ticketsOpen = (complianceState?.tickets || []).filter(
+      (t) => t.status === 'OPEN' || t.status === 'IN_PROGRESS'
+    ).length;
+    return appealsPending + ticketsOpen;
+  }, [complianceState]);
+
+  const pendingShopServicesCount = useMemo(() => {
+    return (shopServicesState?.facilities || []).filter(
+      (f) => f.approvalStatus === 'PENDING_REVIEW'
+    ).length;
+  }, [shopServicesState]);
 
   const tabCounts = useMemo(() => {
     const counts = {
@@ -648,6 +757,34 @@ export const AdminDashboardPage = () => {
               badgeColor: '',
             },
             {
+              id: 'marketing',
+              label: 'Marketing & Ads',
+              icon: Megaphone,
+              badge: pendingMarketingTasksCount,
+              badgeColor: 'bg-orange-600 text-white',
+            },
+            {
+              id: 'crm',
+              label: 'CSKH & CRM',
+              icon: MessageSquare,
+              badge: pendingCrmTasksCount,
+              badgeColor: 'bg-rose-600 text-white',
+            },
+            {
+              id: 'compliance',
+              label: 'Sức khỏe & Hỗ trợ',
+              icon: ShieldAlert,
+              badge: pendingComplianceTasksCount,
+              badgeColor: 'bg-amber-600 text-white',
+            },
+            {
+              id: 'shop_services',
+              label: 'Dịch vụ Shop & Cọc',
+              icon: Scissors,
+              badge: pendingShopServicesCount,
+              badgeColor: 'bg-teal-600 text-white',
+            },
+            {
               id: 'users',
               label: 'Người dùng & Quyền',
               icon: Users,
@@ -767,6 +904,30 @@ export const AdminDashboardPage = () => {
         <AdminPromotions
           vouchers={vouchers}
           onVouchersChanged={() => loadAllAdminData(true)}
+          onNotify={showToast}
+        />
+      ) : portalTab === 'marketing' ? (
+        <AdminMarketingGovernance
+          shopProfiles={shopProfiles}
+          onMarketingUpdated={setMarketingState}
+          onNotify={showToast}
+        />
+      ) : portalTab === 'crm' ? (
+        <AdminCrmGovernance
+          shopProfiles={shopProfiles}
+          onCrmUpdated={setCrmState}
+          onNotify={showToast}
+        />
+      ) : portalTab === 'compliance' ? (
+        <AdminComplianceGovernance
+          shopProfiles={shopProfiles}
+          onComplianceUpdated={setComplianceState}
+          onProductsChanged={refreshProducts}
+          onNotify={showToast}
+        />
+      ) : portalTab === 'shop_services' ? (
+        <AdminShopServicesGovernance
+          onServicesUpdated={setShopServicesState}
           onNotify={showToast}
         />
       ) : portalTab === 'users' ? (
