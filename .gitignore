@@ -16,6 +16,7 @@ target/
 .env
 .env.local
 .env.*.local
+graphify-out/
 
 # Editor directories and files
 .vscode/*

@@ -1,0 +1,2013 @@
+{
+  "info": {
+    "_postman_id": "petosory-shopping-tc01-tc29",
+    "name": "Petosory Shopping Flow API Tests (TC01 - TC29)",
+    "description": "Bộ Postman Collection kiểm thử tự động luồng Mua hàng, Tồn kho, Concurrency, Voucher, Thanh toán Webhook và Bảo mật cho Petosory Checkout API.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://127.0.0.1:4000"
+    },
+    {
+      "key": "customerToken",
+      "value": "mock-jwt-demo-customer"
+    },
+    {
+      "key": "customer2Token",
+      "value": "mock-jwt-demo-customer-2"
+    },
+    {
+      "key": "bannedToken",
+      "value": "mock-jwt-banned"
+    },
+    {
+      "key": "expiredToken",
+      "value": "expired-token"
+    }
+  ],
+  "item": [
+    {
+      "name": "01. Happy Path (TC01, TC02)",
+      "item": [
+        {
+          "name": "Setup - Reset Test Fixtures",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Reset OK (200)\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/test/reset",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "test",
+                "reset"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "TC01 - Đặt 1 sản phẩm COD hợp lệ",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"TC01: Status 201 Created\", () => pm.response.to.have.status(201));",
+                  "const d = pm.response.json();",
+                  "pm.test(\"TC01: Order ID & Free ship >=500k\", () => { pm.expect(d.id).to.match(/^ORD-/); pm.expect(d.subtotal).to.eql(770000); pm.expect(d.shippingFee).to.eql(0); pm.expect(d.totalAmount).to.eql(770000); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{customerToken}}"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "pm-tc01-key"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/orders",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "orders"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"items\": [\n    {\n      \"id\": \"prod-1\",\n      \"quantity\": 2,\n      \"expectedPrice\": 385000\n    }\n  ],\n  \"receiver\": {\n    \"fullName\": \"Nguyễn Thị Hương\",\n    \"phone\": \"0912345678\",\n    \"address\": \"Số 15 Ngõ 91 Nguyễn Chí Thanh, Đống Đa, Hà Nội\",\n    \"note\": \"Giao giờ hành chính\"\n  },\n  \"paymentMethod\": \"COD\",\n  \"shippingRegion\": \"hanoi_inner\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "TC01 - Verify tồn kho prod-1 đã trừ từ 45 còn 43",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"TC01 Stock: Status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"TC01 Stock: prod-1 stock = 43\", () => pm.expect(pm.response.json().stock).to.eql(43));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/products/prod-1",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "products",
+                "prod-1"
+              ]
+            }
+          }
+        },
+        {
+          "name": "TC02 - Đặt nhiều SKU + Voucher PETOSORY20 + Phí ship",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"TC02: Status 201 Created\", () => pm.response.to.have.status(201));",
+                  "const d = pm.response.json();",
+                  "pm.test(\"TC02: Tính đúng 66k + 145k + 25k ship - 20k voucher = 216k\", () => { pm.expect(d.subtotal).to.eql(211000); pm.expect(d.shippingFee).to.eql(25000); pm.expect(d.discountAmount).to.eql(20000); pm.expect(d.totalAmount).to.eql(216000); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{customerToken}}"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "pm-tc02-key"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/orders",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "orders"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"items\": [\n    {\n      \"id\": \"prod-2\",\n      \"quantity\": 3,\n      \"expectedPrice\": 22000\n    },\n    {\n      \"id\": \"prod-4\",\n      \"quantity\": 1,\n      \"expectedPrice\": 145000\n    }\n  ],\n  \"receiver\": {\n    \"fullName\": \"Nguyễn Thị Hương\",\n    \"phone\": \"0912345678\",\n    \"address\": \"Số 15 Ngõ 91 Nguyễn Chí Thanh, Đống Đa, Hà Nội\",\n    \"note\": \"Giao giờ hành chính\"\n  },\n  \"paymentMethod\": \"COD\",\n  \"shippingRegion\": \"hanoi_inner\",\n  \"voucherCode\": \"PETOSORY20\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "02. Concurrency & Idempotency (TC08, TC09, TC10, TC18)",
+      "item": [
+        {
+          "name": "TC08 Setup - Đặt stock prod-1 = 1",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Setup OK\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/test/reset",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "test",
+                "reset"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"productOverrides\": {\n    \"prod-1\": {\n      \"stock\": 1\n    }\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "TC08 - User 1 mua món cuối cùng (201)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"TC08 User 1 wins (201)\", () => pm.response.to.have.status(201));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{customerToken}}"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "pm-tc08-u1"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/orders",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "orders"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"items\": [\n    {\n      \"id\": \"prod-1\",\n      \"quantity\": 1\n    }\n  ],\n  \"receiver\": {\n    \"fullName\": \"Nguyễn Thị Hương\",\n    \"phone\": \"0912345678\",\n    \"address\": \"Số 15 Ngõ 91 Nguyễn Chí Thanh, Đống Đa, Hà Nội\",\n    \"note\": \"Giao giờ hành chính\"\n  },\n  \"paymentMethod\": \"COD\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "TC08 - User 2 mua cùng sản phẩm (409 OUT_OF_STOCK)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"TC08 User 2 blocked (409)\", () => pm.response.to.have.status(409));",
+                  "pm.test(\"TC08 Error code OUT_OF_STOCK\", () => pm.expect(pm.response.json().code).to.eql(\"OUT_OF_STOCK\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{customer2Token}}"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "pm-tc08-u2"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/orders",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "orders"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"items\": [\n    {\n      \"id\": \"prod-1\",\n      \"quantity\": 1\n    }\n  ],\n  \"receiver\": {\n    \"fullName\": \"Nguyễn Thị Hương\",\n    \"phone\": \"0912345678\",\n    \"address\": \"Số 15 Ngõ 91 Nguyễn Chí Thanh, Đống Đa, Hà Nội\",\n    \"note\": \"Giao giờ hành chính\"\n  },\n  \"paymentMethod\": \"COD\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "TC09 Setup - Đặt stock prod-1 = 5",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Setup OK\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/test/reset",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "test",
+                "reset"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"productOverrides\": {\n    \"prod-1\": {\n      \"stock\": 5\n    }\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "TC09 - User A mua 4 sản phẩm (201, còn 1)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"TC09 User A succeeds\", () => pm.response.to.have.status(201));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{customerToken}}"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "pm-tc09-a"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/orders",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "orders"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"items\": [\n    {\n      \"id\": \"prod-1\",\n      \"quantity\": 4\n    }\n  ],\n  \"receiver\": {\n    \"fullName\": \"Nguyễn Thị Hương\",\n    \"phone\": \"0912345678\",\n    \"address\": \"Số 15 Ngõ 91 Nguyễn Chí Thanh, Đống Đa, Hà Nội\",\n    \"note\": \"Giao giờ hành chính\"\n  },\n  \"paymentMethod\": \"COD\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "TC09 - User B mua 3 sản phẩm (409 chỉ còn 1 trong kho)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"TC09 User B blocked (409)\", () => pm.response.to.have.status(409));",
+                  "const d = pm.response.json();",
+                  "pm.test(\"TC09 Báo rõ chỉ còn 1 trong kho\", () => { pm.expect(d.availableStock).to.eql(1); pm.expect(d.message).to.include(\"chỉ còn 1 trong kho\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{customer2Token}}"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "pm-tc09-b"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/orders",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "orders"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"items\": [\n    {\n      \"id\": \"prod-1\",\n      \"quantity\": 3\n    }\n  ],\n  \"receiver\": {\n    \"fullName\": \"Nguyễn Thị Hương\",\n    \"phone\": \"0912345678\",\n    \"address\": \"Số 15 Ngõ 91 Nguyễn Chí Thanh, Đống Đa, Hà Nội\",\n    \"note\": \"Giao giờ hành chính\"\n  },\n  \"paymentMethod\": \"COD\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "TC10 & TC23 - Idempotency Request 1 (201)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"TC10 Req1 201\", () => pm.response.to.have.status(201));",
+                  "pm.environment.set(\"tc10OrderId\", pm.response.json().id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{customerToken}}"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "pm-tc10-same-key"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/orders",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "orders"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"items\": [\n    {\n      \"id\": \"prod-2\",\n      \"quantity\": 2\n    }\n  ],\n  \"receiver\": {\n    \"fullName\": \"Nguyễn Thị Hương\",\n    \"phone\": \"0912345678\",\n    \"address\": \"Số 15 Ngõ 91 Nguyễn Chí Thanh, Đống Đa, Hà Nội\",\n    \"note\": \"Giao giờ hành chính\"\n  },\n  \"paymentMethod\": \"COD\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "TC10 & TC23 - Idempotency Request 2 trùng key (200 cùng Order ID)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"TC10 Req2 deduplicated (200)\", () => pm.response.to.have.status(200));",
+                  "const d = pm.response.json();",
+                  "pm.test(\"TC10 Trả về đúng 1 đơn duy nhất\", () => { pm.expect(d.deduplicated).to.eql(true); pm.expect(d.id).to.eql(pm.environment.get(\"tc10OrderId\")); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{customerToken}}"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "pm-tc10-same-key"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/orders",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "orders"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"items\": [\n    {\n      \"id\": \"prod-2\",\n      \"quantity\": 2\n    }\n  ],\n  \"receiver\": {\n    \"fullName\": \"Nguyễn Thị Hương\",\n    \"phone\": \"0912345678\",\n    \"address\": \"Số 15 Ngõ 91 Nguyễn Chí Thanh, Đống Đa, Hà Nội\",\n    \"note\": \"Giao giờ hành chính\"\n  },\n  \"paymentMethod\": \"COD\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "TC18 - User 1 dùng lượt cuối mã LASTONE (201)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"TC18 User 1 applies LASTONE (201)\", () => pm.response.to.have.status(201));",
+                  "pm.test(\"TC18 Giảm đúng 30k\", () => pm.expect(pm.response.json().discountAmount).to.eql(30000));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{customerToken}}"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "pm-tc18-u1"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/orders",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "orders"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"items\": [\n    {\n      \"id\": \"prod-4\",\n      \"quantity\": 1\n    }\n  ],\n  \"receiver\": {\n    \"fullName\": \"Nguyễn Thị Hương\",\n    \"phone\": \"0912345678\",\n    \"address\": \"Số 15 Ngõ 91 Nguyễn Chí Thanh, Đống Đa, Hà Nội\",\n    \"note\": \"Giao giờ hành chính\"\n  },\n  \"paymentMethod\": \"COD\",\n  \"voucherCode\": \"LASTONE\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "TC18 - User 2 dùng mã LASTONE đã hết lượt (409 VOUCHER_EXHAUSTED)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"TC18 User 2 rejected (409)\", () => pm.response.to.have.status(409));",
+                  "pm.test(\"TC18 Code VOUCHER_EXHAUSTED\", () => pm.expect(pm.response.json().code).to.eql(\"VOUCHER_EXHAUSTED\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{customer2Token}}"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "pm-tc18-u2"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/orders",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "orders"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"items\": [\n    {\n      \"id\": \"prod-4\",\n      \"quantity\": 1\n    }\n  ],\n  \"receiver\": {\n    \"fullName\": \"Nguyễn Thị Hương\",\n    \"phone\": \"0912345678\",\n    \"address\": \"Số 15 Ngõ 91 Nguyễn Chí Thanh, Đống Đa, Hà Nội\",\n    \"note\": \"Giao giờ hành chính\"\n  },\n  \"paymentMethod\": \"COD\",\n  \"voucherCode\": \"LASTONE\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "03. Tồn kho & Giá cả (TC11, TC12, TC13)",
+      "item": [
+        {
+          "name": "TC11 Setup - Stock prod-5 về 0",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Patched stock=0\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/products/prod-5",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "products",
+                "prod-5"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"stock\": 0\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "TC11 - Checkout khi stock vừa về 0 (409 OUT_OF_STOCK)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"TC11 Status 409\", () => pm.response.to.have.status(409));",
+                  "pm.test(\"TC11 Code OUT_OF_STOCK\", () => pm.expect(pm.response.json().code).to.eql(\"OUT_OF_STOCK\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{customerToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/orders",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "orders"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"items\": [\n    {\n      \"id\": \"prod-5\",\n      \"quantity\": 1\n    }\n  ],\n  \"receiver\": {\n    \"fullName\": \"Nguyễn Thị Hương\",\n    \"phone\": \"0912345678\",\n    \"address\": \"Số 15 Ngõ 91 Nguyễn Chí Thanh, Đống Đa, Hà Nội\",\n    \"note\": \"Giao giờ hành chính\"\n  },\n  \"paymentMethod\": \"COD\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "TC12 Setup - Admin ẩn prod-6",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Hidden OK\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/products/prod-6",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "products",
+                "prod-6"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"isHidden\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "TC12 - Checkout sản phẩm bị ẩn (409 PRODUCT_UNAVAILABLE)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"TC12 Status 409\", () => pm.response.to.have.status(409));",
+                  "pm.test(\"TC12 Code PRODUCT_UNAVAILABLE\", () => pm.expect(pm.response.json().code).to.eql(\"PRODUCT_UNAVAILABLE\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{customerToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/orders",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "orders"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"items\": [\n    {\n      \"id\": \"prod-6\",\n      \"quantity\": 1\n    }\n  ],\n  \"receiver\": {\n    \"fullName\": \"Nguyễn Thị Hương\",\n    \"phone\": \"0912345678\",\n    \"address\": \"Số 15 Ngõ 91 Nguyễn Chí Thanh, Đống Đa, Hà Nội\",\n    \"note\": \"Giao giờ hành chính\"\n  },\n  \"paymentMethod\": \"COD\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "TC13 Setup - Admin đổi giá prod-4 lên 199000",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Price updated\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/products/prod-4",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "products",
+                "prod-4"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"price\": 199000\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "TC13 - Checkout gửi expectedPrice cũ 145000 (409 PRICE_CHANGED)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"TC13 Detects price mismatch (409)\", () => pm.response.to.have.status(409));",
+                  "const d = pm.response.json();",
+                  "pm.test(\"TC13 Code PRICE_CHANGED + newPrice 199000\", () => { pm.expect(d.code).to.eql(\"PRICE_CHANGED\"); pm.expect(d.changedItems[0].newPrice).to.eql(199000); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{customerToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/orders",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "orders"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"items\": [\n    {\n      \"id\": \"prod-4\",\n      \"quantity\": 1,\n      \"expectedPrice\": 145000\n    }\n  ],\n  \"receiver\": {\n    \"fullName\": \"Nguyễn Thị Hương\",\n    \"phone\": \"0912345678\",\n    \"address\": \"Số 15 Ngõ 91 Nguyễn Chí Thanh, Đống Đa, Hà Nội\",\n    \"note\": \"Giao giờ hành chính\"\n  },\n  \"paymentMethod\": \"COD\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "04. Địa chỉ, Phí ship & Voucher (TC14, TC15, TC16, TC17, TC19)",
+      "item": [
+        {
+          "name": "TC14 - Thiếu thông tin & SĐT sai định dạng (400 VALIDATION_ERROR)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"TC14 Status 400\", () => pm.response.to.have.status(400));",
+                  "const errs = pm.response.json().errors;",
+                  "pm.test(\"TC14 Trả lỗi rõ từng field\", () => { pm.expect(errs.fullName).to.be.a(\"string\"); pm.expect(errs.phone).to.be.a(\"string\"); pm.expect(errs.address).to.be.a(\"string\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{customerToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/orders",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "orders"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"items\": [\n    {\n      \"id\": \"prod-2\",\n      \"quantity\": 1\n    }\n  ],\n  \"receiver\": {\n    \"fullName\": \"\",\n    \"phone\": \"12345\",\n    \"address\": \"HN\"\n  },\n  \"paymentMethod\": \"COD\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "TC15 - XSS + Emoji + Chuỗi >500 ký tự được lọc an toàn (201)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"TC15 Status 201\", () => pm.response.to.have.status(201));",
+                  "const r = pm.response.json().receiver;",
+                  "pm.test(\"TC15 Không chứa <script> & cắt <=500 ký tự\", () => { pm.expect(r.fullName).to.not.include(\"<script>\"); pm.expect(r.note.length).to.be.at.most(500); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{customerToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/orders",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "orders"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"items\": [\n    {\n      \"id\": \"prod-2\",\n      \"quantity\": 1\n    }\n  ],\n  \"receiver\": {\n    \"fullName\": \"Hương 🐶 <script>alert(1)</script>\",\n    \"phone\": \"0912345678\",\n    \"address\": \"Số 15 Ngõ 91 Nguyễn Chí Thanh 🐾 Hà Nội\",\n    \"note\": \"<b>Giao nhanh</b> AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"\n  },\n  \"paymentMethod\": \"COD\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "TC16 - Phí ship vùng xa remote = 60.000đ",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"TC16 Status 201\", () => pm.response.to.have.status(201));",
+                  "pm.test(\"TC16 Shipping fee = 60000\", () => pm.expect(pm.response.json().shippingFee).to.eql(60000));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{customerToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/orders",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "orders"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"items\": [\n    {\n      \"id\": \"prod-2\",\n      \"quantity\": 2\n    }\n  ],\n  \"receiver\": {\n    \"fullName\": \"Nguyễn Thị Hương\",\n    \"phone\": \"0912345678\",\n    \"address\": \"Số 15 Ngõ 91 Nguyễn Chí Thanh, Đống Đa, Hà Nội\",\n    \"note\": \"Giao giờ hành chính\"\n  },\n  \"paymentMethod\": \"COD\",\n  \"shippingRegion\": \"remote\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "TC17 - Voucher PETCARE10 không đủ đơn tối thiểu 300K (400)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"TC17 Rejected (400)\", () => pm.response.to.have.status(400));",
+                  "pm.test(\"TC17 Code VOUCHER_MIN_ORDER\", () => pm.expect(pm.response.json().code).to.eql(\"VOUCHER_MIN_ORDER\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/vouchers/validate",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "vouchers",
+                "validate"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"code\": \"PETCARE10\",\n  \"subtotal\": 44000,\n  \"userEmail\": \"customer@petosory.vn\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "TC19a - Mã hết hạn EXPIRED2025 (400 VOUCHER_EXPIRED)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"TC19a Status 400\", () => pm.response.to.have.status(400));",
+                  "pm.test(\"TC19a VOUCHER_EXPIRED\", () => pm.expect(pm.response.json().code).to.eql(\"VOUCHER_EXPIRED\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/vouchers/validate",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "vouchers",
+                "validate"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"code\": \"EXPIRED2025\",\n  \"subtotal\": 500000,\n  \"userEmail\": \"customer@petosory.vn\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "TC19b - Mã chưa tới giờ hiệu lực FUTURE2099 (400 VOUCHER_NOT_STARTED)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"TC19b Status 400\", () => pm.response.to.have.status(400));",
+                  "pm.test(\"TC19b VOUCHER_NOT_STARTED\", () => pm.expect(pm.response.json().code).to.eql(\"VOUCHER_NOT_STARTED\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/vouchers/validate",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "vouchers",
+                "validate"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"code\": \"FUTURE2099\",\n  \"subtotal\": 500000,\n  \"userEmail\": \"customer@petosory.vn\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "TC19c - Mã dành riêng tài khoản khác VIPONLY (400 VOUCHER_FORBIDDEN)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"TC19c Status 400\", () => pm.response.to.have.status(400));",
+                  "pm.test(\"TC19c VOUCHER_FORBIDDEN\", () => pm.expect(pm.response.json().code).to.eql(\"VOUCHER_FORBIDDEN\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/vouchers/validate",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "vouchers",
+                "validate"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"code\": \"VIPONLY\",\n  \"subtotal\": 500000,\n  \"userEmail\": \"customer@petosory.vn\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "05. Thanh toán Online & Webhook (TC20, TC21, TC22)",
+      "item": [
+        {
+          "name": "Reset trước nhóm Payment",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Reset OK\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/test/reset",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "test",
+                "reset"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "TC20a - Tạo đơn VNPAY (PENDING_PAYMENT, trừ tồn kho giữ chỗ)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"TC20a Created 201\", () => pm.response.to.have.status(201));",
+                  "const d = pm.response.json();",
+                  "pm.environment.set(\"tc20OrderId\", d.id);",
+                  "pm.test(\"TC20a PENDING_PAYMENT\", () => pm.expect(d.status).to.eql(\"PENDING_PAYMENT\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{customerToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/orders",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "orders"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"items\": [\n    {\n      \"id\": \"prod-3\",\n      \"quantity\": 1\n    }\n  ],\n  \"receiver\": {\n    \"fullName\": \"Nguyễn Thị Hương\",\n    \"phone\": \"0912345678\",\n    \"address\": \"Số 15 Ngõ 91 Nguyễn Chí Thanh, Đống Đa, Hà Nội\",\n    \"note\": \"Giao giờ hành chính\"\n  },\n  \"paymentMethod\": \"VNPAY\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "TC20b - Webhook SUCCESS -> Đã thanh toán Online",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"TC20b Webhook 200\", () => pm.response.to.have.status(200));",
+                  "const o = pm.response.json().order;",
+                  "pm.test(\"TC20b Đã thanh toán\", () => { pm.expect(o.status).to.eql(\"PENDING\"); pm.expect(o.paymentStatus).to.include(\"Đã thanh toán\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/payments/webhook",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "payments",
+                "webhook"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"orderId\": \"{{tc20OrderId}}\",\n  \"status\": \"SUCCESS\",\n  \"gateway\": \"VNPAY\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "TC21a - Tạo đơn MOMO (stock prod-3 từ 14 còn 13)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"TC21a Created\", () => pm.response.to.have.status(201));",
+                  "pm.environment.set(\"tc21OrderId\", pm.response.json().id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{customerToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/orders",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "orders"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"items\": [\n    {\n      \"id\": \"prod-3\",\n      \"quantity\": 1\n    }\n  ],\n  \"receiver\": {\n    \"fullName\": \"Nguyễn Thị Hương\",\n    \"phone\": \"0912345678\",\n    \"address\": \"Số 15 Ngõ 91 Nguyễn Chí Thanh, Đống Đa, Hà Nội\",\n    \"note\": \"Giao giờ hành chính\"\n  },\n  \"paymentMethod\": \"MOMO\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "TC21b - Webhook CANCELLED -> Hủy đơn & hoàn tồn kho về 14",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"TC21b Webhook 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"TC21b stockRestored = true\", () => pm.expect(pm.response.json().stockRestored).to.eql(true));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/payments/webhook",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "payments",
+                "webhook"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"orderId\": \"{{tc21OrderId}}\",\n  \"status\": \"CANCELLED\",\n  \"gateway\": \"MOMO\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "TC21c - Verify stock prod-3 đã hoàn về 14",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"TC21c Stock restored to 14\", () => pm.expect(pm.response.json().stock).to.eql(14));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/products/prod-3",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "products",
+                "prod-3"
+              ]
+            }
+          }
+        },
+        {
+          "name": "TC22a - Tạo đơn VNPAY rồi giả lập FAILED -> giữ nguyên đơn",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"TC22a Created\", () => pm.response.to.have.status(201));",
+                  "pm.environment.set(\"tc22OrderId\", pm.response.json().id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{customerToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/orders",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "orders"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"items\": [\n    {\n      \"id\": \"prod-7\",\n      \"quantity\": 1\n    }\n  ],\n  \"receiver\": {\n    \"fullName\": \"Nguyễn Thị Hương\",\n    \"phone\": \"0912345678\",\n    \"address\": \"Số 15 Ngõ 91 Nguyễn Chí Thanh, Đống Đa, Hà Nội\",\n    \"note\": \"Giao giờ hành chính\"\n  },\n  \"paymentMethod\": \"VNPAY\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "TC22b - Webhook FAILED (Thẻ không đủ số dư)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"TC22b Retryable = true\", () => pm.expect(pm.response.json().retryable).to.eql(true));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/payments/webhook",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "payments",
+                "webhook"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"orderId\": \"{{tc22OrderId}}\",\n  \"status\": \"FAILED\",\n  \"failureReason\": \"Thẻ không đủ số dư\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "TC22c - Chuyển đơn thất bại sang COD mà không mất dữ liệu đơn",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"TC22c Switched to COD (200)\", () => pm.response.to.have.status(200));",
+                  "const o = pm.response.json();",
+                  "pm.test(\"TC22c PaymentMethod COD & Status PENDING\", () => { pm.expect(o.paymentMethod).to.eql(\"COD\"); pm.expect(o.status).to.eql(\"PENDING\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{customerToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/orders/{{tc22OrderId}}/switch-cod",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "orders",
+                "{{tc22OrderId}}",
+                "switch-cod"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "06. Bảo mật & Quyền hạn (TC26, TC27, TC28, TC29)",
+      "item": [
+        {
+          "name": "TC26 - Sửa giá price = 1đ trong payload -> Backend tự tính đúng giá DB (385.000đ)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"TC26 Status 201\", () => pm.response.to.have.status(201));",
+                  "const d = pm.response.json();",
+                  "pm.test(\"TC26 Tuyệt đối không tin giá 1đ từ client\", () => { pm.expect(d.items[0].price).to.eql(385000); pm.expect(d.subtotal).to.eql(385000); pm.expect(d.totalAmount).to.eql(410000); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{customerToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/orders",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "orders"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"items\": [\n    {\n      \"id\": \"prod-1\",\n      \"quantity\": 1,\n      \"price\": 1\n    }\n  ],\n  \"receiver\": {\n    \"fullName\": \"Nguyễn Thị Hương\",\n    \"phone\": \"0912345678\",\n    \"address\": \"Số 15 Ngõ 91 Nguyễn Chí Thanh, Đống Đa, Hà Nội\",\n    \"note\": \"Giao giờ hành chính\"\n  },\n  \"paymentMethod\": \"COD\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "TC27a - Giả mạo userId của tài khoản khác -> 403 Forbidden",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"TC27a Status 403 Forbidden\", () => pm.response.to.have.status(403));",
+                  "pm.test(\"TC27a Code FORBIDDEN_USER_MISMATCH\", () => pm.expect(pm.response.json().code).to.eql(\"FORBIDDEN_USER_MISMATCH\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{customerToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/orders",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "orders"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"userId\": \"usr-102\",\n  \"items\": [\n    {\n      \"id\": \"prod-2\",\n      \"quantity\": 1\n    }\n  ],\n  \"receiver\": {\n    \"fullName\": \"Nguyễn Thị Hương\",\n    \"phone\": \"0912345678\",\n    \"address\": \"Số 15 Ngõ 91 Nguyễn Chí Thanh, Đống Đa, Hà Nội\",\n    \"note\": \"Giao giờ hành chính\"\n  },\n  \"paymentMethod\": \"COD\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "TC27b - Giả mạo addressId của tài khoản khác -> 403 Forbidden",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"TC27b Status 403 Forbidden\", () => pm.response.to.have.status(403));",
+                  "pm.test(\"TC27b Code FORBIDDEN_ADDRESS\", () => pm.expect(pm.response.json().code).to.eql(\"FORBIDDEN_ADDRESS\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{customerToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/orders",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "orders"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"addressId\": \"addr-102\",\n  \"items\": [\n    {\n      \"id\": \"prod-2\",\n      \"quantity\": 1\n    }\n  ],\n  \"receiver\": {\n    \"fullName\": \"Nguyễn Thị Hương\",\n    \"phone\": \"0912345678\",\n    \"address\": \"Số 15 Ngõ 91 Nguyễn Chí Thanh, Đống Đa, Hà Nội\",\n    \"note\": \"Giao giờ hành chính\"\n  },\n  \"paymentMethod\": \"COD\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "TC28 - Truyền số lượng âm quantity = -5 -> 400 Bad Request",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"TC28 Status 400 Bad Request\", () => pm.response.to.have.status(400));",
+                  "pm.test(\"TC28 Code INVALID_QUANTITY\", () => pm.expect(pm.response.json().code).to.eql(\"INVALID_QUANTITY\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{customerToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/orders",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "orders"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"items\": [\n    {\n      \"id\": \"prod-1\",\n      \"quantity\": -5\n    }\n  ],\n  \"receiver\": {\n    \"fullName\": \"Nguyễn Thị Hương\",\n    \"phone\": \"0912345678\",\n    \"address\": \"Số 15 Ngõ 91 Nguyễn Chí Thanh, Đống Đa, Hà Nội\",\n    \"note\": \"Giao giờ hành chính\"\n  },\n  \"paymentMethod\": \"COD\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "TC29a - Token hết hạn (expired-token) -> 401 TOKEN_EXPIRED",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"TC29a Status 401 Unauthorized\", () => pm.response.to.have.status(401));",
+                  "pm.test(\"TC29a Code TOKEN_EXPIRED\", () => pm.expect(pm.response.json().code).to.eql(\"TOKEN_EXPIRED\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{expiredToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/orders",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "orders"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"items\": [\n    {\n      \"id\": \"prod-1\",\n      \"quantity\": 1\n    }\n  ],\n  \"receiver\": {\n    \"fullName\": \"Nguyễn Thị Hương\",\n    \"phone\": \"0912345678\",\n    \"address\": \"Số 15 Ngõ 91 Nguyễn Chí Thanh, Đống Đa, Hà Nội\",\n    \"note\": \"Giao giờ hành chính\"\n  },\n  \"paymentMethod\": \"COD\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "TC29b - Tài khoản bị khóa (banned) -> 403 ACCOUNT_BANNED",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"TC29b Status 403 Forbidden\", () => pm.response.to.have.status(403));",
+                  "pm.test(\"TC29b Code ACCOUNT_BANNED\", () => pm.expect(pm.response.json().code).to.eql(\"ACCOUNT_BANNED\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{bannedToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/orders",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "orders"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"items\": [\n    {\n      \"id\": \"prod-1\",\n      \"quantity\": 1\n    }\n  ],\n  \"receiver\": {\n    \"fullName\": \"Nguyễn Thị Hương\",\n    \"phone\": \"0912345678\",\n    \"address\": \"Số 15 Ngõ 91 Nguyễn Chí Thanh, Đống Đa, Hà Nội\",\n    \"note\": \"Giao giờ hành chính\"\n  },\n  \"paymentMethod\": \"COD\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

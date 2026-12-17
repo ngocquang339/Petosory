@@ -1,0 +1,1019 @@
+{
+  "info": {
+    "name": "Petosory Map & Spa/Vet Booking API Suite (30 Test Cases)",
+    "_postman_id": "petosory-map-booking-30tc-v1",
+    "description": "Bộ kiểm thử Postman cho bản đồ Pet Map, bộ lọc (FL01-FL05, MP07), đặt lịch Spa/Thú y (BK01-BK07), đồng thời & trạng thái cơ sở (CC01-CC03), đổi lịch (RS01-RS02), hủy lịch (CN01-CN02) và bảo mật/phân quyền (SC02-SC04).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "00. Setup — Reset Sandbox (Clock 2026-12-20 10:30)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Sandbox reset succeeds (200)', () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"nowIso\": \"2026-12-20T10:30:00\",\n  \"spaOverrides\": {\n    \"real-pethealth-tqd\": { \"rating\": 4.9, \"reviewCount\": 10 },\n    \"real-2vet-duonglang\": { \"rating\": 4.7, \"reviewCount\": 6 },\n    \"real-tropicpet-kimma\": { \"rating\": 4.5, \"reviewCount\": 4 },\n    \"real-vet-budget-dongda\": { \"rating\": 3.5, \"reviewCount\": 2 }\n  }\n}"
+        },
+        "url": "{{baseUrl}}/api/test/reset"
+      }
+    },
+    {
+      "name": "FL01 — Filter by Radius (2km vs 20km)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status 200', () => pm.response.to.have.status(200));",
+              "const body = pm.response.json();",
+              "pm.test('All items within 2km radius', () => {",
+              "  pm.expect(body.items.length).to.be.above(0);",
+              "  body.items.forEach(s => pm.expect(s.distanceKm).to.be.at.most(2));",
+              "});",
+              "pm.collectionVariables.set('count2km', String(body.total));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/spas?lat=21.0182&lng=105.8245&radiusKm=2"
+      }
+    },
+    {
+      "name": "FL01b — Expand Radius to 20km returns more facilities",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status 200', () => pm.response.to.have.status(200));",
+              "const body = pm.response.json();",
+              "const count2km = Number(pm.collectionVariables.get('count2km') || 0);",
+              "pm.test('20km radius includes more facilities than 2km', () => {",
+              "  pm.expect(body.total).to.be.above(count2km);",
+              "  body.items.forEach(s => pm.expect(s.distanceKm).to.be.at.most(20));",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/spas?lat=21.0182&lng=105.8245&radiusKm=20"
+      }
+    },
+    {
+      "name": "FL02 — Filter Type: Vet Clinics Only",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status 200', () => pm.response.to.have.status(200));",
+              "const body = pm.response.json();",
+              "pm.test('All returned facilities are Vet clinics', () => {",
+              "  pm.expect(body.items.length).to.be.above(0);",
+              "  body.items.forEach(s => pm.expect(s.category).to.eql('vet'));",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/spas?type=vet"
+      }
+    },
+    {
+      "name": "FL02b — Filter Type: Pet Spas Only",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status 200', () => pm.response.to.have.status(200));",
+              "const body = pm.response.json();",
+              "pm.test('All returned facilities are Pet Spas', () => {",
+              "  pm.expect(body.items.length).to.be.above(0);",
+              "  body.items.forEach(s => pm.expect(s.category).to.eql('spa'));",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/spas?type=spa"
+      }
+    },
+    {
+      "name": "FL03 — Filter Open Now + Available Slots Today",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status 200', () => pm.response.to.have.status(200));",
+              "const body = pm.response.json();",
+              "const ids = body.items.map(s => s.id);",
+              "pm.test('Closed spa & full-today vet excluded', () => {",
+              "  pm.expect(ids).to.not.include('real-spa-closed-dongda');",
+              "  pm.expect(ids).to.not.include('real-vet-budget-dongda');",
+              "  body.items.forEach(s => {",
+              "    pm.expect(s.isOpen).to.eql(true);",
+              "    pm.expect(s.hasSlotsToday).to.eql(true);",
+              "  });",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/spas?openOnly=true&hasSlotsToday=true"
+      }
+    },
+    {
+      "name": "FL04 — Search by Service Keyword ('tiêm phòng') & Sort by Rating",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status 200', () => pm.response.to.have.status(200));",
+              "const body = pm.response.json();",
+              "pm.test('Every result matches tiêm phòng and sorted by rating desc', () => {",
+              "  pm.expect(body.items.length).to.be.above(0);",
+              "  for (let i = 0; i < body.items.length; i++) {",
+              "    const hasKw = body.items[i].services.some(s => s.name.toLowerCase().includes('tiêm phòng'));",
+              "    pm.expect(hasKw).to.eql(true);",
+              "    if (i > 0) pm.expect(body.items[i].rating).to.be.at.most(body.items[i - 1].rating);",
+              "  }",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/spas?q=ti%C3%AAm%20ph%C3%B2ng&sort=rating"
+      }
+    },
+    {
+      "name": "FL05 — Combined Filters (5km + Vet + Open + Rating >= 4.0)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status 200', () => pm.response.to.have.status(200));",
+              "const body = pm.response.json();",
+              "pm.test('Every result satisfies all 4 combined conditions', () => {",
+              "  pm.expect(body.items.length).to.be.above(0);",
+              "  body.items.forEach(s => {",
+              "    pm.expect(s.distanceKm).to.be.at.most(5);",
+              "    pm.expect(s.category).to.eql('vet');",
+              "    pm.expect(s.isOpen).to.eql(true);",
+              "    pm.expect(s.rating).to.be.at.least(4.0);",
+              "  });",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/spas?lat=21.0182&lng=105.8245&radiusKm=5&type=vet&openOnly=true&minRating=4"
+      }
+    },
+    {
+      "name": "MP07 — Empty Area Returns 0 Items & Empty State Copy",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status 200 with empty state message', () => {",
+              "  pm.response.to.have.status(200);",
+              "  const data = pm.response.json();",
+              "  pm.expect(data.total).to.eql(0);",
+              "  pm.expect(data.emptyMessage).to.include('Chưa có tiệm spa hoặc thú y nào');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/spas?lat=21.2580&lng=105.8490&radiusKm=2"
+      }
+    },
+    {
+      "name": "BK01 — Happy Path: Book Spa on Open Slot",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Creates Spa booking (201)', () => pm.response.to.have.status(201));",
+              "const b = pm.response.json();",
+              "pm.test('Has booking ID, spa, pet, service, date/time', () => {",
+              "  pm.expect(b.id).to.match(/^BK-/);",
+              "  pm.expect(b.spaId).to.eql('real-kunmiu-antrach');",
+              "  pm.expect(b.petName).to.eql('Mochi');",
+              "  pm.expect(b.bookingDate).to.eql('2026-12-22');",
+              "  pm.expect(b.bookingTime).to.eql('09:00');",
+              "  pm.expect(b.status).to.eql('PENDING');",
+              "});",
+              "pm.collectionVariables.set('spaBookingId', b.id);",
+              "pm.collectionVariables.set('catPrice', String(b.price));",
+              "pm.collectionVariables.set('catDuration', String(b.estimatedDurationMinutes));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{customerToken}}" },
+          { "key": "Idempotency-Key", "value": "pm-bk01-key" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"spaId\": \"real-kunmiu-antrach\",\n  \"serviceName\": \"Tắm spa sục ozon & Sấy tạo kiểu\",\n  \"petIds\": [\"pet-1\"],\n  \"bookingDate\": \"2026-12-22\",\n  \"bookingTime\": \"09:00\",\n  \"userLat\": 21.0182,\n  \"userLng\": 105.8245,\n  \"note\": \"Bé Mochi hơi nhát máy sấy\"\n}"
+        },
+        "url": "{{baseUrl}}/api/bookings"
+      }
+    },
+    {
+      "name": "BK02 — Happy Path: Book Vet Clinic with Symptom Note",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Creates Vet booking (201)', () => pm.response.to.have.status(201));",
+              "const b = pm.response.json();",
+              "pm.test('Saves symptom note & Vet category', () => {",
+              "  pm.expect(b.spaCategory).to.eql('vet');",
+              "  pm.expect(b.note).to.include('ho nhẹ');",
+              "  pm.expect(['PENDING', 'CONFIRMED']).to.include(b.status);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{customerToken}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"spaId\": \"real-pethealth-tqd\",\n  \"serviceName\": \"Khám lâm sàng & Tư vấn thú y tổng quát\",\n  \"petIds\": [\"pet-2\"],\n  \"bookingDate\": \"2026-12-22\",\n  \"bookingTime\": \"10:00\",\n  \"userLat\": 21.0182,\n  \"userLng\": 105.8245,\n  \"note\": \"Bé Lucky ho nhẹ 2 ngày, biếng ăn\"\n}"
+        },
+        "url": "{{baseUrl}}/api/bookings"
+      }
+    },
+    {
+      "name": "BK03 — Multi-Pet Booking (2 Pets Attached)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Creates multi-pet booking (201)', () => pm.response.to.have.status(201));",
+              "const b = pm.response.json();",
+              "pm.test('Both pet profiles attached and total summed', () => {",
+              "  pm.expect(b.pets.length).to.eql(2);",
+              "  pm.expect(b.petIds).to.include('pet-1');",
+              "  pm.expect(b.petIds).to.include('pet-2');",
+              "  pm.expect(b.price).to.be.above(Number(pm.collectionVariables.get('catPrice')));",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{customerToken}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"spaId\": \"real-kunmiu-antrach\",\n  \"serviceName\": \"Tắm spa sục ozon & Sấy tạo kiểu\",\n  \"petIds\": [\"pet-1\", \"pet-2\"],\n  \"bookingDate\": \"2026-12-22\",\n  \"bookingTime\": \"11:00\",\n  \"userLat\": 21.0182,\n  \"userLng\": 105.8245\n}"
+        },
+        "url": "{{baseUrl}}/api/bookings"
+      }
+    },
+    {
+      "name": "BK04 — Check Past & Booked Slots Status",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status 200', () => pm.response.to.have.status(200));",
+              "const body = pm.response.json();",
+              "const s09 = body.slots.find(s => s.time === '09:00');",
+              "const s14 = body.slots.find(s => s.time === '14:00');",
+              "pm.test('09:00 is past & unavailable at 10:30, 14:00 is available', () => {",
+              "  pm.expect(s09.isPast).to.eql(true);",
+              "  pm.expect(s09.available).to.eql(false);",
+              "  pm.expect(s14.available).to.eql(true);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/spas/real-kunmiu-antrach/slots?date=2026-12-20"
+      }
+    },
+    {
+      "name": "BK04b — Reject Past Slot Booking (400 SLOT_PAST)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Rejects past slot (400 SLOT_PAST)', () => {",
+              "  pm.response.to.have.status(400);",
+              "  pm.expect(pm.response.json().code).to.eql('SLOT_PAST');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{customerToken}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"spaId\": \"real-kunmiu-antrach\",\n  \"serviceName\": \"Tắm spa sục ozon & Sấy tạo kiểu\",\n  \"petIds\": [\"pet-1\"],\n  \"bookingDate\": \"2026-12-20\",\n  \"bookingTime\": \"09:00\"\n}"
+        },
+        "url": "{{baseUrl}}/api/bookings"
+      }
+    },
+    {
+      "name": "BK05 — Out-of-Range Booking Guard (> 20km -> 400 OUT_OF_SERVICE_RANGE)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Blocks out-of-range booking (400)', () => {",
+              "  pm.response.to.have.status(400);",
+              "  pm.expect(pm.response.json().code).to.eql('OUT_OF_SERVICE_RANGE');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{customerToken}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"spaId\": \"real-kunmiu-antrach\",\n  \"serviceName\": \"Tắm spa sục ozon & Sấy tạo kiểu\",\n  \"petIds\": [\"pet-1\"],\n  \"bookingDate\": \"2026-12-22\",\n  \"bookingTime\": \"14:00\",\n  \"userLat\": 19.8067,\n  \"userLng\": 105.7852\n}"
+        },
+        "url": "{{baseUrl}}/api/bookings"
+      }
+    },
+    {
+      "name": "BK06 — Missing Required Fields Returns 400 VALIDATION_ERROR",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Rejects missing pet/service/slot (400)', () => {",
+              "  pm.response.to.have.status(400);",
+              "  const d = pm.response.json();",
+              "  pm.expect(d.code).to.eql('VALIDATION_ERROR');",
+              "  pm.expect(d.errors).to.have.property('pet');",
+              "  pm.expect(d.errors).to.have.property('service');",
+              "  pm.expect(d.errors).to.have.property('slot');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{customerToken}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"spaId\": \"real-kunmiu-antrach\",\n  \"serviceName\": \"\",\n  \"petIds\": [],\n  \"bookingDate\": \"2026-12-22\",\n  \"bookingTime\": \"\"\n}"
+        },
+        "url": "{{baseUrl}}/api/bookings"
+      }
+    },
+    {
+      "name": "BK07 — Dynamic Price & Duration for Large Dog (>15kg) vs Small Cat (<5kg)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status 201', () => pm.response.to.have.status(201));",
+              "const b = pm.response.json();",
+              "const catPrice = Number(pm.collectionVariables.get('catPrice'));",
+              "const catDuration = Number(pm.collectionVariables.get('catDuration'));",
+              "pm.test('Large dog (>15kg) costs more and takes longer than cat (<5kg)', () => {",
+              "  pm.expect(b.price).to.be.above(catPrice);",
+              "  pm.expect(b.estimatedDurationMinutes).to.be.above(catDuration);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{customerToken}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"spaId\": \"real-kunmiu-antrach\",\n  \"serviceName\": \"Tắm spa sục ozon & Sấy tạo kiểu\",\n  \"petIds\": [\"pet-3\"],\n  \"bookingDate\": \"2026-12-22\",\n  \"bookingTime\": \"14:00\"\n}"
+        },
+        "url": "{{baseUrl}}/api/bookings"
+      }
+    },
+    {
+      "name": "CC01 — Second User Attempting Same Booked Slot Gets 409 SLOT_FULL",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Rejects competing booking on full slot (409 SLOT_FULL)', () => {",
+              "  pm.response.to.have.status(409);",
+              "  pm.expect(pm.response.json().code).to.eql('SLOT_FULL');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{customer2Token}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"spaId\": \"real-kunmiu-antrach\",\n  \"serviceName\": \"Tắm spa sục ozon & Sấy tạo kiểu\",\n  \"petIds\": [\"pet-201\"],\n  \"bookingDate\": \"2026-12-22\",\n  \"bookingTime\": \"09:00\"\n}"
+        },
+        "url": "{{baseUrl}}/api/bookings"
+      }
+    },
+    {
+      "name": "CC02 — Duplicate Request with Same Idempotency-Key Deduplicated",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Returns deduplicated single booking (200)', () => {",
+              "  pm.response.to.have.status(200);",
+              "  const b = pm.response.json();",
+              "  pm.expect(b.deduplicated).to.eql(true);",
+              "  pm.expect(b.id).to.eql(pm.collectionVariables.get('spaBookingId'));",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{customerToken}}" },
+          { "key": "Idempotency-Key", "value": "pm-bk01-key" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"spaId\": \"real-kunmiu-antrach\",\n  \"serviceName\": \"Tắm spa sục ozon & Sấy tạo kiểu\",\n  \"petIds\": [\"pet-1\"],\n  \"bookingDate\": \"2026-12-22\",\n  \"bookingTime\": \"09:00\"\n}"
+        },
+        "url": "{{baseUrl}}/api/bookings"
+      }
+    },
+    {
+      "name": "CC03a — Facility Suspends Accepting Bookings",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": ["pm.test('Spa paused (200)', () => pm.response.to.have.status(200));"]
+          }
+        }
+      ],
+      "request": {
+        "method": "PATCH",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{ \"acceptingBookings\": false }" },
+        "url": "{{baseUrl}}/api/spas/real-cutepets-khamthien"
+      }
+    },
+    {
+      "name": "CC03b — Reject Booking When Facility Paused (409 SPA_UNAVAILABLE)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Rejects booking for paused spa (409)', () => {",
+              "  pm.response.to.have.status(409);",
+              "  pm.expect(pm.response.json().code).to.eql('SPA_UNAVAILABLE');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{customerToken}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"spaId\": \"real-cutepets-khamthien\",\n  \"serviceName\": \"Combo tắm gội dưỡng lông & Cắt móng\",\n  \"petIds\": [\"pet-1\"],\n  \"bookingDate\": \"2026-12-22\",\n  \"bookingTime\": \"10:00\"\n}"
+        },
+        "url": "{{baseUrl}}/api/bookings"
+      }
+    },
+    {
+      "name": "CC03c — Facility Changes Working Hours -> Reject Out-of-Hours Slot",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": ["pm.test('Spa hours updated (200)', () => pm.response.to.have.status(200));"]
+          }
+        }
+      ],
+      "request": {
+        "method": "PATCH",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{ \"acceptingBookings\": true, \"openTime\": \"14:00 - 18:00\" }" },
+        "url": "{{baseUrl}}/api/spas/real-cutepets-khamthien"
+      }
+    },
+    {
+      "name": "CC03d — Booking Outside Updated Hours Returns 409 OUTSIDE_WORKING_HOURS",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Rejects slot outside working hours (409)', () => {",
+              "  pm.response.to.have.status(409);",
+              "  pm.expect(pm.response.json().code).to.eql('OUTSIDE_WORKING_HOURS');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{customerToken}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"spaId\": \"real-cutepets-khamthien\",\n  \"serviceName\": \"Combo tắm gội dưỡng lông & Cắt móng\",\n  \"petIds\": [\"pet-1\"],\n  \"bookingDate\": \"2026-12-22\",\n  \"bookingTime\": \"09:00\"\n}"
+        },
+        "url": "{{baseUrl}}/api/bookings"
+      }
+    },
+    {
+      "name": "RS01 — Reschedule Existing Booking to Open Slot (09:00 -> 15:00)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Reschedules successfully keeping same ID & history', () => {",
+              "  pm.response.to.have.status(200);",
+              "  const b = pm.response.json();",
+              "  pm.expect(b.id).to.eql(pm.collectionVariables.get('spaBookingId'));",
+              "  pm.expect(b.bookingTime).to.eql('15:00');",
+              "  pm.expect(b.history.length).to.be.at.least(2);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "PATCH",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{customerToken}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{ \"bookingDate\": \"2026-12-22\", \"bookingTime\": \"15:00\" }"
+        },
+        "url": "{{baseUrl}}/api/bookings/{{spaBookingId}}/reschedule"
+      }
+    },
+    {
+      "name": "RS01b — Verify Old Slot (09:00) Is Released and Available Again",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Old 09:00 slot is now available again', () => {",
+              "  pm.response.to.have.status(200);",
+              "  const s09 = pm.response.json().slots.find(s => s.time === '09:00');",
+              "  pm.expect(s09.available).to.eql(true);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/spas/real-kunmiu-antrach/slots?date=2026-12-22"
+      }
+    },
+    {
+      "name": "RS02 — Reschedule to Already-Full Slot (14:00) Rejected (409 SLOT_FULL)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Rejects reschedule to full slot (409 SLOT_FULL)', () => {",
+              "  pm.response.to.have.status(409);",
+              "  pm.expect(pm.response.json().code).to.eql('SLOT_FULL');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "PATCH",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{customerToken}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{ \"bookingDate\": \"2026-12-22\", \"bookingTime\": \"14:00\" }"
+        },
+        "url": "{{baseUrl}}/api/bookings/{{spaBookingId}}/reschedule"
+      }
+    },
+    {
+      "name": "RS02b — Confirm Original Slot (15:00) Remained Intact",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Original 15:00 slot untouched', () => {",
+              "  pm.response.to.have.status(200);",
+              "  pm.expect(pm.response.json().bookingTime).to.eql('15:00');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{customerToken}}" }],
+        "url": "{{baseUrl}}/api/bookings/{{spaBookingId}}"
+      }
+    },
+    {
+      "name": "CN01 — On-Time Cancel (>24h Before) -> Free Cancel & Slot Released",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Cancels on-time with 0 fee (200)', () => {",
+              "  pm.response.to.have.status(200);",
+              "  const b = pm.response.json();",
+              "  pm.expect(b.status).to.eql('CANCELLED');",
+              "  pm.expect(b.isLateCancel).to.eql(false);",
+              "  pm.expect(b.lateFee).to.eql(0);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{customerToken}}" }
+        ],
+        "body": { "mode": "raw", "raw": "{ \"reason\": \"Đổi kế hoạch\" }" },
+        "url": "{{baseUrl}}/api/bookings/{{spaBookingId}}/cancel"
+      }
+    },
+    {
+      "name": "CN01b — Verify Cancelled Slot (15:00) Is Released",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Cancelled slot 15:00 is available again', () => {",
+              "  pm.response.to.have.status(200);",
+              "  const s15 = pm.response.json().slots.find(s => s.time === '15:00');",
+              "  pm.expect(s15.available).to.eql(true);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/spas/real-kunmiu-antrach/slots?date=2026-12-22"
+      }
+    },
+    {
+      "name": "CN02a — Create Same-Day Booking (<24h Away) for Late Cancel Test",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Created same-day booking (201)', () => pm.response.to.have.status(201));",
+              "pm.collectionVariables.set('lateBookingId', pm.response.json().id);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{customerToken}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"spaId\": \"real-kunmiu-antrach\",\n  \"serviceName\": \"Tắm spa sục ozon & Sấy tạo kiểu\",\n  \"petIds\": [\"pet-1\"],\n  \"bookingDate\": \"2026-12-20\",\n  \"bookingTime\": \"15:00\"\n}"
+        },
+        "url": "{{baseUrl}}/api/bookings"
+      }
+    },
+    {
+      "name": "CN02b — Late Cancel Without Confirm Requires Fee Confirmation (409)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Warns late-cancel fee before confirming (409)', () => {",
+              "  pm.response.to.have.status(409);",
+              "  const d = pm.response.json();",
+              "  pm.expect(d.code).to.eql('LATE_CANCEL_CONFIRM_REQUIRED');",
+              "  pm.expect(d.isLateCancel).to.eql(true);",
+              "  pm.expect(d.lateFee).to.be.above(0);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{customerToken}}" }
+        ],
+        "body": { "mode": "raw", "raw": "{ \"reason\": \"Bận đột xuất\" }" },
+        "url": "{{baseUrl}}/api/bookings/{{lateBookingId}}/cancel"
+      }
+    },
+    {
+      "name": "CN02c — Late Cancel Confirmed Records Fee & Cancels Booking (200)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Records late cancel fee and CANCELLED status', () => {",
+              "  pm.response.to.have.status(200);",
+              "  const b = pm.response.json();",
+              "  pm.expect(b.status).to.eql('CANCELLED');",
+              "  pm.expect(b.isLateCancel).to.eql(true);",
+              "  pm.expect(b.lateFee).to.be.above(0);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{customerToken}}" }
+        ],
+        "body": { "mode": "raw", "raw": "{ \"reason\": \"Bận đột xuất\", \"confirmLateFee\": true }" },
+        "url": "{{baseUrl}}/api/bookings/{{lateBookingId}}/cancel"
+      }
+    },
+    {
+      "name": "SC02a — IDOR Guard: Booking With Another User's Pet ID -> 403",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Rejects foreign pet_id (403 FORBIDDEN_PET)', () => {",
+              "  pm.response.to.have.status(403);",
+              "  pm.expect(pm.response.json().code).to.eql('FORBIDDEN_PET');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{customerToken}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"spaId\": \"real-kunmiu-antrach\",\n  \"serviceName\": \"Tắm spa sục ozon & Sấy tạo kiểu\",\n  \"petIds\": [\"pet-201\"],\n  \"bookingDate\": \"2026-12-23\",\n  \"bookingTime\": \"10:00\"\n}"
+        },
+        "url": "{{baseUrl}}/api/bookings"
+      }
+    },
+    {
+      "name": "SC02b — IDOR Guard: Another User Attempting Reschedule -> 403",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Rejects foreign booking reschedule (403 FORBIDDEN_BOOKING)', () => {",
+              "  pm.response.to.have.status(403);",
+              "  pm.expect(pm.response.json().code).to.eql('FORBIDDEN_BOOKING');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "PATCH",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{customer2Token}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{ \"bookingDate\": \"2026-12-24\", \"bookingTime\": \"10:00\" }"
+        },
+        "url": "{{baseUrl}}/api/bookings/{{spaBookingId}}/reschedule"
+      }
+    },
+    {
+      "name": "SC03 — Unauthenticated & Expired Token Rejected (401)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Rejects expired token (401 TOKEN_EXPIRED)', () => {",
+              "  pm.response.to.have.status(401);",
+              "  pm.expect(pm.response.json().code).to.eql('TOKEN_EXPIRED');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{expiredToken}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"spaId\": \"real-kunmiu-antrach\",\n  \"serviceName\": \"Tắm spa sục ozon & Sấy tạo kiểu\",\n  \"petIds\": [\"pet-1\"],\n  \"bookingDate\": \"2026-12-24\",\n  \"bookingTime\": \"10:00\"\n}"
+        },
+        "url": "{{baseUrl}}/api/bookings"
+      }
+    },
+    {
+      "name": "SC04 — XSS Payload & Over-Length Note Sanitized & Capped (<=500 chars)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Sanitizes XSS & caps length safely (201)', () => {",
+              "  pm.response.to.have.status(201);",
+              "  const b = pm.response.json();",
+              "  pm.expect(b.note).to.not.include('<script');",
+              "  pm.expect(b.note).to.not.include('<img');",
+              "  pm.expect(b.note).to.not.include('onerror=');",
+              "  pm.expect(b.note.length).to.be.at.most(500);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{customerToken}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"spaId\": \"real-pethealth-tqd\",\n  \"serviceName\": \"Khám lâm sàng & Tư vấn thú y tổng quát\",\n  \"petIds\": [\"pet-1\"],\n  \"bookingDate\": \"2026-12-24\",\n  \"bookingTime\": \"11:00\",\n  \"note\": \"<script>window.__xss=1</script><img src=x onerror=alert(1)> Bé hơi sốt nhẹ và ho đêm. AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"\n}"
+        },
+        "url": "{{baseUrl}}/api/bookings"
+      }
+    },
+    {
+      "name": "99. Cleanup — Exit Sandbox & Restore Live Supabase Sync",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": ["pm.test('Restored live Supabase mode (200)', () => pm.response.to.have.status(200));"]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/api/test/exit-sandbox"
+      }
+    }
+  ]
+}

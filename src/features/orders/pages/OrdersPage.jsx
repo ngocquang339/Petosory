@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import React, { useState, useEffect, useCallback } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Package,
   Clock,
@@ -11,20 +11,36 @@ import {
   ChevronRight,
   XCircle,
   ShoppingBag,
+  Store,
+  Repeat,
+  Pause,
+  Play,
+  Bell,
 } from 'lucide-react';
-import { orderService } from '@/features/orders/services/orderService';
-import { formatCurrency, getOrderStatusInfo } from '@/shared/utils/helpers';
-import { useCart } from '@/features/cart/hooks/useCart';
-import Button from '@/shared/components/common/Button';
-import Modal from '@/shared/components/common/Modal';
-import FeedbackModal from '@/features/orders/components/FeedbackModal';
+import { orderService } from '../services/orderService';
+import { fulfillmentService } from '../services/fulfillmentService';
+import { formatCurrency, getOrderStatusInfo } from '../utils/helpers';
+import { useCart } from '../hooks/useCart';
+import { useAuth } from '../hooks/useAuth';
+import Button from '../components/common/Button';
+import Modal from '../components/common/Modal';
+import FeedbackModal from '../components/product/FeedbackModal';
 
 export const OrdersPage = () => {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const { addToCart } = useCart();
+  const { user } = useAuth();
   const [orders, setOrders] = useState([]);
+  const [autoships, setAutoships] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState('ALL');
+  const [activeTab, setActiveTab] = useState(() => searchParams.get('tab') || 'ALL');
+  const [actionToast, setActionToast] = useState(null);
+  const [autoshipBusyId, setAutoshipBusyId] = useState(null);
+
+  // Confirm Received Modal State
+  const [confirmReceiveOrder, setConfirmReceiveOrder] = useState(null);
+  const [isConfirmingReceive, setIsConfirmingReceive] = useState(false);
 
   // Cancel Order Modal State
   const [cancelModalOrder, setCancelModalOrder] = useState(null);
@@ -34,10 +50,29 @@ export const OrdersPage = () => {
   // Feedback Modal State
   const [feedbackOrder, setFeedbackOrder] = useState(null);
 
+  const fetchAutoships = useCallback(async () => {
+    try {
+      const state = await fulfillmentService.getState();
+      const all = state?.autoships || [];
+      const mine = user?.email
+        ? all.filter((s) => String(s.customerEmail || '').toLowerCase() === String(user.email).toLowerCase())
+        : all;
+      setAutoships(mine);
+    } catch (err) {
+      console.error(err);
+    }
+  }, [user?.email]);
+
   const fetchOrders = async () => {
+    if (activeTab === 'AUTOSHIP') {
+      setLoading(true);
+      await fetchAutoships();
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     try {
-      const data = await orderService.getMyOrders(activeTab);
+      const data = await orderService.getMyOrders(activeTab, user);
       setOrders(data);
     } catch (err) {
       console.error(err);
@@ -48,7 +83,40 @@ export const OrdersPage = () => {
 
   useEffect(() => {
     fetchOrders();
-  }, [activeTab]);
+    fetchAutoships();
+  }, [activeTab, user, fetchAutoships]);
+
+  useEffect(() => {
+    const unsubscribe = orderService.subscribeToOrders(() => {
+      fetchOrders();
+    });
+    const onFul = () => fetchAutoships();
+    window.addEventListener('petosory:fulfillment-updated', onFul);
+    return () => {
+      if (unsubscribe) unsubscribe();
+      window.removeEventListener('petosory:fulfillment-updated', onFul);
+    };
+  }, [activeTab, user, fetchAutoships]);
+
+  const handleUpdateAutoshipStatus = async (subId, status) => {
+    setAutoshipBusyId(subId);
+    try {
+      await fulfillmentService.updateAutoship(subId, { status });
+      await fetchAutoships();
+      setActionToast(
+        status === 'PAUSED'
+          ? 'Đã tạm dừng gói Mua định kỳ (Auto-ship).'
+          : status === 'ACTIVE'
+          ? 'Đã kích hoạt lại gói Mua định kỳ (Auto-ship)!'
+          : 'Đã hủy gói Mua định kỳ.'
+      );
+      setTimeout(() => setActionToast(null), 4000);
+    } catch (err) {
+      alert(err.message || 'Không thể cập nhật gói định kỳ');
+    } finally {
+      setAutoshipBusyId(null);
+    }
+  };
 
   // Use Case: Re-buy Product
   const handleRebuy = (order) => {
@@ -59,11 +127,29 @@ export const OrdersPage = () => {
           name: item.name,
           price: item.price,
           image: item.image,
+          brand: item.brand || '',
         },
         item.quantity || 1
       );
     });
     navigate('/cart');
+  };
+
+  // Use Case: Confirm Order Received
+  const handleConfirmReceived = async () => {
+    if (!confirmReceiveOrder) return;
+    setIsConfirmingReceive(true);
+    try {
+      await orderService.confirmOrderReceived(confirmReceiveOrder.id);
+      setConfirmReceiveOrder(null);
+      await fetchOrders();
+      setActionToast('Đã xác nhận nhận hàng thành công! Bạn có thể đánh giá đơn ngay bây giờ.');
+      setTimeout(() => setActionToast(null), 4500);
+    } catch (err) {
+      alert(err.message || 'Không thể xác nhận đã nhận hàng');
+    } finally {
+      setIsConfirmingReceive(false);
+    }
   };
 
   // Use Case: Cancel Submitted Order
@@ -94,7 +180,9 @@ export const OrdersPage = () => {
     { id: 'PROCESSING', label: 'Đang chuẩn bị' },
     { id: 'SHIPPING', label: 'Đang giao hàng' },
     { id: 'DELIVERED', label: 'Đã giao' },
+    { id: 'DELIVERY_FAILED', label: 'Giao thất bại' },
     { id: 'CANCELLED', label: 'Đã hủy' },
+    { id: 'AUTOSHIP', label: `Gói Mua định kỳ (${autoships.length})` },
   ];
 
   return (
@@ -117,26 +205,190 @@ export const OrdersPage = () => {
         </Link>
       </div>
 
+      {/* Success Toast */}
+      {actionToast && (
+        <div
+          role="status"
+          className="p-3.5 rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-xs font-bold text-emerald-700 dark:text-emerald-300 flex items-center gap-2"
+        >
+          <CheckCircle2 className="w-4 h-4 shrink-0" />
+          <span>{actionToast}</span>
+        </div>
+      )}
+
       {/* Tabs */}
       <div className="flex items-center gap-2 overflow-x-auto pb-2 border-b border-slate-200 dark:border-slate-800 scrollbar-none">
         {tabs.map((tab) => (
           <button
             key={tab.id}
             type="button"
+            data-testid={tab.id === 'AUTOSHIP' ? 'customer-autoship-tab' : `customer-orders-tab-${tab.id}`}
             onClick={() => setActiveTab(tab.id)}
-            className={`px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-colors cursor-pointer ${
+            className={`px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
               activeTab === tab.id
-                ? 'bg-orange-500 text-white shadow-xs'
+                ? tab.id === 'AUTOSHIP'
+                  ? 'bg-indigo-600 text-white shadow-xs'
+                  : 'bg-orange-500 text-white shadow-xs'
                 : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
             }`}
           >
-            {tab.label}
+            {tab.id === 'AUTOSHIP' && <Repeat className="w-3.5 h-3.5" />}
+            <span>{tab.label}</span>
           </button>
         ))}
       </div>
 
-      {/* Orders List */}
-      {loading ? (
+      {/* Auto-ship Subscriptions View OR Orders List */}
+      {activeTab === 'AUTOSHIP' ? (
+        <div className="space-y-4" data-testid="customer-autoship-panel">
+          {autoships.length === 0 ? (
+            <div className="bg-white dark:bg-slate-800 rounded-2xl p-12 text-center border border-slate-100 dark:border-slate-700 space-y-3">
+              <Repeat className="w-10 h-10 text-indigo-400 mx-auto" />
+              <h3 className="text-base font-bold text-slate-800 dark:text-white">
+                Bạn chưa đăng ký gói Mua định kỳ (Auto-ship) nào
+              </h3>
+              <p className="text-xs text-slate-400">
+                Chọn sản phẩm hạt dinh dưỡng hoặc cát vệ sinh tại Cửa hàng để đăng ký giao định kỳ 15–60 ngày và được giảm thêm 5%.
+              </p>
+              <div className="pt-2">
+                <Link to="/shop">
+                  <Button variant="primary" size="md">
+                    Khám phá sản phẩm Auto-ship
+                  </Button>
+                </Link>
+              </div>
+            </div>
+          ) : (
+            autoships.map((sub) => {
+              const discountedTotal = Math.round(
+                sub.unitPrice * sub.quantity * (1 - (sub.discountPercent || 5) / 100)
+              );
+              const isBusy = autoshipBusyId === sub.id;
+              return (
+                <div
+                  key={sub.id}
+                  data-testid={`customer-as-card-${sub.id}`}
+                  className="bg-white dark:bg-slate-800 rounded-2xl border border-indigo-200/80 dark:border-indigo-800/60 p-5 shadow-xs space-y-3"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-700 pb-3">
+                    <div className="flex items-center gap-2.5">
+                      <span className="inline-flex items-center gap-1.5 text-sm font-black text-slate-900 dark:text-white">
+                        <Repeat className="w-4 h-4 text-indigo-600" />
+                        <span>{sub.shopName || 'Petosory Flagship Store'}</span>
+                      </span>
+                      <span className="px-2.5 py-0.5 rounded-full bg-indigo-100 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 text-[11px] font-black">
+                        Mỗi {sub.intervalDays} ngày • Giảm {sub.discountPercent || 5}%
+                      </span>
+                    </div>
+                    <span
+                      data-testid={`customer-as-status-${sub.id}`}
+                      className={`px-3 py-1 rounded-full text-xs font-black ${
+                        sub.status === 'ACTIVE'
+                          ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                          : sub.status === 'PAUSED'
+                          ? 'bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300'
+                          : 'bg-slate-200 text-slate-600 dark:bg-slate-700 dark:text-slate-300'
+                      }`}
+                    >
+                      {sub.status === 'ACTIVE'
+                        ? 'Đang hoạt động'
+                        : sub.status === 'PAUSED'
+                        ? 'Đang tạm dừng'
+                        : 'Đã hủy'}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <div className="flex items-center gap-3">
+                      {sub.productImage && (
+                        <img
+                          src={sub.productImage}
+                          alt={sub.productName}
+                          className="w-16 h-16 rounded-xl object-cover border border-slate-200 dark:border-slate-700 shrink-0"
+                        />
+                      )}
+                      <div className="space-y-1 text-xs">
+                        <Link
+                          to={`/product/${sub.productId}`}
+                          className="text-sm font-black text-slate-900 dark:text-white hover:text-indigo-600"
+                        >
+                          {sub.productName}
+                        </Link>
+                        <p className="text-slate-500">
+                          {sub.variantLabel ? `Phân loại: ${sub.variantLabel} • ` : ''}
+                          Số lượng: <strong>x{sub.quantity}</strong> • Kỳ giao tiếp theo:{' '}
+                          <strong className="text-indigo-600 dark:text-indigo-400">
+                            {new Date(sub.nextDeliveryDate).toLocaleDateString('vi-VN')}
+                          </strong>
+                        </p>
+                        {sub.paymentReminderSentAt && (
+                          <p className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-700 dark:text-amber-300">
+                            <Bell className="w-3.5 h-3.5" />
+                            <span>
+                              Hệ thống đã gửi nhắc thanh toán cho kỳ sắp tới ({sub.paymentReminderSentAt})
+                            </span>
+                          </p>
+                        )}
+                        {sub.lastOrderId && (
+                          <p className="text-[11px] text-emerald-700 dark:text-emerald-300 font-bold">
+                            Đơn kỳ gần nhất đã đẩy về Shop:{' '}
+                            <Link to={`/orders/${sub.lastOrderId}`} className="underline">
+                              #{sub.lastOrderId}
+                            </Link>
+                          </p>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-col sm:items-end gap-2 shrink-0">
+                      <span className="text-lg font-black text-orange-600 dark:text-amber-400 tabular-nums">
+                        {formatCurrency(discountedTotal)} / kỳ
+                      </span>
+                      <div className="flex flex-wrap gap-2">
+                        {sub.status === 'ACTIVE' && (
+                          <button
+                            type="button"
+                            data-testid={`customer-as-pause-${sub.id}`}
+                            disabled={isBusy}
+                            onClick={() => handleUpdateAutoshipStatus(sub.id, 'PAUSED')}
+                            className="px-3 py-1.5 rounded-xl bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 text-amber-700 dark:text-amber-300 text-xs font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                          >
+                            <Pause className="w-3.5 h-3.5" />
+                            <span>Tạm dừng</span>
+                          </button>
+                        )}
+                        {sub.status === 'PAUSED' && (
+                          <button
+                            type="button"
+                            data-testid={`customer-as-resume-${sub.id}`}
+                            disabled={isBusy}
+                            onClick={() => handleUpdateAutoshipStatus(sub.id, 'ACTIVE')}
+                            className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                          >
+                            <Play className="w-3.5 h-3.5" />
+                            <span>Tiếp tục giao</span>
+                          </button>
+                        )}
+                        {sub.status !== 'CANCELLED' && (
+                          <button
+                            type="button"
+                            data-testid={`customer-as-cancel-${sub.id}`}
+                            disabled={isBusy}
+                            onClick={() => handleUpdateAutoshipStatus(sub.id, 'CANCELLED')}
+                            className="px-3 py-1.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-rose-600 dark:text-rose-300 text-xs font-bold cursor-pointer disabled:opacity-50"
+                          >
+                            Hủy gói
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+      ) : loading ? (
         <div className="space-y-4">
           {[1, 2].map((n) => (
             <div key={n} className="bg-white dark:bg-slate-800 h-44 rounded-2xl animate-pulse" />
@@ -164,22 +416,31 @@ export const OrdersPage = () => {
           {orders.map((order) => {
             const statusInfo = getOrderStatusInfo(order.status);
             const canCancel = order.status === 'PENDING' || order.status === 'PROCESSING';
+            const canConfirmReceived =
+              order.status === 'SHIPPING' || order.status === 'PROCESSING';
             const isDelivered = order.status === 'DELIVERED';
 
             return (
               <div
                 key={order.id}
+                data-order-id={order.id}
                 className="bg-white dark:bg-slate-800 rounded-2xl border border-slate-100 dark:border-slate-700 p-5 shadow-xs hover:shadow-md transition-shadow space-y-4"
               >
                 {/* Order Top Strip */}
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-700 pb-3">
-                  <div className="flex items-center gap-3">
-                    <span className="font-mono text-sm font-black text-slate-900 dark:text-white">
-                      #{order.id}
+                  <div className="flex items-center gap-3 flex-wrap">
+                    <span className="inline-flex items-center gap-1.5 text-sm font-black text-slate-900 dark:text-white">
+                      <Store className="w-4 h-4 text-orange-500 shrink-0" />
+                      <span>{order.shopName || 'Petosory Flagship Store'}</span>
                     </span>
                     <span className="text-xs text-slate-400">
                       Ngày đặt: {order.orderDate}
                     </span>
+                    {order.isAutoship && (
+                      <span className="px-2 py-0.5 rounded-full bg-indigo-100 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 text-[10px] font-black inline-flex items-center gap-1">
+                        <Repeat className="w-3 h-3" /> Đơn Auto-ship định kỳ
+                      </span>
+                    )}
                   </div>
 
                   <span
@@ -244,6 +505,18 @@ export const OrdersPage = () => {
                       </Button>
                     </Link>
 
+                    {/* Confirm Order Received (when SHIPPING or PROCESSING) */}
+                    {canConfirmReceived && (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmReceiveOrder(order)}
+                        className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        <span>Đã nhận được hàng</span>
+                      </button>
+                    )}
+
                     {/* Use Case: Re-buy Product */}
                     <Button
                       variant="secondary"
@@ -255,14 +528,20 @@ export const OrdersPage = () => {
                     </Button>
 
                     {/* Use Case: Cancel Submitted Order */}
-                    {canCancel && (
-                      <Button
-                        variant="danger"
-                        size="sm"
-                        onClick={() => setCancelModalOrder(order)}
-                      >
-                        Hủy đơn hàng
-                      </Button>
+                    {canCancel && order.cancelRequest?.status === 'PENDING' ? (
+                      <span className="px-3 py-1.5 rounded-xl bg-amber-100 dark:bg-amber-950/50 text-amber-800 dark:text-amber-200 text-xs font-bold">
+                        Chờ Shop duyệt hủy đơn
+                      </span>
+                    ) : (
+                      canCancel && (
+                        <Button
+                          variant="danger"
+                          size="sm"
+                          onClick={() => setCancelModalOrder(order)}
+                        >
+                          Hủy đơn hàng
+                        </Button>
+                      )
                     )}
 
                     {/* Use Case: Give Order Feedback */}
@@ -284,12 +563,48 @@ export const OrdersPage = () => {
         </div>
       )}
 
+      {/* Confirm Order Received Modal */}
+      {confirmReceiveOrder && (
+        <Modal
+          isOpen={Boolean(confirmReceiveOrder)}
+          onClose={() => setConfirmReceiveOrder(null)}
+          title="Xác nhận đã nhận hàng"
+          size="sm"
+        >
+          <div className="space-y-4">
+            <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+              Bạn xác nhận đã nhận đủ sản phẩm và hài lòng với đơn hàng này? Sau khi xác nhận, đơn hàng sẽ chuyển sang trạng thái{' '}
+              <strong className="text-emerald-600 dark:text-emerald-400">Đã giao thành công</strong> và bạn có thể gửi đánh giá sản phẩm.
+            </p>
+            <div className="flex justify-end gap-2.5 pt-2">
+              <Button
+                variant="outline"
+                size="md"
+                onClick={() => setConfirmReceiveOrder(null)}
+                disabled={isConfirmingReceive}
+              >
+                Chưa nhận
+              </Button>
+              <button
+                type="button"
+                disabled={isConfirmingReceive}
+                onClick={handleConfirmReceived}
+                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60"
+              >
+                <CheckCircle2 className="w-4 h-4" />
+                <span>{isConfirmingReceive ? 'Đang xử lý...' : 'Xác nhận đã nhận'}</span>
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
       {/* Cancel Order Modal */}
       {cancelModalOrder && (
         <Modal
           isOpen={Boolean(cancelModalOrder)}
           onClose={() => setCancelModalOrder(null)}
-          title={`Hủy đơn hàng #${cancelModalOrder.id}`}
+          title="Hủy đơn hàng"
         >
           <div className="space-y-4">
             <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300">
@@ -339,7 +654,7 @@ export const OrdersPage = () => {
         <FeedbackModal
           isOpen={Boolean(feedbackOrder)}
           onClose={() => setFeedbackOrder(null)}
-          targetTitle={`Đơn hàng #${feedbackOrder.id}`}
+          targetTitle={feedbackOrder.items?.[0]?.name || 'Đơn hàng Petosory'}
           onSubmit={handleFeedbackSubmit}
         />
       )}

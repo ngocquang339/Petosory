@@ -5,9 +5,16 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "server": "node server/checkoutServer.mjs",
     "build": "vite build",
     "lint": "oxlint",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test:e2e": "playwright test",
+    "test:e2e:report": "playwright show-report",
+    "test:postman": "npx --yes newman run tests/postman/petosory_tc01_tc29.postman_collection.json -e tests/postman/petosory_local.postman_environment.json",
+    "test:postman:booking": "npx --yes newman run tests/postman/petosory_map_booking_30tc.postman_collection.json -e tests/postman/petosory_local.postman_environment.json",
+    "test:postman:auth": "npx --yes newman run tests/postman/petosory_auth_17tc.postman_collection.json -e tests/postman/petosory_local.postman_environment.json",
+    "test:postman:returns": "npx --yes newman run tests/postman/petosory_returns_26tc.postman_collection.json -e tests/postman/petosory_local.postman_environment.json"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.118.0",
@@ -15,6 +22,7 @@
     "axios": "^1.21.0",
     "leaflet": "^1.9.4",
     "lucide-react": "^1.65.0",
+    "qrcode": "^1.5.4",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-leaflet": "^5.0.0",
@@ -22,6 +30,7 @@
     "tailwindcss": "^4.3.3"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.0",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.1.2",

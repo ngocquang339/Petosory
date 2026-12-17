@@ -13,6 +13,9 @@ import {
   ExternalLink,
   CheckCircle2,
   Navigation,
+  Image as ImageIcon,
+  Star,
+  Upload,
 } from 'lucide-react';
 import {
   MapContainer,
@@ -22,11 +25,15 @@ import {
   useMapEvents,
 } from 'react-leaflet';
 import 'leaflet/dist/leaflet.css';
-import { createPetPinIcon } from '@/shared/utils/maps';
-import { spaService } from '@/features/spa/services/spaService';
-import { formatCurrency } from '@/shared/utils/helpers';
-import Button from '@/shared/components/common/Button';
-import Input from '@/shared/components/common/Input';
+import {
+  createPetPinIcon,
+  isInsideHanoi,
+  HANOI_MAX_BOUNDS,
+} from '../../utils/maps';
+import { spaService } from '../../services/spaService';
+import { formatCurrency } from '../../utils/helpers';
+import Button from '../common/Button';
+import Input from '../common/Input';
 import { Link } from 'react-router-dom';
 
 // Controller to smoothly fly to new coordinates
@@ -61,26 +68,39 @@ const LocationPickerEvents = ({ onSelect }) => {
 
 export const Management = ({ spa, onSpaUpdated }) => {
   const [allSpas, setAllSpas] = useState([]);
-  const [selectedSpaId, setSelectedSpaId] = useState(spa?.id || 'spa-1');
+  const [selectedSpaId, setSelectedSpaId] = useState(spa?.id || 'real-pethealth-tqd');
   const [isNewSpaMode, setIsNewSpaMode] = useState(false);
 
-  // Form states
-  const [spaName, setSpaName] = useState(spa?.name || 'Petosory Flagship Spa - 142 Hoàng Cầu');
-  const [phone, setPhone] = useState(spa?.phone || '0988 123 456');
-  const [address, setAddress] = useState(spa?.address || '142 Hoàng Cầu, Đống Đa, Hà Nội');
+  // Form states (all fields synced to Customer Detail Modal)
+  const [spaCategory, setSpaCategory] = useState(spa?.category || 'spa');
+  const [spaName, setSpaName] = useState(spa?.name || '');
+  const [phone, setPhone] = useState(spa?.phone || '');
+  const [address, setAddress] = useState(spa?.address || '');
   const [openTime, setOpenTime] = useState(spa?.openTime || '08:00 - 20:30');
-  const [lat, setLat] = useState(spa?.lat || 21.0192);
-  const [lng, setLng] = useState(spa?.lng || 105.8252);
+  const [tag, setTag] = useState(spa?.tag || '');
+  const [description, setDescription] = useState(spa?.description || '');
+  const [gallery, setGallery] = useState(
+    Array.isArray(spa?.gallery) && spa.gallery.length > 0
+      ? spa.gallery
+      : spa?.image
+      ? [spa.image]
+      : []
+  );
+  const [newPhotoUrl, setNewPhotoUrl] = useState('');
+  const [lat, setLat] = useState(Number(spa?.lat) || 21.0182);
+  const [lng, setLng] = useState(Number(spa?.lng) || 105.8245);
   const [services, setServices] = useState(
-    spa?.services || [
-      { name: 'Tắm spa sục ozon & sấy tạo kiểu', price: 180000, duration: '60 phút' },
-      { name: 'Cắt tỉa tạo kiểu lông Poodle chuẩn Hàn Quốc', price: 250000, duration: '90 phút' },
-    ]
+    (spa?.services || []).map((s, idx) => ({
+      ...s,
+      featured: s.featured !== undefined ? Boolean(s.featured) : idx < 2,
+    }))
   );
 
   // New service inputs
   const [newServiceName, setNewServiceName] = useState('');
   const [newServicePrice, setNewServicePrice] = useState('');
+  const [newServiceDuration, setNewServiceDuration] = useState('60 phút');
+  const [newServiceFeatured, setNewServiceFeatured] = useState(true);
 
   // UI state
   const [isGeocoding, setIsGeocoding] = useState(false);
@@ -88,49 +108,141 @@ export const Management = ({ spa, onSpaUpdated }) => {
   const [isSaving, setIsSaving] = useState(false);
   const [savedSuccessMsg, setSavedSuccessMsg] = useState(null);
 
-  // Load spas list
-  const loadSpasList = async () => {
+  const hydrateFormFromSpa = (s) => {
+    if (!s) return;
+    setIsNewSpaMode(false);
+    setSelectedSpaId(s.id);
+    setSpaCategory(s.category === 'vet' ? 'vet' : 'spa');
+    setSpaName(s.name || '');
+    setPhone(s.phone || '');
+    setAddress(s.address || '');
+    setOpenTime(s.openTime || '08:00 - 20:30');
+    setTag(s.tag || '');
+    setDescription(s.description || '');
+    const photos =
+      Array.isArray(s.gallery) && s.gallery.length > 0
+        ? s.gallery
+        : s.image
+        ? [s.image]
+        : [];
+    setGallery(photos);
+    setLat(Number(s.lat) || 21.0182);
+    setLng(Number(s.lng) || 105.8245);
+    setServices(
+      (s.services || []).map((srv, idx) => ({
+        ...srv,
+        featured: srv.featured !== undefined ? Boolean(srv.featured) : idx < 2,
+      }))
+    );
+    setGeocodeMsg(null);
+  };
+
+  // Load spas list from live Backend API first (so Spa Owner edits real Map facilities)
+  const loadSpasList = async (preferredId = null) => {
     try {
-      const list = await spaService.getSpas();
+      let list = [];
+      const res = await fetch('/api/spas').catch(() => null);
+      if (res && res.ok) {
+        const data = await res.json();
+        list = Array.isArray(data?.items) ? data.items : [];
+      }
+      if (list.length === 0) {
+        list = await spaService.getSpas();
+      }
       setAllSpas(list);
+      const target =
+        (preferredId && list.find((item) => item.id === preferredId)) ||
+        list.find((item) => item.id === selectedSpaId) ||
+        list[0];
+      if (target && !isNewSpaMode) {
+        hydrateFormFromSpa(target);
+      }
     } catch (err) {
       console.warn(err);
     }
   };
 
   useEffect(() => {
-    loadSpasList();
+    loadSpasList(spa?.id);
   }, []);
 
   // When selecting an existing spa
   const handleSelectSpa = (s) => {
-    setIsNewSpaMode(false);
-    setSelectedSpaId(s.id);
-    setSpaName(s.name);
-    setPhone(s.phone || '');
-    setAddress(s.address || '');
-    setOpenTime(s.openTime || '08:00 - 20:30');
-    setLat(Number(s.lat) || 21.0182);
-    setLng(Number(s.lng) || 105.8245);
-    setServices(s.services || []);
-    setGeocodeMsg(null);
+    hydrateFormFromSpa(s);
   };
 
   // Start creating brand new spa
   const handleStartNewSpa = () => {
     setIsNewSpaMode(true);
     setSelectedSpaId(null);
+    setSpaCategory('spa');
     setSpaName('Moon Pet Spa & Grooming');
     setPhone('0912 345 678');
     setAddress('88 Hào Nam, Đống Đa, Hà Nội');
     setOpenTime('08:00 - 21:00');
+    setTag('Không gian spa chuẩn Hàn · Sấy yên tĩnh cho mèo');
+    setDescription(
+      'Cơ sở chăm sóc thú cưng tiêu chuẩn cao với khu tắm sục ozon riêng biệt, sữa tắm hữu cơ an toàn cho da nhạy cảm và đội ngũ groomer giàu kinh nghiệm.'
+    );
+    setGallery([
+      'https://images.unsplash.com/photo-1516734212186-a967f81ad0d7?w=800&auto=format&fit=crop&q=80',
+    ]);
     setLat(21.0251);
     setLng(105.8273);
     setServices([
-      { name: 'Tắm khoáng sủi bọt phục hồi lông', price: 200000, duration: '60 phút' },
-      { name: 'Grooming cắt tỉa trọn gói theo yêu cầu', price: 300000, duration: '90 phút' },
+      { name: 'Tắm khoáng sủi bọt phục hồi lông', price: 200000, duration: '60 phút', featured: true },
+      { name: 'Grooming cắt tỉa trọn gói theo yêu cầu', price: 300000, duration: '90 phút', featured: true },
     ]);
     setGeocodeMsg(null);
+  };
+
+  const handleAddGalleryUrl = (e) => {
+    e.preventDefault();
+    const trimmed = newPhotoUrl.trim();
+    if (!trimmed) return;
+    if (gallery.length >= 6) {
+      alert('Tối đa 6 ảnh trưng bày cho mỗi cơ sở.');
+      return;
+    }
+    setGallery((prev) => Array.from(new Set([...prev, trimmed])));
+    setNewPhotoUrl('');
+  };
+
+  const handleUploadLocalPhoto = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      alert('Vui lòng chọn tệp hình ảnh (JPG, PNG, WebP).');
+      return;
+    }
+    if (file.size > 2.5 * 1024 * 1024) {
+      alert('Ảnh tải lên tối đa 2.5MB để hiển thị mượt trên Pet Map.');
+      return;
+    }
+    if (gallery.length >= 6) {
+      alert('Tối đa 6 ảnh trưng bày cho mỗi cơ sở.');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setGallery((prev) => [...prev, reader.result]);
+      }
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  };
+
+  const handleSetCoverPhoto = (idx) => {
+    setGallery((prev) => {
+      const picked = prev[idx];
+      if (!picked) return prev;
+      return [picked, ...prev.filter((_, i) => i !== idx)];
+    });
+  };
+
+  const handleRemovePhoto = (idx) => {
+    setGallery((prev) => prev.filter((_, i) => i !== idx));
   };
 
   // Geocode address using OpenStreetMap Nominatim API
@@ -155,11 +267,18 @@ export const Management = ({ spa, onSpaUpdated }) => {
       if (data && data.length > 0) {
         const foundLat = parseFloat(Number(data[0].lat).toFixed(6));
         const foundLng = parseFloat(Number(data[0].lon).toFixed(6));
+        if (!isInsideHanoi(foundLat, foundLng)) {
+          setGeocodeMsg({
+            type: 'warning',
+            text: 'Địa chỉ này nằm ngoài phạm vi thành phố Hà Nội. Hiện tại Petosory chỉ hỗ trợ đăng ký cơ sở tại khu vực Hà Nội!',
+          });
+          return;
+        }
         setLat(foundLat);
         setLng(foundLng);
         setGeocodeMsg({
           type: 'success',
-          text: `Đã định vị thành công: [${foundLat}, ${foundLng}]`,
+          text: `Đã định vị thành công tại Hà Nội: [${foundLat}, ${foundLng}]`,
         });
       } else {
         setGeocodeMsg({
@@ -187,11 +306,18 @@ export const Management = ({ spa, onSpaUpdated }) => {
       (pos) => {
         const currentLat = parseFloat(pos.coords.latitude.toFixed(6));
         const currentLng = parseFloat(pos.coords.longitude.toFixed(6));
+        if (!isInsideHanoi(currentLat, currentLng)) {
+          setGeocodeMsg({
+            type: 'warning',
+            text: `Vị trí hiện tại của bạn [${currentLat}, ${currentLng}] nằm ngoài khu vực Hà Nội. Petosory hiện chỉ hỗ trợ đăng ký cơ sở trong phạm vi Hà Nội.`,
+          });
+          return;
+        }
         setLat(currentLat);
         setLng(currentLng);
         setGeocodeMsg({
           type: 'success',
-          text: `Đã lấy tọa độ GPS hiện tại: [${currentLat}, ${currentLng}]`,
+          text: `Đã lấy tọa độ GPS hiện tại tại Hà Nội: [${currentLat}, ${currentLng}]`,
         });
       },
       () => {
@@ -203,13 +329,26 @@ export const Management = ({ spa, onSpaUpdated }) => {
   // Service Management
   const handleAddService = (e) => {
     e.preventDefault();
-    if (!newServiceName || !newServicePrice) return;
+    if (!newServiceName.trim() || !newServicePrice) return;
     setServices([
       ...services,
-      { name: newServiceName, price: Number(newServicePrice), duration: '60 phút' },
+      {
+        name: newServiceName.trim(),
+        price: Number(newServicePrice),
+        duration: newServiceDuration.trim() || '60 phút',
+        featured: newServiceFeatured,
+      },
     ]);
     setNewServiceName('');
     setNewServicePrice('');
+    setNewServiceDuration('60 phút');
+    setNewServiceFeatured(true);
+  };
+
+  const handleToggleFeaturedService = (index) => {
+    setServices((prev) =>
+      prev.map((srv, i) => (i === index ? { ...srv, featured: !srv.featured } : srv))
+    );
   };
 
   const handleRemoveService = (index) => {
@@ -226,6 +365,13 @@ export const Management = ({ spa, onSpaUpdated }) => {
       alert('Vui lòng nhập địa chỉ cơ sở!');
       return;
     }
+    if (!isInsideHanoi(lat, lng)) {
+      setGeocodeMsg({
+        type: 'warning',
+        text: 'Tọa độ cơ sở đang nằm ngoài phạm vi thành phố Hà Nội. Vui lòng chọn vị trí thuộc khu vực Hà Nội trước khi lưu!',
+      });
+      return;
+    }
 
     setIsSaving(true);
     setSavedSuccessMsg(null);
@@ -233,17 +379,22 @@ export const Management = ({ spa, onSpaUpdated }) => {
     try {
       const spaPayload = {
         id: isNewSpaMode ? undefined : selectedSpaId,
-        name: spaName,
-        phone,
-        address,
-        openTime,
+        category: spaCategory,
+        name: spaName.trim(),
+        phone: phone.trim(),
+        address: address.trim(),
+        openTime: openTime.trim(),
+        tag: tag.trim(),
+        description: description.trim(),
+        image: gallery[0] || undefined,
+        gallery,
         lat: Number(lat),
         lng: Number(lng),
         services,
       };
 
       const savedSpa = await spaService.saveSpa(spaPayload);
-      await loadSpasList();
+      await loadSpasList(savedSpa.id);
       setSelectedSpaId(savedSpa.id);
       setIsNewSpaMode(false);
 
@@ -252,9 +403,9 @@ export const Management = ({ spa, onSpaUpdated }) => {
       }
 
       setSavedSuccessMsg(
-        `Đã lưu và ghim thành công cơ sở "${savedSpa.name}" lên Pet Map (Database Cloud)!`
+        `Đã lưu & cập nhật hồ sơ chi tiết "${savedSpa.name}" lên Pet Map! Khách hàng bấm "Chi tiết" sẽ thấy ngay thông tin mới.`
       );
-      setTimeout(() => setSavedSuccessMsg(null), 5000);
+      setTimeout(() => setSavedSuccessMsg(null), 6000);
     } catch (err) {
       alert(err.message || 'Lỗi khi lưu cơ sở Spa');
     } finally {
@@ -310,6 +461,7 @@ export const Management = ({ spa, onSpaUpdated }) => {
                 <button
                   key={s.id}
                   type="button"
+                  data-testid={`owner-select-spa-${s.id}`}
                   onClick={() => handleSelectSpa(s)}
                   className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition cursor-pointer flex items-center gap-1.5 ${
                     isSelected
@@ -338,36 +490,179 @@ export const Management = ({ spa, onSpaUpdated }) => {
         </div>
       ) : null}
 
-      {/* Basic Spa Information */}
+      {/* Basic Spa Information & Detail Panel Profile */}
       <div className="space-y-4">
-        <h4 className="text-sm font-bold text-slate-800 dark:text-white flex items-center gap-2">
-          <span>1. Thông tin cơ bản</span>
-        </h4>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h4 className="text-sm font-bold text-slate-800 dark:text-white flex items-center gap-2">
+            <span>1. Thông tin cơ bản &amp; Hồ sơ hiển thị khi khách bấm "Chi tiết"</span>
+          </h4>
+          <div className="inline-flex rounded-xl border border-slate-200 dark:border-slate-700 p-0.5 bg-slate-50 dark:bg-slate-900 text-xs">
+            <button
+              type="button"
+              onClick={() => setSpaCategory('spa')}
+              className={`px-3 py-1 rounded-lg font-bold transition cursor-pointer ${
+                spaCategory === 'spa'
+                  ? 'bg-orange-500 text-white shadow-xs'
+                  : 'text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              🐾 Pet Spa
+            </button>
+            <button
+              type="button"
+              onClick={() => setSpaCategory('vet')}
+              className={`px-3 py-1 rounded-lg font-bold transition cursor-pointer ${
+                spaCategory === 'vet'
+                  ? 'bg-emerald-600 text-white shadow-xs'
+                  : 'text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              🩺 Thú y
+            </button>
+          </div>
+        </div>
+
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <Input
-            label="Tên cơ sở Spa"
+            label="Tên cơ sở Spa / Phòng khám"
+            data-testid="owner-spa-name"
             value={spaName}
             onChange={(e) => setSpaName(e.target.value)}
             placeholder="VD: Moon Pet Spa & Grooming"
           />
           <Input
             label="Số điện thoại Hotline CSKH"
+            data-testid="owner-spa-phone"
             value={phone}
             onChange={(e) => setPhone(e.target.value)}
             placeholder="VD: 0988 123 456"
           />
           <Input
             label="Địa chỉ cụ thể"
+            data-testid="owner-spa-address"
             value={address}
             onChange={(e) => setAddress(e.target.value)}
             placeholder="VD: 88 Hào Nam, Đống Đa, Hà Nội"
           />
           <Input
             label="Thời gian hoạt động"
+            data-testid="owner-spa-opentime"
             value={openTime}
             onChange={(e) => setOpenTime(e.target.value)}
             placeholder="VD: 08:00 - 21:00"
           />
+        </div>
+
+        <Input
+          label="Khẩu hiệu / Điểm nổi bật ngắn"
+          data-testid="owner-spa-tag"
+          value={tag}
+          onChange={(e) => setTag(e.target.value)}
+          placeholder="VD: Phòng tắm ozon riêng biệt · Bác sĩ trực 24/7"
+        />
+
+        <div>
+          <label
+            htmlFor="owner-spa-description"
+            className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5"
+          >
+            Mô tả giới thiệu cơ sở (hiển thị trong bảng Chi tiết cho khách hàng):
+          </label>
+          <textarea
+            id="owner-spa-description"
+            data-testid="owner-spa-description"
+            rows={3}
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+            placeholder="Giới thiệu không gian, trang thiết bị, đội ngũ bác sĩ/groomer, cam kết an toàn vệ sinh..."
+            className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-3 text-xs text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-orange-500"
+          />
+        </div>
+
+        {/* Photo Gallery Setup */}
+        <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-bold text-slate-800 dark:text-white flex items-center gap-1.5">
+              <ImageIcon className="w-4 h-4 text-orange-500" />
+              <span>Hình ảnh cơ sở ({gallery.length}/6 ảnh — ảnh đầu tiên là ảnh bìa)</span>
+            </span>
+            <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-600 text-[11px] font-bold text-slate-700 dark:text-slate-200 hover:border-orange-400 cursor-pointer transition">
+              <Upload className="w-3.5 h-3.5 text-orange-500" />
+              <span>Tải ảnh từ máy</span>
+              <input
+                type="file"
+                accept="image/*"
+                onChange={handleUploadLocalPhoto}
+                className="hidden"
+              />
+            </label>
+          </div>
+
+          {gallery.length > 0 && (
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-2.5">
+              {gallery.map((url, idx) => (
+                <div
+                  key={idx}
+                  className={`relative group rounded-xl overflow-hidden border-2 aspect-[4/3] bg-slate-200 dark:bg-slate-800 ${
+                    idx === 0 ? 'border-orange-500' : 'border-slate-200 dark:border-slate-700'
+                  }`}
+                >
+                  <img
+                    src={url}
+                    alt={`Ảnh cơ sở ${idx + 1}`}
+                    className="w-full h-full object-cover"
+                  />
+                  {idx === 0 && (
+                    <span className="absolute top-1 left-1 px-1.5 py-0.5 rounded bg-orange-500 text-white text-[9px] font-extrabold">
+                      Ảnh bìa
+                    </span>
+                  )}
+                  <div className="absolute inset-x-0 bottom-0 p-1 bg-slate-950/75 flex items-center justify-between gap-1 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
+                    {idx !== 0 ? (
+                      <button
+                        type="button"
+                        onClick={() => handleSetCoverPhoto(idx)}
+                        className="text-[9px] font-bold text-amber-300 hover:underline cursor-pointer"
+                      >
+                        Làm bìa
+                      </button>
+                    ) : (
+                      <span className="text-[9px] text-slate-300">Chính</span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => handleRemovePhoto(idx)}
+                      aria-label="Xóa ảnh"
+                      className="text-rose-400 hover:text-rose-300 cursor-pointer"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div className="flex flex-col sm:flex-row gap-2">
+            <input
+              type="url"
+              data-testid="owner-gallery-url-input"
+              value={newPhotoUrl}
+              onChange={(e) => setNewPhotoUrl(e.target.value)}
+              placeholder="Hoặc dán link ảnh URL (https://...) rồi bấm Thêm ảnh"
+              className="flex-1 text-xs p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+            />
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              icon={Plus}
+              data-testid="owner-add-gallery-btn"
+              onClick={handleAddGalleryUrl}
+            >
+              Thêm ảnh
+            </Button>
+          </div>
         </div>
       </div>
 
@@ -465,6 +760,9 @@ export const Management = ({ spa, onSpaUpdated }) => {
             <MapContainer
               center={[lat, lng]}
               zoom={16}
+              minZoom={11}
+              maxBounds={HANOI_MAX_BOUNDS}
+              maxBoundsViscosity={0.92}
               scrollWheelZoom={true}
               className="w-full h-full"
             >
@@ -531,13 +829,26 @@ export const Management = ({ spa, onSpaUpdated }) => {
           {services.map((srv, idx) => (
             <div
               key={idx}
-              className="flex items-center justify-between p-3 rounded-xl bg-slate-50 dark:bg-slate-700/50 border border-slate-200 dark:border-slate-700 text-xs"
+              className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-slate-50 dark:bg-slate-700/50 border border-slate-200 dark:border-slate-700 text-xs"
             >
-              <div>
-                <span className="font-bold text-slate-800 dark:text-white">{srv.name}</span>
-                <span className="text-slate-400 ml-2">({srv.duration || '60 phút'})</span>
+              <div className="flex items-center gap-2 min-w-0">
+                <button
+                  type="button"
+                  onClick={() => handleToggleFeaturedService(idx)}
+                  title={srv.featured ? 'Bỏ đánh dấu dịch vụ nổi bật' : 'Đánh dấu là dịch vụ đáng chú ý'}
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border transition cursor-pointer shrink-0 ${
+                    srv.featured
+                      ? 'bg-amber-100 dark:bg-amber-500/20 text-amber-700 dark:text-amber-300 border-amber-300 dark:border-amber-500/40'
+                      : 'bg-white dark:bg-slate-800 text-slate-400 border-slate-200 dark:border-slate-600'
+                  }`}
+                >
+                  <Star className={`w-3 h-3 ${srv.featured ? 'fill-amber-400 text-amber-500' : ''}`} />
+                  <span>{srv.featured ? 'Nổi bật' : 'Thường'}</span>
+                </button>
+                <span className="font-bold text-slate-800 dark:text-white truncate">{srv.name}</span>
+                <span className="text-slate-400 shrink-0">({srv.duration || '60 phút'})</span>
               </div>
-              <div className="flex items-center gap-3">
+              <div className="flex items-center gap-3 shrink-0">
                 <span className="font-black text-orange-600 dark:text-orange-400">
                   {formatCurrency(srv.price)}
                 </span>
@@ -555,22 +866,40 @@ export const Management = ({ spa, onSpaUpdated }) => {
         </div>
 
         {/* Add new service */}
-        <form onSubmit={handleAddService} className="flex flex-col sm:flex-row gap-2">
+        <form onSubmit={handleAddService} className="flex flex-col sm:flex-row flex-wrap gap-2 items-stretch sm:items-center">
           <input
             type="text"
-            placeholder="Tên dịch vụ mới (VD: Nhuộm tai, Tắm sục ozon...)"
+            data-testid="owner-new-service-name"
+            placeholder="Tên dịch vụ mới (VD: Tắm sục ozon thảo dược VIP...)"
             value={newServiceName}
             onChange={(e) => setNewServiceName(e.target.value)}
-            className="flex-1 text-xs p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+            className="flex-1 min-w-[200px] text-xs p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+          />
+          <input
+            type="text"
+            value={newServiceDuration}
+            onChange={(e) => setNewServiceDuration(e.target.value)}
+            placeholder="60 phút"
+            className="w-full sm:w-28 text-xs p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
           />
           <input
             type="number"
+            data-testid="owner-new-service-price"
             placeholder="Giá (VNĐ)"
             value={newServicePrice}
             onChange={(e) => setNewServicePrice(e.target.value)}
-            className="w-full sm:w-36 text-xs p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+            className="w-full sm:w-32 text-xs p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
           />
-          <Button type="submit" size="sm" variant="secondary" icon={Plus}>
+          <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300 px-2 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={newServiceFeatured}
+              onChange={(e) => setNewServiceFeatured(e.target.checked)}
+              className="rounded accent-orange-500"
+            />
+            <span>Nổi bật</span>
+          </label>
+          <Button type="submit" size="sm" variant="secondary" icon={Plus} data-testid="owner-add-service-btn">
             Thêm dịch vụ
           </Button>
         </form>
@@ -591,6 +920,7 @@ export const Management = ({ spa, onSpaUpdated }) => {
           variant="primary"
           size="lg"
           icon={Save}
+          data-testid="owner-save-spa-btn"
           onClick={handleSaveSpa}
           loading={isSaving}
           className="w-full sm:w-auto shadow-md shadow-orange-500/25"

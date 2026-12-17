@@ -1,13 +1,28 @@
-import { storage } from '@/shared/utils/storage';
-import { INITIAL_USER } from '@/shared/utils/constants';
+import { INITIAL_USER } from '../utils/constants';
+import { authService } from './authService';
+import { supabase, isSupabaseConfigured } from './supabaseClient';
 
 const delay = (ms = 200) => new Promise((resolve) => setTimeout(resolve, ms));
 
+export const MAX_PETS = 5;
+
+export const DEFAULT_FALLBACK_PET = {
+  id: 'pet-default-dog',
+  name: 'Lucky',
+  type: 'dog',
+  breed: 'Corgi Pembroke',
+  age: '8 tháng',
+  weight: '8.5 kg',
+  gender: 'Đực',
+  avatar: 'https://images.unsplash.com/photo-1543466835-00a7907e9de1?w=200&auto=format&fit=crop&q=80',
+};
+
 const getCurrentUserFromStorage = () => {
-  let user = storage.get('current_user');
+  let user = authService.getCurrentUser();
   if (!user) {
-    storage.set('current_user', INITIAL_USER);
-    user = INITIAL_USER;
+    const cleanInitial = { ...INITIAL_USER, pets: [] };
+    authService.setCurrentUser(cleanInitial);
+    user = cleanInitial;
   }
   return user;
 };
@@ -22,7 +37,24 @@ export const userService = {
     await delay(300);
     const user = getCurrentUserFromStorage();
     const updated = { ...user, ...profileData };
-    storage.set('current_user', updated);
+    authService.setCurrentUser(updated);
+
+    // Đồng bộ thông tin mới sang bảng 'users' trên Supabase Cloud
+    if (isSupabaseConfigured && updated.id) {
+      try {
+        await supabase
+          .from('users')
+          .update({
+            full_name: updated.fullName,
+            phone: updated.phone || null,
+            avatar_url: updated.avatar || null,
+          })
+          .eq('id', updated.id);
+      } catch (err) {
+        console.warn('Lỗi cập nhật profile lên Supabase users:', err);
+      }
+    }
+
     return updated;
   },
 
@@ -32,9 +64,19 @@ export const userService = {
     return user.pets || [];
   },
 
-  async addPet(petData) {
+  async addPet(petData, { includeDefaultPetIfEmpty = false } = {}) {
     await delay(250);
     const user = getCurrentUserFromStorage();
+    const existingPets = Array.isArray(user.pets) ? user.pets : [];
+    const basePets =
+      includeDefaultPetIfEmpty && existingPets.length === 0
+        ? [{ ...DEFAULT_FALLBACK_PET }]
+        : [...existingPets];
+
+    if (basePets.length >= MAX_PETS) {
+      throw new Error(`Bạn chỉ có thể thêm tối đa ${MAX_PETS} bé thú cưng.`);
+    }
+
     const newPet = {
       id: 'pet-' + Date.now(),
       avatar:
@@ -43,9 +85,9 @@ export const userService = {
           : 'https://images.unsplash.com/photo-1543466835-00a7907e9de1?w=200&auto=format&fit=crop&q=80',
       ...petData,
     };
-    const updatedPets = [...(user.pets || []), newPet];
+    const updatedPets = [...basePets, newPet];
     const updated = { ...user, pets: updatedPets };
-    storage.set('current_user', updated);
+    authService.setCurrentUser(updated);
     return newPet;
   },
 
@@ -54,7 +96,7 @@ export const userService = {
     const user = getCurrentUserFromStorage();
     const updatedPets = (user.pets || []).filter((p) => p.id !== petId);
     const updated = { ...user, pets: updatedPets };
-    storage.set('current_user', updated);
+    authService.setCurrentUser(updated);
     return updatedPets;
   },
 };
