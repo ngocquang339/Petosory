@@ -14,8 +14,8 @@ import {
   buildVietQrPayload,
   getVietQrMerchantConfig,
   stripVietnameseAccents,
-} from '../../utils/vietqr';
-import { formatCurrency } from '../../utils/helpers';
+} from '@/shared/utils/vietqr';
+import { formatCurrency } from '@/shared/utils/helpers';
 
 export const VietQrPaymentBox = ({
   amount = 0,

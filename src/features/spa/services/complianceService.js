@@ -1,4 +1,4 @@
-import { storage } from '../utils/storage.js';
+import { storage } from '@/shared/utils/storage.js';
 
 const COMPLIANCE_CACHE_KEY = 'petosory_analytics_compliance_v1';
 

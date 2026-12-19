@@ -10,6 +10,16 @@
   --primary-light: #ffedd5;
   --secondary: #0ea5e9;
   --accent: #10b981;
+  --surface: #ffffff;
+  --surface-muted: #f8fafc;
+  --border-subtle: #e2e8f0;
+}
+
+html.dark {
+  color-scheme: dark;
+  --surface: #0f172a;
+  --surface-muted: #0b0f19;
+  --border-subtle: #1e293b;
 }
 
 html {

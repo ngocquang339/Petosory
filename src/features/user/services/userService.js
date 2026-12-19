@@ -1,6 +1,6 @@
-import { INITIAL_USER } from '../utils/constants';
-import { authService } from './authService';
-import { supabase, isSupabaseConfigured } from './supabaseClient';
+import { INITIAL_USER } from '@/shared/utils/constants';
+import { authService } from '@/features/auth/services/authService';
+import { supabase, isSupabaseConfigured } from '@/shared/api/supabaseClient';
 
 const delay = (ms = 200) => new Promise((resolve) => setTimeout(resolve, ms));
 

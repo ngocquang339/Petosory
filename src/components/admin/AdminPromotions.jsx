@@ -23,16 +23,16 @@ import {
   promoService,
   VOUCHER_CATEGORIES,
   normalizeVoucherCategory,
-} from '../../services/promoService';
+} from '@/features/spa/services/promoService';
 import {
   getStreakRewardConfig,
   saveStreakRewardConfig,
   resetStreakRewardConfig,
-} from '../../services/streakService';
-import { formatCurrency } from '../../utils/helpers';
-import { checkVoucherMarginSafety } from '../../utils/commission';
-import Button from '../common/Button';
-import Modal from '../common/Modal';
+} from '@/features/spa/services/streakService';
+import { formatCurrency } from '@/shared/utils/helpers';
+import { checkVoucherMarginSafety } from '@/shared/utils/commission';
+import Button from '@/shared/components/common/Button';
+import Modal from '@/shared/components/common/Modal';
 
 const EMPTY_VOUCHER = {
   code: '',

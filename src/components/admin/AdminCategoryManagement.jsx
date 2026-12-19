@@ -13,14 +13,14 @@ import {
   XCircle,
   SlidersHorizontal,
 } from 'lucide-react';
-import { productService } from '../../services/productService';
+import { productService } from '@/features/catalog/services/productService';
 import {
   catalogGovernanceService,
   PET_SPECIES,
   PET_LIFE_STAGES,
   PET_HEALTH_TAGS,
-} from '../../services/catalogGovernanceService';
-import Button from '../common/Button';
+} from '@/features/spa/services/catalogGovernanceService';
+import Button from '@/shared/components/common/Button';
 
 export const AdminCategoryManagement = ({
   categories = [],

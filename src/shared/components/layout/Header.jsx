@@ -17,14 +17,15 @@ import {
   Store,
   Moon,
   Sun,
-  Sparkles,
 } from 'lucide-react';
-import { useAuth } from '../../hooks/useAuth';
-import { useCart } from '../../hooks/useCart';
+import { useAuth } from '@/features/auth/hooks/useAuth';
+import { useCart } from '@/features/cart/hooks/useCart';
 import { useLocation as useAppLocation } from '../../hooks/useLocation';
-import { useThemeContext } from '../../context/ThemeContext';
+import { useThemeContext } from '@/app/providers/ThemeContext';
 import { ROLES, isManagementRole, getRoleHomePath } from '../../utils/constants';
 import UserAvatar from '../common/UserAvatar';
+import BrandLogo from '../common/BrandLogo';
+import NotificationBell from '@/features/notifications/components/NotificationBell';
 
 export const Header = () => {
   const navigate = useNavigate();
@@ -85,6 +86,7 @@ export const Header = () => {
         { label: 'Cửa hàng', path: '/shop' },
         { label: 'Lịch hẹn', path: '/bookings' },
         { label: 'Tình trạng Pet', path: '/pet-status' },
+        { label: 'Trợ lý AI', path: '/pet-ai' },
         { label: 'Cẩm nang Pet', path: '/blogs' },
       ];
 
@@ -106,29 +108,24 @@ export const Header = () => {
 
   return (
     <header className="sticky top-0 z-[1100] bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-100 dark:border-slate-800 transition-colors shadow-xs">
-      {/* Top micro bar for demo switch & location */}
-      <div className="bg-slate-900 text-slate-300 text-[11px] sm:text-xs px-3 sm:px-4 py-1.5 flex items-center justify-between gap-2 overflow-hidden">
-        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
-          <span className="flex items-center gap-1.5 text-orange-400 font-medium min-w-0">
-            <Sparkles className="w-3.5 h-3.5 shrink-0" />
-            <span className="truncate">PETOSORY-Nền tảng chăm sóc thú cưng One For All</span>
+      {/* Top micro bar for location & support */}
+      <div className="bg-slate-900 text-slate-300 text-[11px] px-3 sm:px-6 py-1 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0">
+          <MapPin className="w-3 h-3 text-orange-400 shrink-0" aria-hidden="true" />
+          <span className="truncate">
+            Khu vực phục vụ: <strong className="text-white font-semibold">Hà Nội</strong>
           </span>
-          <span className="hidden sm:inline text-slate-500">|</span>
-          <div className="hidden sm:flex items-center gap-1.5">
-            <MapPin className="w-3 h-3 text-sky-400" />
-            <span>Khu vực:</span>
-            <span className="text-white font-semibold">Hà Nội</span>
-          </div>
         </div>
 
-        {/* Contact info & Perks */}
-        <div className="hidden sm:flex items-center gap-4 text-slate-400">
-          <span>Hotline CSKH: <strong className="text-orange-400">1900 6868</strong></span>
-          <span className="text-slate-600">•</span>
+        <div className="hidden sm:flex items-center gap-3 text-slate-400 shrink-0">
+          <span>
+            Hotline: <strong className="text-orange-400">1900 6868</strong>
+          </span>
+          <span className="text-slate-700">|</span>
           <span>
             {isManager
-              ? 'Hệ thống quản lý & vận hành đối tác Petosory'
-              : 'Giao nhanh 2H • Miễn phí vận chuyển từ 500k'}
+              ? 'Cổng vận hành đối tác Petosory'
+              : 'Giao nhanh 2H • Freeship từ 500k'}
           </span>
         </div>
       </div>
@@ -157,7 +154,7 @@ export const Header = () => {
           {/* Logo */}
           <Link to={homePath} className="flex items-center gap-1.5 sm:gap-2.5 shrink-0 group min-w-0">
             <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl sm:rounded-2xl bg-gradient-to-tr from-orange-500 to-amber-400 flex items-center justify-center text-white shadow-md shadow-orange-500/25 group-hover:scale-105 transition-transform shrink-0">
-              <span className="text-lg sm:text-2xl">🐾</span>
+              <BrandLogo className="w-5 h-5 sm:w-6 sm:h-6" />
             </div>
             <div className="min-w-0">
               <span className="text-base sm:text-xl xl:text-2xl font-black bg-gradient-to-r from-orange-600 via-amber-600 to-orange-500 bg-clip-text text-transparent tracking-tight">
@@ -264,6 +261,8 @@ export const Header = () => {
                 <Moon className="w-4 h-4 sm:w-5 sm:h-5 text-slate-600" />
               )}
             </button>
+
+            <NotificationBell />
 
             {/* Cart Icon — Customer/Guest only */}
             {!isManager && (

@@ -16,8 +16,8 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { useAuth } from '../../hooks/useAuth';
-import { useCart } from '../../hooks/useCart';
+import { useAuth } from '@/features/auth/hooks/useAuth';
+import { useCart } from '@/features/cart/hooks/useCart';
 import {
   COIN_VALUE_VND,
   formatVoucherDateVi,
@@ -25,12 +25,12 @@ import {
   getStreakState,
   syncStreakFromCloud,
   claimDailyCheckIn,
-} from '../../services/streakService';
+} from '@/features/spa/services/streakService';
 import {
   playCoinRewardSound,
   playCelebrationFanfareSound,
   playFlameEvolutionSound,
-} from '../../utils/soundEffects';
+} from '@/shared/utils/soundEffects';
 import AnimatedStreakFlame from './AnimatedStreakFlame';
 import RewardBurstCanvas from './RewardBurstCanvas';
 import FlameEvolutionModal from './FlameEvolutionModal';

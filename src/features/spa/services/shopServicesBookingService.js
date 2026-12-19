@@ -1,4 +1,4 @@
-import { storage } from '../utils/storage.js';
+import { storage } from '@/shared/utils/storage.js';
 
 const SHOP_SERVICES_CACHE_KEY = 'petosory_shop_services_booking_v1';
 

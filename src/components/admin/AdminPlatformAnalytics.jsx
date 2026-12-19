@@ -12,15 +12,15 @@ import {
   CheckCircle2,
   Sparkles,
 } from 'lucide-react';
-import { formatCurrency, assignSpaBookingCodes, formatBookingCode } from '../../utils/helpers';
+import { formatCurrency, assignSpaBookingCodes, formatBookingCode } from '@/shared/utils/helpers';
 import {
   COMMISSION_TIER_LIST,
   UNIT_ECONOMICS,
   getCommissionTier,
   resolveTransactionFinance,
   resolveSettlementStatus,
-} from '../../utils/commission';
-import { spaService } from '../../services/spaService';
+} from '@/shared/utils/commission';
+import { spaService } from '@/features/spa/services/spaService';
 
 // Historical monthly platform baselines (in VND) so the 12-month report is immediately rich,
 // while the active month dynamically adds live DELIVERED shop orders & CONFIRMED spa bookings!

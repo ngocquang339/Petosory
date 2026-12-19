@@ -18,23 +18,23 @@ import {
   MapPin,
   RefreshCw,
 } from 'lucide-react';
-import { useCart } from '../hooks/useCart';
-import { useAuth } from '../hooks/useAuth';
-import { authService } from '../services/authService';
-import { orderService } from '../services/orderService';
+import { useCart } from '@/features/cart/hooks/useCart';
+import { useAuth } from '@/features/auth/hooks/useAuth';
+import { authService } from '@/features/auth/services/authService';
+import { orderService } from '@/features/orders/services/orderService';
 import {
   COIN_VALUE_VND,
   spendStreakCoins,
   validateUserVoucher,
   markUserVoucherUsed,
-} from '../services/streakService';
-import { SHIPPING_REGIONS, calculateRegionShippingFee } from '../utils/constants';
-import { formatCurrency } from '../utils/helpers';
-import { validateCheckoutForm } from '../utils/validators';
-import Button from '../components/common/Button';
-import Input from '../components/common/Input';
-import Modal from '../components/common/Modal';
-import VietQrPaymentBox from '../components/checkout/VietQrPaymentBox';
+} from '@/features/spa/services/streakService';
+import { SHIPPING_REGIONS, calculateRegionShippingFee } from '@/shared/utils/constants';
+import { formatCurrency } from '@/shared/utils/helpers';
+import { validateCheckoutForm } from '@/shared/utils/validators';
+import Button from '@/shared/components/common/Button';
+import Input from '@/shared/components/common/Input';
+import Modal from '@/shared/components/common/Modal';
+import VietQrPaymentBox from '@/components/checkout/VietQrPaymentBox';
 
 const COMPLETED_CHECKOUT_KEY = 'petosory_last_completed_checkout';
 

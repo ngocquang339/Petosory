@@ -18,15 +18,15 @@ import {
 } from 'lucide-react';
 import OrderManagement from '../components/owner/OrderManagement';
 import ProductManagement from '../components/owner/ProductManagement';
-import ShopAnalytics from '../components/shop/ShopAnalytics';
-import ShopProfileSettings from '../components/shop/ShopProfileSettings';
-import ShopFinancePanel from '../components/shop/ShopFinancePanel';
-import ShopMarketingPanel from '../components/shop/ShopMarketingPanel';
-import ShopCrmPanel from '../components/shop/ShopCrmPanel';
-import ShopServicesPanel from '../components/shop/ShopServicesPanel';
-import ReturnManagementPanel from '../components/order/ReturnManagementPanel';
-import { orderService } from '../services/orderService';
-import { productService } from '../services/productService';
+import ShopAnalytics from '@/components/shop/ShopAnalytics';
+import ShopProfileSettings from '@/components/shop/ShopProfileSettings';
+import ShopFinancePanel from '@/components/shop/ShopFinancePanel';
+import ShopMarketingPanel from '@/components/shop/ShopMarketingPanel';
+import ShopCrmPanel from '@/components/shop/ShopCrmPanel';
+import ShopServicesPanel from '@/components/shop/ShopServicesPanel';
+import ReturnManagementPanel from '@/components/order/ReturnManagementPanel';
+import { orderService } from '@/features/orders/services/orderService';
+import { productService } from '@/features/catalog/services/productService';
 import {
   shopProfileService,
   KYC_STATUS_META,
@@ -34,9 +34,9 @@ import {
   SUB_ACCOUNT_ROLES,
   canSubAccountAccessTab,
 } from '../services/shopProfileService';
-import { useAuth } from '../hooks/useAuth';
-import { ROLES } from '../utils/constants';
-import Button from '../components/common/Button';
+import { useAuth } from '@/features/auth/hooks/useAuth';
+import { ROLES } from '@/shared/utils/constants';
+import Button from '@/shared/components/common/Button';
 
 export const ShopDashboardPage = () => {
   const { user, role, loginAsDemo } = useAuth();

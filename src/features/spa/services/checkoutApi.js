@@ -1,4 +1,4 @@
-import { authService } from './authService';
+import { authService } from '@/features/auth/services/authService';
 
 const API_BASE = '/api';
 

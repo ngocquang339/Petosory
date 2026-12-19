@@ -11,7 +11,7 @@ import {
   Calendar,
   Cloud,
 } from 'lucide-react';
-import { ROLES } from '../../utils/constants';
+import { ROLES } from '@/shared/utils/constants';
 import { authService } from '../../services/authService';
 
 const ROLE_META = {

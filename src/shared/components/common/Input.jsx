@@ -45,8 +45,8 @@ export const Input = forwardRef(
             aria-invalid={Boolean(error)}
             className={`w-full rounded-xl border ${
               error
-                ? 'border-rose-400 focus:border-rose-500 focus:ring-rose-200'
-                : 'border-slate-300 dark:border-slate-700 focus:border-orange-500 focus:ring-orange-200'
+                ? 'border-rose-400 focus:border-rose-500 focus:ring-rose-200 dark:focus:ring-rose-500/30'
+                : 'border-slate-300 dark:border-slate-700 focus:border-orange-500 focus:ring-orange-200 dark:focus:ring-orange-500/30'
             } bg-white dark:bg-slate-800 text-slate-900 dark:text-white px-3.5 py-2.5 ${
               Icon ? 'pl-11' : ''
             } ${rightSlot ? 'pr-11' : ''} text-sm transition-colors focus:outline-none focus:ring-3 disabled:opacity-75 disabled:bg-slate-100 dark:disabled:bg-slate-900/70 disabled:text-slate-500 dark:disabled:text-slate-400`}

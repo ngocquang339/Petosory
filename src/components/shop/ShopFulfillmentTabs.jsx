@@ -13,9 +13,9 @@ import {
   AlertTriangle,
   Info,
 } from 'lucide-react';
-import { fulfillmentService } from '../../services/fulfillmentService';
-import { formatCurrency } from '../../utils/helpers';
-import Button from '../common/Button';
+import { fulfillmentService } from '@/features/spa/services/fulfillmentService';
+import { formatCurrency } from '@/shared/utils/helpers';
+import Button from '@/shared/components/common/Button';
 
 export const ShopFulfillmentTabs = ({
   view, // 'shipping' | 'autoship' | 'disputes'

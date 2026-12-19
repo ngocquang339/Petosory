@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
 import { Sparkles, Send, CheckCircle2, Clock, XCircle } from 'lucide-react';
-import { catalogGovernanceService } from '../../services/catalogGovernanceService';
-import Modal from '../common/Modal';
-import Button from '../common/Button';
+import { catalogGovernanceService } from '@/features/spa/services/catalogGovernanceService';
+import Modal from '@/shared/components/common/Modal';
+import Button from '@/shared/components/common/Button';
 
 export const CatalogProposalModal = ({
   isOpen,

@@ -1,4 +1,4 @@
-import { storage } from '../utils/storage';
+import { storage } from '@/shared/utils/storage';
 
 const STORAGE_KEY = 'petosory_pet_status_logs';
 const SPA_NOTIFS_KEY = 'petosory_spa_pet_status_notifs_v1';

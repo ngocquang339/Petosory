@@ -1,7 +1,7 @@
-import { storage } from '../utils/storage';
-import { INITIAL_SPAS } from '../utils/constants';
-import { assignSpaBookingCodes } from '../utils/helpers';
-import { supabase, isSupabaseConfigured } from './supabaseClient';
+import { storage } from '@/shared/utils/storage';
+import { INITIAL_SPAS } from '@/shared/utils/constants';
+import { assignSpaBookingCodes } from '@/shared/utils/helpers';
+import { supabase, isSupabaseConfigured } from '@/shared/api/supabaseClient';
 
 const delay = (ms = 100) => new Promise((resolve) => setTimeout(resolve, ms));
 

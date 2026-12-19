@@ -1,4 +1,4 @@
-import { storage } from '../utils/storage.js';
+import { storage } from '@/shared/utils/storage.js';
 
 const MARKETING_CACHE_KEY = 'petosory_marketing_ads_v1';
 

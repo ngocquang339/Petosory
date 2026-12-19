@@ -20,14 +20,14 @@ import {
   Scale,
 } from 'lucide-react';
 import { orderService } from '../services/orderService';
-import { returnService } from '../services/returnService';
-import { formatCurrency, getOrderStatusInfo } from '../utils/helpers';
-import { useCart } from '../hooks/useCart';
-import Button from '../components/common/Button';
-import Modal from '../components/common/Modal';
-import Input from '../components/common/Input';
-import FeedbackModal from '../components/product/FeedbackModal';
-import ReturnRequestModal from '../components/order/ReturnRequestModal';
+import { returnService } from '@/features/spa/services/returnService';
+import { formatCurrency, getOrderStatusInfo } from '@/shared/utils/helpers';
+import { useCart } from '@/features/cart/hooks/useCart';
+import Button from '@/shared/components/common/Button';
+import Modal from '@/shared/components/common/Modal';
+import Input from '@/shared/components/common/Input';
+import FeedbackModal from '@/features/orders/components/FeedbackModal';
+import ReturnRequestModal from '@/components/order/ReturnRequestModal';
 
 export const OrderDetailPage = () => {
   const { id } = useParams();

@@ -16,14 +16,14 @@ import {
   AlertTriangle,
 } from 'lucide-react';
 import { useCart } from '../hooks/useCart';
-import { useAuth } from '../hooks/useAuth';
-import { authService } from '../services/authService';
-import { productService } from '../services/productService';
-import { COIN_VALUE_VND, formatVoucherDateVi, getStreakState, syncStreakFromCloud } from '../services/streakService';
-import { formatCurrency } from '../utils/helpers';
-import CartItem from '../components/product/CartItem';
-import Button from '../components/common/Button';
-import Modal from '../components/common/Modal';
+import { useAuth } from '@/features/auth/hooks/useAuth';
+import { authService } from '@/features/auth/services/authService';
+import { productService } from '@/features/catalog/services/productService';
+import { COIN_VALUE_VND, formatVoucherDateVi, getStreakState, syncStreakFromCloud } from '@/features/spa/services/streakService';
+import { formatCurrency } from '@/shared/utils/helpers';
+import CartItem from '@/features/cart/components/CartItem';
+import Button from '@/shared/components/common/Button';
+import Modal from '@/shared/components/common/Modal';
 
 export const CartPage = () => {
   const navigate = useNavigate();

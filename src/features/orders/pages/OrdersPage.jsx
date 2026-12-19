@@ -18,13 +18,13 @@ import {
   Bell,
 } from 'lucide-react';
 import { orderService } from '../services/orderService';
-import { fulfillmentService } from '../services/fulfillmentService';
-import { formatCurrency, getOrderStatusInfo } from '../utils/helpers';
-import { useCart } from '../hooks/useCart';
-import { useAuth } from '../hooks/useAuth';
-import Button from '../components/common/Button';
-import Modal from '../components/common/Modal';
-import FeedbackModal from '../components/product/FeedbackModal';
+import { fulfillmentService } from '@/features/spa/services/fulfillmentService';
+import { formatCurrency, getOrderStatusInfo } from '@/shared/utils/helpers';
+import { useCart } from '@/features/cart/hooks/useCart';
+import { useAuth } from '@/features/auth/hooks/useAuth';
+import Button from '@/shared/components/common/Button';
+import Modal from '@/shared/components/common/Modal';
+import FeedbackModal from '@/features/orders/components/FeedbackModal';
 
 export const OrdersPage = () => {
   const navigate = useNavigate();

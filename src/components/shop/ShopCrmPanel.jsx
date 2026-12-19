@@ -22,9 +22,9 @@ import {
   crmService,
   CRM_SEGMENTS,
   REVIEW_REPORT_REASONS,
-} from '../../services/crmService';
-import { formatCurrency } from '../../utils/helpers';
-import Button from '../common/Button';
+} from '@/features/spa/services/crmService';
+import { formatCurrency } from '@/shared/utils/helpers';
+import Button from '@/shared/components/common/Button';
 
 export const ShopCrmPanel = ({
   products = [],

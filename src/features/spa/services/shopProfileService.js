@@ -1,4 +1,4 @@
-import { storage } from '../utils/storage.js';
+import { storage } from '@/shared/utils/storage.js';
 
 const SHOP_PROFILES_KEY = 'petosory_shop_profiles_v1';
 export const VACATION_MAX_DAYS_BEFORE_HIDE = 14;

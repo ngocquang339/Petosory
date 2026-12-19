@@ -22,8 +22,8 @@ import {
   Flame,
   RefreshCw,
 } from 'lucide-react';
-import { formatCurrency } from '../../utils/helpers';
-import { resolveTransactionFinance, resolveSettlementStatus } from '../../utils/commission';
+import { formatCurrency } from '@/shared/utils/helpers';
+import { resolveTransactionFinance, resolveSettlementStatus } from '@/shared/utils/commission';
 import {
   complianceService,
   DEFAULT_COMPLIANCE_CONFIG,
@@ -33,7 +33,7 @@ import {
   TICKET_PRIORITIES,
   computeBusinessInsights,
   evaluateShopHealth,
-} from '../../services/complianceService';
+} from '@/features/spa/services/complianceService';
 
 const formatShortM = (v) =>
   v >= 1000000 ? `${(v / 1000000).toFixed(1)}tr` : `${Math.round(v / 1000)}k`;

@@ -26,8 +26,8 @@ import Map from './Map';
 import DirectionsPanel from './DirectionsPanel';
 import BookingModal from '../spa/BookingModal';
 import SpaDetailModal from '../spa/SpaDetailModal';
-import { INITIAL_SPAS } from '../../utils/constants';
-import { calculateDistanceNum } from '../../utils/helpers';
+import { INITIAL_SPAS } from '@/shared/utils/constants';
+import { calculateDistanceNum } from '@/shared/utils/helpers';
 import {
   isVetLocation,
   getCurrentPosition,
@@ -39,13 +39,13 @@ import {
   HANOI_DEFAULT_COORDS,
   detectLocationByIP,
   reverseGeocodeProvince,
-} from '../../utils/maps';
+} from '@/shared/utils/maps';
 import {
   fetchDirectionsRoute,
   densifyRouteCoordinates,
   computeNavigationProgress,
   speakVietnameseNav,
-} from '../../utils/routing';
+} from '@/shared/utils/routing';
 import { spaService, fetchLiveOsmHanoiPlaces } from '../../services/spaService';
 
 const DISTRICT_COORDINATES = {

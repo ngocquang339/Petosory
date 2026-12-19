@@ -40,7 +40,7 @@ public class SecurityConfig {
             .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .authorizeHttpRequests(auth -> auth
                 .requestMatchers("/api/auth/**").permitAll()
-                .requestMatchers(HttpMethod.GET, "/api/products/**", "/api/pet-map/**", "/api/spas/**").permitAll()
+                .requestMatchers(HttpMethod.GET, "/api/products/**", "/api/categories/**", "/api/pet-map/**", "/api/spas/**").permitAll()
                 .requestMatchers("/api/payment/webhook", "/ws/**", "/uploads/**").permitAll()
                 .anyRequest().authenticated()
             )

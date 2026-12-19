@@ -2,8 +2,8 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { BookOpen, Calendar, Clock, User, ChevronRight, Search, Radio, ShoppingBag, Store } from 'lucide-react';
 import { blogService } from '../services/blogService';
-import { marketingService } from '../services/marketingService';
-import { formatCurrency } from '../utils/helpers';
+import { marketingService } from '@/features/spa/services/marketingService';
+import { formatCurrency } from '@/shared/utils/helpers';
 
 export const BlogPage = () => {
   const [blogs, setBlogs] = useState([]);

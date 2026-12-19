@@ -21,11 +21,11 @@ import {
   Play,
   Home,
 } from 'lucide-react';
-import { assignSpaBookingCodes, formatBookingCode } from '../../utils/helpers';
+import { assignSpaBookingCodes, formatBookingCode } from '@/shared/utils/helpers';
 import { spaService } from '../../services/spaService';
 import { petStatusService } from '../../services/petStatusService';
-import Modal from '../common/Modal';
-import Button from '../common/Button';
+import Modal from '@/shared/components/common/Modal';
+import Button from '@/shared/components/common/Button';
 
 const MOOD_META = {
   happy: {

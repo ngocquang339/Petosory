@@ -1,9 +1,9 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { authService } from '../services/authService';
-import { userService } from '../services/userService';
-import { supabase, isSupabaseConfigured } from '../services/supabaseClient';
-import { ROLES } from '../utils/constants';
-import { DEFAULT_USER_AVATAR, extractGoogleAvatar } from '../components/common/UserAvatar';
+import { userService } from '@/features/user/services/userService';
+import { supabase, isSupabaseConfigured } from '@/shared/api/supabaseClient';
+import { ROLES } from '@/shared/utils/constants';
+import { DEFAULT_USER_AVATAR, extractGoogleAvatar } from '@/shared/components/common/UserAvatar';
 
 const POST_AUTH_REDIRECT_KEY = 'petosory_post_auth_redirect';
 

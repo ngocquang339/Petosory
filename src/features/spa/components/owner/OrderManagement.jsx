@@ -22,17 +22,17 @@ import {
   Repeat,
   Scale,
 } from 'lucide-react';
-import { formatCurrency, getOrderStatusInfo } from '../../utils/helpers';
-import { orderService } from '../../services/orderService';
+import { formatCurrency, getOrderStatusInfo } from '@/shared/utils/helpers';
+import { orderService } from '@/features/orders/services/orderService';
 import {
   fulfillmentService,
   computeOrderSlaStatus,
 } from '../../services/fulfillmentService';
-import Button from '../common/Button';
-import Modal from '../common/Modal';
-import Input from '../common/Input';
-import BulkAwbPrintModal from '../shop/BulkAwbPrintModal';
-import ShopFulfillmentTabs from '../shop/ShopFulfillmentTabs';
+import Button from '@/shared/components/common/Button';
+import Modal from '@/shared/components/common/Modal';
+import Input from '@/shared/components/common/Input';
+import BulkAwbPrintModal from '@/components/shop/BulkAwbPrintModal';
+import ShopFulfillmentTabs from '@/components/shop/ShopFulfillmentTabs';
 
 const STATUS_TABS = [
   { id: 'ALL', label: 'Tất cả' },

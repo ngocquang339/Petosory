@@ -1,5 +1,5 @@
-import { storage } from '../utils/storage';
-import { supabase, isSupabaseConfigured } from './supabaseClient';
+import { storage } from '@/shared/utils/storage';
+import { supabase, isSupabaseConfigured } from '@/shared/api/supabaseClient';
 import {
   promoService,
   VOUCHER_CATEGORIES,

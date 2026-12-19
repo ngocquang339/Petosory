@@ -14,12 +14,12 @@ import {
   PawPrint,
   CheckCircle2,
 } from 'lucide-react';
-import { formatCurrency, assignSpaBookingCodes, formatBookingCode } from '../../utils/helpers';
+import { formatCurrency, assignSpaBookingCodes, formatBookingCode } from '@/shared/utils/helpers';
 import {
   getCommissionTier,
   resolveTransactionFinance,
   resolveSettlementStatus,
-} from '../../utils/commission';
+} from '@/shared/utils/commission';
 
 const MONTHS = ['T1', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'T8', 'T9', 'T10', 'T11', 'T12'];
 

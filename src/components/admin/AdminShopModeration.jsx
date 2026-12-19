@@ -31,9 +31,9 @@ import {
   SUB_ACCOUNT_ROLES,
   SHIPPING_CARRIERS,
   VACATION_MAX_DAYS_BEFORE_HIDE,
-} from '../../services/shopProfileService';
-import Button from '../common/Button';
-import Modal from '../common/Modal';
+} from '@/features/spa/services/shopProfileService';
+import Button from '@/shared/components/common/Button';
+import Modal from '@/shared/components/common/Modal';
 
 const KYC_REJECT_PRESETS = [
   'Ảnh CCCD / GPKD bị mờ hoặc thông tin pháp nhân không trùng khớp',

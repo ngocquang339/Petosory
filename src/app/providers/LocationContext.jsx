@@ -1,10 +1,10 @@
 import React, { createContext, useContext, useState } from 'react';
-import { CITIES } from '../utils/constants';
+import { CITIES } from '@/shared/utils/constants';
 import {
   getCurrentPosition,
   isInsideHanoi,
   HANOI_DEFAULT_COORDS,
-} from '../utils/maps';
+} from '@/shared/utils/maps';
 
 const LocationContext = createContext(null);
 

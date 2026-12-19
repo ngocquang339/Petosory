@@ -19,9 +19,9 @@ import {
 import {
   financeService,
   CATEGORY_LABELS,
-} from '../../services/financeService';
-import { formatCurrency } from '../../utils/helpers';
-import Button from '../common/Button';
+} from '@/features/spa/services/financeService';
+import { formatCurrency } from '@/shared/utils/helpers';
+import Button from '@/shared/components/common/Button';
 import VatInvoiceModal from './VatInvoiceModal';
 
 const WITHDRAWAL_STATUS_META = {

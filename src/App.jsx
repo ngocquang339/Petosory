@@ -1,38 +1,38 @@
 import React, { useEffect } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
-import { AuthProvider } from './context/AuthContext';
-import { CartProvider } from './context/CartContext';
-import { LocationProvider } from './context/LocationContext';
-import { ThemeProvider } from './context/ThemeContext';
-import { useAuth } from './hooks/useAuth';
-import { isManagementRole, getRoleHomePath } from './utils/constants';
+import { AuthProvider } from '@/features/auth/context/AuthContext';
+import { CartProvider } from '@/features/cart/context/CartContext';
+import { LocationProvider } from '@/app/providers/LocationContext';
+import { ThemeProvider } from '@/app/providers/ThemeContext';
+import { useAuth } from '@/features/auth/hooks/useAuth';
+import { isManagementRole, getRoleHomePath } from '@/shared/utils/constants';
 
 // Layout components
-import Header from './components/layout/Header';
-import Footer from './components/layout/Footer';
-import MobileBottomNav from './components/layout/MobileBottomNav';
+import Header from '@/shared/components/layout/Header';
+import Footer from '@/shared/components/layout/Footer';
+import MobileBottomNav from '@/shared/components/layout/MobileBottomNav';
 
 // Pages matching Package Diagram & Use Case Diagram
-import HomePage from './pages/HomePage';
-import MapPage from './pages/MapPage';
-import ShopPage from './pages/ShopPage';
-import ProductDetailPage from './pages/ProductDetailPage';
-import SpaDetailPage from './pages/SpaDetailPage';
-import CartPage from './pages/CartPage';
-import CheckoutPage from './pages/CheckoutPage';
-import OrdersPage from './pages/OrdersPage';
-import OrderDetailPage from './pages/OrderDetailPage';
-import BookingsPage from './pages/BookingsPage';
-import ProfilePage from './pages/ProfilePage';
-import PetStatusPage from './pages/PetStatusPage';
-import BlogPage from './pages/BlogPage';
-import BlogDetailPage from './pages/BlogDetailPage';
-import LoginPage from './pages/LoginPage';
-import RegisterPage from './pages/RegisterPage';
-import ResetPasswordPage from './pages/ResetPasswordPage';
-import OwnerDashboardPage from './pages/OwnerDashboardPage';
-import ShopDashboardPage from './pages/ShopDashboardPage';
-import AdminDashboardPage from './pages/AdminDashboardPage';
+import HomePage from '@/features/catalog/pages/HomePage';
+import MapPage from '@/features/spa/pages/MapPage';
+import ShopPage from '@/features/catalog/pages/ShopPage';
+import ProductDetailPage from '@/features/catalog/pages/ProductDetailPage';
+import SpaDetailPage from '@/features/spa/pages/SpaDetailPage';
+import CartPage from '@/features/cart/pages/CartPage';
+import CheckoutPage from '@/features/checkout/pages/CheckoutPage';
+import OrdersPage from '@/features/orders/pages/OrdersPage';
+import OrderDetailPage from '@/features/orders/pages/OrderDetailPage';
+import BookingsPage from '@/features/spa/pages/BookingsPage';
+import ProfilePage from '@/features/user/pages/ProfilePage';
+import PetStatusPage from '@/features/spa/pages/PetStatusPage';
+import BlogPage from '@/features/blog/pages/BlogPage';
+import BlogDetailPage from '@/features/blog/pages/BlogDetailPage';
+import LoginPage from '@/features/auth/pages/LoginPage';
+import RegisterPage from '@/features/auth/pages/RegisterPage';
+import ResetPasswordPage from '@/features/auth/pages/ResetPasswordPage';
+import OwnerDashboardPage from '@/features/spa/pages/OwnerDashboardPage';
+import ShopDashboardPage from '@/features/spa/pages/ShopDashboardPage';
+import AdminDashboardPage from '@/features/spa/pages/AdminDashboardPage';
 
 // Customer-only route guard: management roles (SPA_OWNER, SHOP_OWNER, ADMIN) focus solely on their management portal
 function CustomerOnlyRoute({ children }) {

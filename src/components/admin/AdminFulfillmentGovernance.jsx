@@ -18,8 +18,8 @@ import {
 import {
   fulfillmentService,
   computeOrderSlaStatus,
-} from '../../services/fulfillmentService';
-import { formatCurrency } from '../../utils/helpers';
+} from '@/features/spa/services/fulfillmentService';
+import { formatCurrency } from '@/shared/utils/helpers';
 
 export const AdminFulfillmentGovernance = ({
   view = 'sla', // 'sla' | 'carriers' | 'autoship' | 'arbitration'

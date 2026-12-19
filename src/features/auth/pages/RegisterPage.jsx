@@ -17,14 +17,14 @@ import {
 } from 'lucide-react';
 import { authService } from '../services/authService';
 import { useAuth } from '../hooks/useAuth';
-import Button from '../components/common/Button';
-import Input from '../components/common/Input';
+import Button from '@/shared/components/common/Button';
+import Input from '@/shared/components/common/Input';
 import {
   validateEmail,
   validatePhone,
   validateHumanName,
   validatePasswordStrength,
-} from '../utils/validators';
+} from '@/shared/utils/validators';
 
 const getSafeRedirect = (raw) =>
   typeof raw === 'string' && raw.startsWith('/') && !raw.startsWith('//') ? raw : '/';

@@ -21,7 +21,7 @@ import {
   isVetLocation,
   HANOI_MAX_BOUNDS,
   HANOI_DEFAULT_COORDS,
-} from '../../utils/maps';
+} from '@/shared/utils/maps';
 import {
   RefreshCw,
   Radio,

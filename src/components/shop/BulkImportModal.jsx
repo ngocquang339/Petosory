@@ -13,9 +13,9 @@ import {
   generateProductCsvTemplate,
   parseProductCsv,
   scanBannedKeywords,
-} from '../../services/catalogGovernanceService';
-import Modal from '../common/Modal';
-import Button from '../common/Button';
+} from '@/features/spa/services/catalogGovernanceService';
+import Modal from '@/shared/components/common/Modal';
+import Button from '@/shared/components/common/Button';
 
 export const BulkImportModal = ({
   isOpen,

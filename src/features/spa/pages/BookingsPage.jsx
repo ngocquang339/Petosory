@@ -20,9 +20,9 @@ import {
   X,
 } from 'lucide-react';
 import { spaService } from '../services/spaService';
-import { formatBookingCode, formatCurrency } from '../utils/helpers';
-import Button from '../components/common/Button';
-import Modal from '../components/common/Modal';
+import { formatBookingCode, formatCurrency } from '@/shared/utils/helpers';
+import Button from '@/shared/components/common/Button';
+import Modal from '@/shared/components/common/Modal';
 
 export const BookingsPage = () => {
   const navigate = useNavigate();
@@ -375,7 +375,7 @@ export const BookingsPage = () => {
           <p className="text-xs text-slate-400">Đang tải danh sách lịch hẹn...</p>
         </div>
       ) : bookings.length === 0 ? (
-        <div className="bg-white dark:bg-[#111928] rounded-3xl border border-slate-200 dark:border-slate-800 p-12 text-center space-y-4 shadow-xs">
+        <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 p-12 text-center space-y-4 shadow-xs">
           <div className="w-16 h-16 rounded-3xl bg-orange-100 dark:bg-orange-950/60 text-orange-500 flex items-center justify-center mx-auto text-2xl shadow-inner">
             📅
           </div>
@@ -410,7 +410,7 @@ export const BookingsPage = () => {
               <div
                 key={booking.id}
                 data-testid={`booking-card-${booking.id}`}
-                className={`bg-white dark:bg-[#111928] rounded-2xl border transition-all hover:shadow-md ${
+                className={`bg-white dark:bg-slate-900 rounded-2xl border transition-all hover:shadow-md ${
                   isRejectedBySpa
                     ? 'border-rose-300 dark:border-rose-900/80 bg-rose-50/15 dark:bg-rose-950/20 shadow-xs'
                     : isCancelled

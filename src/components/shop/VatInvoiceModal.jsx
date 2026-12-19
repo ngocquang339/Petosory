@@ -1,8 +1,8 @@
 import React from 'react';
 import { FileText, Printer, ShieldCheck } from 'lucide-react';
-import { formatCurrency } from '../../utils/helpers';
-import Modal from '../common/Modal';
-import Button from '../common/Button';
+import { formatCurrency } from '@/shared/utils/helpers';
+import Modal from '@/shared/components/common/Modal';
+import Button from '@/shared/components/common/Button';
 
 export const VatInvoiceModal = ({ isOpen, onClose, invoice }) => {
   if (!invoice) return null;

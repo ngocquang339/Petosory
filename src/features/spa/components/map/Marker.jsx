@@ -1,6 +1,6 @@
 import React, { useMemo } from 'react';
 import { Marker as LeafletMarker, Popup } from 'react-leaflet';
-import { createPetPinIcon, isVetLocation } from '../../utils/maps';
+import { createPetPinIcon, isVetLocation } from '@/shared/utils/maps';
 
 export const PetMarker = ({
   spa,

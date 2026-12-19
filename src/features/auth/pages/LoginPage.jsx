@@ -3,10 +3,10 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Mail, Lock, LogIn, Loader2, AlertCircle, ShoppingBag, Eye, EyeOff } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
 import { authService } from '../services/authService';
-import { ROLES, isManagementRole, getRoleHomePath } from '../utils/constants';
-import { validateLoginIdentifier } from '../utils/validators';
-import Button from '../components/common/Button';
-import Input from '../components/common/Input';
+import { ROLES, isManagementRole, getRoleHomePath } from '@/shared/utils/constants';
+import { validateLoginIdentifier } from '@/shared/utils/validators';
+import Button from '@/shared/components/common/Button';
+import Input from '@/shared/components/common/Input';
 
 const getSafeRedirect = (raw) =>
   typeof raw === 'string' && raw.startsWith('/') && !raw.startsWith('//') ? raw : '/';

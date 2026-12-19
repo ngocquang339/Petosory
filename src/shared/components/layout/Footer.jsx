@@ -1,8 +1,9 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
 import { Phone, Mail, MapPin, Shield, Truck, Clock, Sparkles } from 'lucide-react';
-import { useAuth } from '../../hooks/useAuth';
+import { useAuth } from '@/features/auth/hooks/useAuth';
 import { isManagementRole, getRoleHomePath } from '../../utils/constants';
+import BrandLogo from '../common/BrandLogo';
 
 export const Footer = () => {
   const { role } = useAuth();
@@ -16,7 +17,9 @@ export const Footer = () => {
       >
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs">
           <Link to={getRoleHomePath(role)} className="flex items-center gap-2 text-white font-black">
-            <span className="text-lg">🐾</span>
+            <span className="w-7 h-7 rounded-lg bg-orange-500 flex items-center justify-center text-white">
+              <BrandLogo className="w-4 h-4" />
+            </span>
             <span>Petosory Partner &amp; Management Portal</span>
           </Link>
           <div className="flex flex-wrap items-center justify-center gap-4 text-slate-400">
@@ -87,8 +90,10 @@ export const Footer = () => {
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-8">
           {/* Brand */}
           <div className="lg:col-span-2 space-y-4">
-            <Link to="/" className="flex items-center gap-2">
-              <span className="text-2xl">🐾</span>
+            <Link to="/" className="flex items-center gap-2.5">
+              <span className="w-8 h-8 rounded-xl bg-gradient-to-tr from-orange-500 to-amber-400 flex items-center justify-center text-white shadow-sm">
+                <BrandLogo className="w-5 h-5" />
+              </span>
               <span className="text-2xl font-black text-white tracking-tight">Petosory</span>
             </Link>
             <p className="text-xs sm:text-sm text-slate-400 leading-relaxed max-w-sm">

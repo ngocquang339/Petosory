@@ -12,10 +12,10 @@ import {
   ShieldCheck,
   AlertCircle,
 } from 'lucide-react';
-import { returnService } from '../../services/returnService';
-import { formatCurrency } from '../../utils/helpers';
-import Modal from '../common/Modal';
-import Button from '../common/Button';
+import { returnService } from '@/features/spa/services/returnService';
+import { formatCurrency } from '@/shared/utils/helpers';
+import Modal from '@/shared/components/common/Modal';
+import Button from '@/shared/components/common/Button';
 
 const RETURN_TABS = [
   { id: 'ALL', label: 'Tất cả' },

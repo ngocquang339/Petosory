@@ -21,7 +21,9 @@ public class OrderItem {
     private Order order;
 
     private String productId;
+    private Long variantId;
     private String productName;
+    private String variantLabel;
     private Double price;
     private Integer quantity;
     private String imageUrl;

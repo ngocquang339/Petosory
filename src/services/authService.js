@@ -1,8 +1,8 @@
-import { storage } from '../utils/storage';
-import { INITIAL_USER, ROLES } from '../utils/constants';
-import { supabase, isSupabaseConfigured } from './supabaseClient';
-import { validateEmail } from '../utils/validators';
-import { DEFAULT_USER_AVATAR, extractGoogleAvatar } from '../components/common/UserAvatar';
+import { storage } from '@/shared/utils/storage';
+import { INITIAL_USER, ROLES } from '@/shared/utils/constants';
+import { supabase, isSupabaseConfigured } from '@/shared/api/supabaseClient';
+import { validateEmail } from '@/shared/utils/validators';
+import { DEFAULT_USER_AVATAR, extractGoogleAvatar } from '@/shared/components/common/UserAvatar';
 
 const DEFAULT_AVATAR = DEFAULT_USER_AVATAR;
 const REMEMBER_ME_DAYS = 30;

@@ -31,8 +31,8 @@ import {
   HANOI_DISTRICT_COORDS,
   VACATION_MAX_DAYS_BEFORE_HIDE,
   detectOffPlatformViolations,
-} from '../../services/shopProfileService';
-import Button from '../common/Button';
+} from '@/features/spa/services/shopProfileService';
+import Button from '@/shared/components/common/Button';
 
 const WEEK_DAYS = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'];
 

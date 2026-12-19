@@ -1,4 +1,4 @@
-import { storage } from '../utils/storage.js';
+import { storage } from '@/shared/utils/storage.js';
 
 const FINANCE_CACHE_KEY = 'petosory_seller_finance_v1';
 

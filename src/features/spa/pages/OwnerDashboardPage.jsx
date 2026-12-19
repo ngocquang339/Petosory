@@ -6,9 +6,9 @@ import OwnerAnalytics from '../components/owner/OwnerAnalytics';
 import Management from '../components/owner/Management';
 import { spaService } from '../services/spaService';
 import { petStatusService } from '../services/petStatusService';
-import { useAuth } from '../hooks/useAuth';
-import { ROLES } from '../utils/constants';
-import Button from '../components/common/Button';
+import { useAuth } from '@/features/auth/hooks/useAuth';
+import { ROLES } from '@/shared/utils/constants';
+import Button from '@/shared/components/common/Button';
 
 export const OwnerDashboardPage = () => {
   const { user, role, loginAsDemo } = useAuth();

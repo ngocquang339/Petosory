@@ -1,9 +1,9 @@
 import React, { createContext, useContext, useState, useEffect, useRef, useMemo } from 'react';
-import { storage } from '../utils/storage';
-import { validateUserVoucher } from '../services/streakService';
-import { promoService } from '../services/promoService';
-import { useAuthContext } from './AuthContext';
-import { calculateRegionShippingFee } from '../utils/constants';
+import { storage } from '@/shared/utils/storage';
+import { validateUserVoucher } from '@/features/spa/services/streakService';
+import { promoService } from '@/features/spa/services/promoService';
+import { useAuthContext } from '@/features/auth/context/AuthContext';
+import { calculateRegionShippingFee } from '@/shared/utils/constants';
 
 const CartContext = createContext(null);
 

@@ -20,8 +20,8 @@ import {
   DEFAULT_SERVICE_GOV_CONFIG,
   SERVICE_CATEGORIES,
   DEFAULT_WEIGHT_TIERS,
-} from '../../services/shopServicesBookingService';
-import { formatCurrency } from '../../utils/helpers';
+} from '@/features/spa/services/shopServicesBookingService';
+import { formatCurrency } from '@/shared/utils/helpers';
 
 const BOOKING_STATUS_META = {
   PENDING_CONFIRM: {

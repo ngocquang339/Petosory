@@ -1,21 +1,21 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useSearchParams, Link, useNavigate } from 'react-router-dom';
 import { productService } from '../services/productService';
-import { shopProfileService, SHOP_BADGE_META } from '../services/shopProfileService';
-import { marketingService } from '../services/marketingService';
+import { shopProfileService, SHOP_BADGE_META } from '@/features/spa/services/shopProfileService';
+import { marketingService } from '@/features/spa/services/marketingService';
 import {
   shopServicesBookingService,
   SERVICE_CATEGORIES,
-} from '../services/shopServicesBookingService';
-import { useAuth } from '../hooks/useAuth';
-import ShopServicesBookingModal from '../components/shop/ShopServicesBookingModal';
+} from '@/features/spa/services/shopServicesBookingService';
+import { useAuth } from '@/features/auth/hooks/useAuth';
+import ShopServicesBookingModal from '@/components/shop/ShopServicesBookingModal';
 import {
   PET_SPECIES,
   PET_LIFE_STAGES,
   PET_HEALTH_TAGS,
-} from '../services/catalogGovernanceService';
-import ProductCard from '../components/product/ProductCard';
-import { formatCurrency } from '../utils/helpers';
+} from '@/features/spa/services/catalogGovernanceService';
+import ProductCard from '@/features/catalog/components/ProductCard';
+import { formatCurrency } from '@/shared/utils/helpers';
 import { Filter, Search, ArrowUpDown, Award, CalendarClock, Sparkles, Zap, Megaphone, Scissors, ShieldCheck } from 'lucide-react';
 
 export const ShopPage = () => {

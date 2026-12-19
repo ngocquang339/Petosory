@@ -19,16 +19,16 @@ import {
   ArrowRight,
   Zap,
 } from 'lucide-react';
-import { productService } from '../../services/productService';
+import { productService } from '@/features/catalog/services/productService';
 import {
   catalogGovernanceService,
   analyzeProductExpiry,
   MAJOR_FIELD_LABELS,
   generateProductCsvTemplate,
-} from '../../services/catalogGovernanceService';
-import { formatCurrency } from '../../utils/helpers';
-import Button from '../common/Button';
-import Modal from '../common/Modal';
+} from '@/features/spa/services/catalogGovernanceService';
+import { formatCurrency } from '@/shared/utils/helpers';
+import Button from '@/shared/components/common/Button';
+import Modal from '@/shared/components/common/Modal';
 
 const VIOLATION_PRESETS = [
   'Thay đổi tên/ảnh/thành phần nghi vấn tráo đổi hàng giả hoặc hàng cấm sau khi đã duyệt',

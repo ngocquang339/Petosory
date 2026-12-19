@@ -10,16 +10,16 @@ import {
   Film,
   CheckCircle2,
 } from 'lucide-react';
-import Modal from '../common/Modal';
-import Button from '../common/Button';
-import { formatCurrency } from '../../utils/helpers';
+import Modal from '@/shared/components/common/Modal';
+import Button from '@/shared/components/common/Button';
+import { formatCurrency } from '@/shared/utils/helpers';
 import {
   returnService,
   validateReturnFilesClient,
   computeReturnRefundPreview,
   MAX_RETURN_FILES,
   MAX_RETURN_DETAIL_LEN,
-} from '../../services/returnService';
+} from '@/features/spa/services/returnService';
 
 const RETURN_REASONS = [
   'Sản phẩm bị lỗi / hư hỏng khi nhận',

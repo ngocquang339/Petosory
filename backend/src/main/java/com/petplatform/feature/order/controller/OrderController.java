@@ -1,7 +1,10 @@
 package com.petplatform.feature.order.controller;
 
+import com.petplatform.feature.order.dto.OrderDtos.CreateOrderRequest;
 import com.petplatform.feature.order.entity.Order;
 import com.petplatform.feature.order.repository.OrderRepository;
+import com.petplatform.feature.order.service.OrderService;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
@@ -15,6 +18,14 @@ import java.util.List;
 public class OrderController {
 
     private final OrderRepository orderRepository;
+    private final OrderService orderService;
+
+    @PostMapping
+    public ResponseEntity<Order> createOrder(
+            Authentication authentication,
+            @Valid @RequestBody CreateOrderRequest request) {
+        return ResponseEntity.ok(orderService.createOrder(authentication.getName(), request));
+    }
 
     @GetMapping("/my-orders")
     public ResponseEntity<List<Order>> getMyOrders(
@@ -45,7 +56,7 @@ public class OrderController {
             @PathVariable String orderId,
             @RequestBody Order updatedInfo) {
         return orderRepository.findById(orderId).map(order -> {
-            if ("PENDING".equals(order.getStatus())) {
+            if ("PENDING".equals(order.getStatus()) || "PENDING_PAYMENT".equals(order.getStatus())) {
                 order.setReceiverName(updatedInfo.getReceiverName());
                 order.setReceiverPhone(updatedInfo.getReceiverPhone());
                 order.setReceiverAddress(updatedInfo.getReceiverAddress());
@@ -58,12 +69,15 @@ public class OrderController {
 
     @PutMapping("/{orderId}/cancel")
     public ResponseEntity<Order> cancelSubmittedOrder(
+            Authentication authentication,
             @PathVariable String orderId,
             @RequestParam(defaultValue = "Đổi ý không mua nữa") String reason) {
+        String actorId = authentication != null ? authentication.getName() : "CUSTOMER";
         return orderRepository.findById(orderId).map(order -> {
-            if ("PENDING".equals(order.getStatus()) || "PROCESSING".equals(order.getStatus())) {
-                order.setStatus("CANCELLED");
-                return ResponseEntity.ok(orderRepository.save(order));
+            if ("PENDING".equals(order.getStatus())
+                    || "PENDING_PAYMENT".equals(order.getStatus())
+                    || "PROCESSING".equals(order.getStatus())) {
+                return ResponseEntity.ok(orderService.cancelOrderAndReleaseStock(order, actorId, reason));
             }
             return ResponseEntity.badRequest().<Order>build();
         }).orElse(ResponseEntity.notFound().build());

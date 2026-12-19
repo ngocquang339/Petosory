@@ -19,11 +19,11 @@ import {
   Tag,
   X,
 } from 'lucide-react';
-import Modal from '../common/Modal';
-import Button from '../common/Button';
-import Input from '../common/Input';
-import VietQrPaymentBox from '../checkout/VietQrPaymentBox';
-import { useAuth } from '../../hooks/useAuth';
+import Modal from '@/shared/components/common/Modal';
+import Button from '@/shared/components/common/Button';
+import Input from '@/shared/components/common/Input';
+import VietQrPaymentBox from '@/components/checkout/VietQrPaymentBox';
+import { useAuth } from '@/features/auth/hooks/useAuth';
 import { spaService, calculateBookingEstimate } from '../../services/spaService';
 import { promoService, VOUCHER_CATEGORIES } from '../../services/promoService';
 import {
@@ -35,9 +35,9 @@ import {
   validateUserVoucher,
   markUserVoucherUsed,
 } from '../../services/streakService';
-import { calculateDistanceNum, formatCurrency, formatBookingCode } from '../../utils/helpers';
-import { calculateTransactionFinance, getCommissionTier } from '../../utils/commission';
-import { isVetLocation } from '../../utils/maps';
+import { calculateDistanceNum, formatCurrency, formatBookingCode } from '@/shared/utils/helpers';
+import { calculateTransactionFinance, getCommissionTier } from '@/shared/utils/commission';
+import { isVetLocation } from '@/shared/utils/maps';
 
 export const PENDING_BOOKING_DRAFT_KEY = 'petosory_pending_booking_draft';
 const MAX_BOOKING_RADIUS_KM = 20;

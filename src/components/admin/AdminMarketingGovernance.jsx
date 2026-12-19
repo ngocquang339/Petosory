@@ -13,8 +13,8 @@ import {
   Lock,
   Unlock,
 } from 'lucide-react';
-import { marketingService } from '../../services/marketingService';
-import { formatCurrency } from '../../utils/helpers';
+import { marketingService } from '@/features/spa/services/marketingService';
+import { formatCurrency } from '@/shared/utils/helpers';
 
 export const AdminMarketingGovernance = ({
   shopProfiles = [],

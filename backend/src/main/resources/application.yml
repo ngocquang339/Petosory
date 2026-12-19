@@ -42,4 +42,13 @@ app:
     lock-minutes: 15
     otp-expiry-minutes: 10
     otp-resend-cooldown-seconds: 60
+  sepay:
+    bank-id: ${SEPAY_BANK_ID:MB}
+    account-no: ${SEPAY_ACCOUNT_NO:0123456789}
+    account-name: ${SEPAY_ACCOUNT_NAME:PETOSORY}
+    webhook-secret: ${SEPAY_WEBHOOK_SECRET:}
+    payment-timeout-minutes: 15
+  gemini:
+    api-key: ${GEMINI_API_KEY:}
+    model: ${GEMINI_MODEL:gemini-2.0-flash}
 

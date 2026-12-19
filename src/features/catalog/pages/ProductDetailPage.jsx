@@ -23,24 +23,24 @@ import {
   Store,
 } from 'lucide-react';
 import { productService } from '../services/productService';
-import { crmService } from '../services/crmService';
+import { crmService } from '@/features/spa/services/crmService';
 import {
   PET_SPECIES,
   PET_LIFE_STAGES,
   PET_HEALTH_TAGS,
   analyzeProductExpiry,
-} from '../services/catalogGovernanceService';
+} from '@/features/spa/services/catalogGovernanceService';
 import {
   fulfillmentService,
   AUTOSHIP_INTERVALS,
-} from '../services/fulfillmentService';
-import { formatCurrency } from '../utils/helpers';
-import { useCart } from '../hooks/useCart';
-import { useAuth } from '../hooks/useAuth';
-import RatingStars from '../components/common/RatingStars';
-import FeedbackModal from '../components/product/FeedbackModal';
-import CustomerChatDrawer from '../components/product/CustomerChatDrawer';
-import Button from '../components/common/Button';
+} from '@/features/spa/services/fulfillmentService';
+import { formatCurrency } from '@/shared/utils/helpers';
+import { useCart } from '@/features/cart/hooks/useCart';
+import { useAuth } from '@/features/auth/hooks/useAuth';
+import RatingStars from '@/shared/components/common/RatingStars';
+import FeedbackModal from '@/features/orders/components/FeedbackModal';
+import CustomerChatDrawer from '@/components/product/CustomerChatDrawer';
+import Button from '@/shared/components/common/Button';
 
 export const ProductDetailPage = () => {
   const { id } = useParams();

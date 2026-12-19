@@ -15,8 +15,8 @@ import {
   AlertTriangle,
   Megaphone,
 } from 'lucide-react';
-import { crmService } from '../../services/crmService';
-import { formatCurrency } from '../../utils/helpers';
+import { crmService } from '@/features/spa/services/crmService';
+import { formatCurrency } from '@/shared/utils/helpers';
 
 export const CustomerChatDrawer = ({
   isOpen,

@@ -22,8 +22,8 @@ import {
   DEFAULT_CRM_CONFIG,
   CRM_SEGMENTS,
   maskCustomerPii,
-} from '../../services/crmService';
-import { formatCurrency } from '../../utils/helpers';
+} from '@/features/spa/services/crmService';
+import { formatCurrency } from '@/shared/utils/helpers';
 
 const BLOCKED_TYPE_LABELS = {
   PHONE_NUMBER: 'Số điện thoại',

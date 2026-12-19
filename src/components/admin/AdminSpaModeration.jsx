@@ -15,10 +15,10 @@ import {
   ShieldAlert,
   Sparkles,
 } from 'lucide-react';
-import { spaService } from '../../services/spaService';
-import { formatCurrency } from '../../utils/helpers';
-import Button from '../common/Button';
-import Modal from '../common/Modal';
+import { spaService } from '@/features/spa/services/spaService';
+import { formatCurrency } from '@/shared/utils/helpers';
+import Button from '@/shared/components/common/Button';
+import Modal from '@/shared/components/common/Modal';
 
 const REJECT_PRESETS = [
   'Thiếu giấy phép kinh doanh / chứng chỉ hành nghề thú y hợp lệ',

@@ -21,8 +21,8 @@ import {
   VolumeX,
   Square,
 } from 'lucide-react';
-import { isVetLocation } from '../../utils/maps';
-import { getGoogleMapsDirectionsUrl } from '../../utils/routing';
+import { isVetLocation } from '@/shared/utils/maps';
+import { getGoogleMapsDirectionsUrl } from '@/shared/utils/routing';
 
 const TRAVEL_MODES = [
   { id: 'motorbike', label: 'Xe máy', icon: Bike },

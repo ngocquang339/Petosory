@@ -19,8 +19,8 @@ import {
 import {
   financeService,
   CATEGORY_LABELS,
-} from '../../services/financeService';
-import { formatCurrency } from '../../utils/helpers';
+} from '@/features/spa/services/financeService';
+import { formatCurrency } from '@/shared/utils/helpers';
 import VatInvoiceModal from '../shop/VatInvoiceModal';
 
 export const AdminFinanceGovernance = ({

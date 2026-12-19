@@ -19,10 +19,10 @@ import {
   AlertCircle,
   Loader2,
 } from 'lucide-react';
-import { useAuth } from '../../hooks/useAuth';
+import { useAuth } from '@/features/auth/hooks/useAuth';
 import { spaService } from '../../services/spaService';
-import { formatCurrency } from '../../utils/helpers';
-import { isVetLocation } from '../../utils/maps';
+import { formatCurrency } from '@/shared/utils/helpers';
+import { isVetLocation } from '@/shared/utils/maps';
 
 const formatReviewDate = (iso) => {
   if (!iso) return 'Gần đây';

@@ -1,4 +1,4 @@
-import { storage } from '../utils/storage.js';
+import { storage } from '@/shared/utils/storage.js';
 
 const FULFILLMENT_CACHE_KEY = 'petosory_fulfillment_governance_v1';
 

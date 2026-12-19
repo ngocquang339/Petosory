@@ -1,8 +1,8 @@
-import { storage } from '../utils/storage';
-import { INITIAL_ORDERS } from '../utils/constants';
-import { supabase, isSupabaseConfigured } from './supabaseClient';
-import { productService } from './productService';
-import { checkoutApi } from './checkoutApi';
+import { storage } from '@/shared/utils/storage';
+import { INITIAL_ORDERS } from '@/shared/utils/constants';
+import { supabase, isSupabaseConfigured } from '@/shared/api/supabaseClient';
+import { productService } from '@/features/catalog/services/productService';
+import { checkoutApi } from '@/features/spa/services/checkoutApi';
 
 const formatNowVi = () => {
   const now = new Date();

@@ -7,18 +7,9 @@ import {
   ShieldCheck,
   Star,
   ChevronRight,
-  ChevronLeft,
-  Award,
-  Truck,
   Heart,
   MapPin,
-  CalendarCheck,
-  Utensils,
-  Bath,
-  Bone,
-  Stethoscope,
   BookOpen,
-  Clock,
   CheckCircle2,
   Store,
   Maximize2,
@@ -27,11 +18,11 @@ import {
   UserPlus,
 } from 'lucide-react';
 import { productService } from '../services/productService';
-import { blogService } from '../services/blogService';
-import PetMapHeroView from '../components/map/PetMapHeroView';
-import DailyLoginStreakBanner from '../components/streak/DailyLoginStreakBanner';
-import ProductCard from '../components/product/ProductCard';
-import Button from '../components/common/Button';
+import { blogService } from '@/features/blog/services/blogService';
+import PetMapHeroView from '@/features/spa/components/map/PetMapHeroView';
+import DailyLoginStreakBanner from '@/components/streak/DailyLoginStreakBanner';
+import ProductCard from '@/features/catalog/components/ProductCard';
+import Button from '@/shared/components/common/Button';
 
 const ECOSYSTEM_CATEGORIES = [
   {
@@ -40,9 +31,7 @@ const ECOSYSTEM_CATEGORIES = [
     subtitle: 'Royal Canin, Zenith, hạt hữu cơ chuẩn quốc tế',
     badge: '40+ sản phẩm',
     to: '/shop?category=food',
-    icon: Utensils,
-    iconBg: 'bg-orange-500/12 text-orange-600 dark:bg-orange-500/15 dark:text-orange-400',
-    ringHover: 'hover:border-orange-400/70 dark:hover:border-orange-500/50',
+    image: 'https://images.unsplash.com/photo-1589924691995-400dc9ecc119?w=600&auto=format&fit=crop&q=80',
   },
   {
     id: 'hygiene',
@@ -50,9 +39,7 @@ const ECOSYSTEM_CATEGORIES = [
     subtitle: 'Dưỡng lông mượt, khử mùi dịu nhẹ cho da nhạy cảm',
     badge: '25+ sản phẩm',
     to: '/shop?category=hygiene',
-    icon: Bath,
-    iconBg: 'bg-sky-500/12 text-sky-600 dark:bg-sky-500/15 dark:text-sky-400',
-    ringHover: 'hover:border-sky-400/70 dark:hover:border-sky-500/50',
+    image: 'https://images.unsplash.com/photo-1516734212186-a967f81ad0d7?w=600&auto=format&fit=crop&q=80',
   },
   {
     id: 'accessories',
@@ -60,9 +47,7 @@ const ECOSYSTEM_CATEGORIES = [
     subtitle: 'Nhà cây Cat Tree, yếm phản quang, đệm nằm cao cấp',
     badge: '60+ sản phẩm',
     to: '/shop?category=accessories',
-    icon: Bone,
-    iconBg: 'bg-amber-500/12 text-amber-600 dark:bg-amber-500/15 dark:text-amber-400',
-    ringHover: 'hover:border-amber-400/70 dark:hover:border-amber-500/50',
+    image: 'https://images.unsplash.com/photo-1545249390-6bdfa286032f?w=600&auto=format&fit=crop&q=80',
   },
   {
     id: 'health',
@@ -70,9 +55,7 @@ const ECOSYSTEM_CATEGORIES = [
     subtitle: 'Vitamin, men tiêu hóa, phòng ve rận được bác sĩ khuyên dùng',
     badge: 'Chính hãng 100%',
     to: '/shop?category=health',
-    icon: Stethoscope,
-    iconBg: 'bg-emerald-500/12 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-400',
-    ringHover: 'hover:border-emerald-400/70 dark:hover:border-emerald-500/50',
+    image: 'https://images.unsplash.com/photo-1628009368231-7bb7cfcb0def?w=600&auto=format&fit=crop&q=80',
   },
 ];
 
@@ -81,22 +64,16 @@ const HOW_IT_WORKS_STEPS = [
     step: '01',
     title: 'Định vị & So sánh trên Pet Map',
     desc: 'Tìm chính xác tên tiệm Spa hoặc địa chỉ nhà bạn. Xem ngay khoảng cách, đánh giá thực tế và bảng giá minh bạch.',
-    icon: MapPin,
-    accent: 'text-orange-600 dark:text-orange-400 bg-orange-500/10 border-orange-500/20',
   },
   {
     step: '02',
     title: 'Đặt lịch hẹn Real-time 30 giây',
     desc: 'Chọn dịch vụ, khung giờ phù hợp cho bé. Lịch được gửi tức thì tới chủ tiệm và cập nhật trạng thái xác nhận trực tiếp.',
-    icon: CalendarCheck,
-    accent: 'text-sky-600 dark:text-sky-400 bg-sky-500/10 border-sky-500/20',
   },
   {
     step: '03',
     title: 'Chăm sóc 5 sao & Giao hàng 2H',
     desc: 'Đưa Boss đi làm đẹp đúng giờ không phải chờ đợi, kết hợp đặt mua hạt & pate giao hỏa tốc ngay trong ngày.',
-    icon: Award,
-    accent: 'text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 border-emerald-500/20',
   },
 ];
 
@@ -154,7 +131,6 @@ export const HomePage = () => {
   const [allProducts, setAllProducts] = useState([]);
   const [productFilter, setProductFilter] = useState('all');
   const [blogs, setBlogs] = useState([]);
-  const [reviewOffset, setReviewOffset] = useState(0);
 
   useEffect(() => {
     const loadHomeData = async () => {
@@ -183,27 +159,13 @@ export const HomePage = () => {
     return list.slice(0, 4);
   }, [allProducts, productFilter]);
 
-  const visibleTestimonials = useMemo(() => {
-    const result = [];
-    for (let i = 0; i < 3; i++) {
-      result.push(TESTIMONIALS[(reviewOffset + i) % TESTIMONIALS.length]);
-    }
-    return result;
-  }, [reviewOffset]);
-
-  const handlePrevReview = () => {
-    setReviewOffset((prev) => (prev - 1 + TESTIMONIALS.length) % TESTIMONIALS.length);
-  };
-
-  const handleNextReview = () => {
-    setReviewOffset((prev) => (prev + 1) % TESTIMONIALS.length);
-  };
+  const visibleTestimonials = TESTIMONIALS.slice(0, 4);
 
   const featuredBlog = blogs[0];
   const secondaryBlogs = blogs.slice(1, 3);
 
   return (
-    <div className="bg-slate-50 dark:bg-[#090d16] text-slate-800 dark:text-slate-100 transition-colors duration-200 pb-20">
+    <div className="bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-100 transition-colors duration-200 pb-20">
       {/* =================================================================
           0. DAILY LOGIN STREAK & REWARD BANNER (Visible immediately on arrival)
       ================================================================= */}
@@ -212,55 +174,45 @@ export const HomePage = () => {
       {/* =================================================================
           1. EDITORIAL HERO SECTION
       ================================================================= */}
-      <section className="relative overflow-hidden border-b border-slate-200/80 dark:border-slate-800/80 bg-gradient-to-b from-orange-50/70 via-white to-slate-50 dark:from-[#121a2d] dark:via-[#0d1424] dark:to-[#090d16]">
-        {/* Subtle ambient radial glow */}
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute -top-32 right-0 w-[520px] h-[520px] rounded-full bg-orange-400/15 dark:bg-orange-500/10 blur-3xl"
-        />
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute -bottom-24 -left-24 w-[420px] h-[420px] rounded-full bg-sky-400/10 dark:bg-sky-500/10 blur-3xl"
-        />
-
-        <div className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-10 pb-12 lg:pt-14 lg:pb-16">
+      <section className="relative border-b border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-slate-950">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-10 pb-12 lg:pt-14 lg:pb-16">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center">
             {/* Left Copy & CTA */}
             <div className="lg:col-span-7 space-y-6">
-              <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-orange-100/90 dark:bg-orange-500/15 border border-orange-200/80 dark:border-orange-500/30 text-orange-700 dark:text-orange-300 text-xs font-bold tracking-wide">
+              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-orange-50 dark:bg-orange-500/15 border border-orange-200/80 dark:border-orange-500/30 text-orange-700 dark:text-orange-300 text-xs font-semibold tracking-wide">
                 <PawPrint className="w-3.5 h-3.5 text-orange-500 shrink-0" aria-hidden="true" />
-                <span>PETOSORY • Nền tảng chăm sóc thú cưng One For All</span>
+                <span>PETOSORY • Chăm sóc thú cưng tại Hà Nội</span>
               </div>
 
-              <h1 className="text-3xl sm:text-5xl lg:text-[54px] font-black text-slate-900 dark:text-white tracking-tight leading-[1.12]">
+              <h1 className="text-3xl sm:text-5xl lg:text-[52px] font-extrabold text-slate-900 dark:text-white tracking-tight leading-[1.12]">
                 Chăm sóc Boss yêu{' '}
-                <span className="bg-gradient-to-r from-orange-600 via-amber-500 to-orange-500 bg-clip-text text-transparent">
+                <span className="text-orange-600 dark:text-orange-400">
                   trọn vẹn
                 </span>
-                , từ Spa chuẩn 5 sao đến Dinh dưỡng mỗi ngày.
+                , từ Spa 5 sao đến Dinh dưỡng mỗi ngày.
               </h1>
 
               <p className="text-sm sm:text-base text-slate-600 dark:text-slate-300 leading-relaxed max-w-xl">
-                Định vị & đặt lịch hẹn tại hàng chục Pet Spa uy tín quanh bạn theo thời gian thực trên{' '}
-                <strong className="text-slate-900 dark:text-white font-semibold">Pet Map</strong>, kết hợp siêu thị hạt, pate và phụ kiện chính hãng giao hỏa tốc 2H.
+                Đặt lịch hẹn tại các Pet Spa uy tín quanh bạn trên{' '}
+                <strong className="text-slate-900 dark:text-white font-semibold">Pet Map</strong>, kết hợp mua sắm hạt, pate và phụ kiện chính hãng giao hỏa tốc 2H.
               </p>
 
               {/* Primary Action Buttons */}
               <div className="flex flex-wrap items-center gap-3.5 pt-1">
                 <a
                   href="#pet-map-hub"
-                  className="inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-2xl bg-gradient-to-r from-orange-500 to-amber-500 hover:from-orange-600 hover:to-amber-600 text-white text-sm font-bold shadow-lg shadow-orange-500/25 hover:shadow-orange-500/40 active:scale-[0.98] transition-all cursor-pointer"
+                  className="inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-2xl bg-orange-500 hover:bg-orange-600 text-white text-sm font-bold shadow-sm shadow-orange-500/20 active:scale-[0.98] transition-all cursor-pointer"
                 >
                   <MapPin className="w-4 h-4" aria-hidden="true" />
-                  <span>Khám phá Pet Map ngay</span>
+                  <span>Đặt lịch Spa gần bạn</span>
                 </a>
 
                 <Link
                   to="/shop"
-                  className="inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-2xl bg-white dark:bg-slate-800/90 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 text-sm font-bold shadow-xs hover:border-orange-300 dark:hover:border-orange-500/50 active:scale-[0.98] transition-all cursor-pointer"
+                  className="inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/90 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 text-sm font-bold active:scale-[0.98] transition-all cursor-pointer"
                 >
                   <ShoppingBag className="w-4 h-4 text-orange-500" aria-hidden="true" />
-                  <span>Ghé siêu thị Pet Shop</span>
+                  <span>Mua sắm Pet Shop</span>
                   <ArrowRight className="w-4 h-4 text-slate-400" aria-hidden="true" />
                 </Link>
               </div>
@@ -268,79 +220,52 @@ export const HomePage = () => {
               {/* Trust Metrics Strip */}
               <div className="pt-4 border-t border-slate-200/80 dark:border-slate-800/80 grid grid-cols-2 sm:grid-cols-4 gap-4 sm:gap-6">
                 <div>
-                  <div className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white">50+</div>
+                  <div className="text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-white">50+</div>
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Spa & Phòng khám đối tác</p>
                 </div>
                 <div>
-                  <div className="flex items-center gap-1 text-xl sm:text-2xl font-black text-slate-900 dark:text-white">
+                  <div className="flex items-center gap-1 text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-white">
                     <span>4.9</span>
                     <Star className="w-4 h-4 fill-amber-400 text-amber-400" aria-hidden="true" />
                   </div>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Đánh giá từ cộng đồng Sen</p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Đánh giá từ cộng đồng</p>
                 </div>
                 <div>
-                  <div className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white">2H</div>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Giao hàng hỏa tốc nội thành</p>
+                  <div className="text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-white">2H</div>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Giao hàng hỏa tốc</p>
                 </div>
                 <div>
-                  <div className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white">100%</div>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Sản phẩm nhập khẩu chính hãng</p>
+                  <div className="text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-white">100%</div>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Hàng nhập khẩu chính hãng</p>
                 </div>
               </div>
             </div>
 
-            {/* Right Curated Bento Collage */}
-            <div className="lg:col-span-5 relative">
+            {/* Right Clean Photo Pair (no overlay clutter) */}
+            <div className="lg:col-span-5">
               <div className="grid grid-cols-12 gap-3.5 items-stretch">
-                {/* Main Hero Photo */}
-                <div className="col-span-7 relative rounded-3xl overflow-hidden shadow-xl shadow-slate-900/10 dark:shadow-black/40 border border-white/60 dark:border-slate-800 aspect-[4/5] bg-slate-200 dark:bg-slate-800">
+                <div className="col-span-7 rounded-3xl overflow-hidden shadow-md border border-slate-200/70 dark:border-slate-800 aspect-[4/5] bg-slate-200 dark:bg-slate-800">
                   <img
                     src="https://images.unsplash.com/photo-1516734212186-a967f81ad0d7?w=800&auto=format&fit=crop&q=85"
                     alt="Chó cưng được tắm spa và chăm sóc lông chuyên nghiệp tại Petosory"
                     className="w-full h-full object-cover"
                   />
-                  <div className="absolute inset-0 bg-gradient-to-t from-slate-950/70 via-transparent to-transparent" />
-                  <div className="absolute bottom-3.5 left-3.5 right-3.5 p-3 rounded-2xl bg-white/95 dark:bg-slate-900/90 backdrop-blur-md border border-white/60 dark:border-slate-700/80 shadow-lg">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[11px] font-bold text-slate-900 dark:text-white truncate">
-                        Petosory Flagship Spa
-                      </span>
-                      <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-600 dark:text-emerald-400 shrink-0">
-                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                        Mở cửa
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400 mt-1">
-                      <span>142 Hoàng Cầu • 130m</span>
-                      <span className="inline-flex items-center gap-0.5 font-bold text-amber-500">
-                        <Star className="w-3 h-3 fill-amber-400 text-amber-400" aria-hidden="true" />
-                        4.9
-                      </span>
-                    </div>
-                  </div>
                 </div>
 
-                {/* Right Stacked Column */}
                 <div className="col-span-5 flex flex-col gap-3.5">
-                  <div className="relative flex-1 rounded-3xl overflow-hidden shadow-lg shadow-slate-900/10 dark:shadow-black/40 border border-white/60 dark:border-slate-800 min-h-[160px] bg-slate-200 dark:bg-slate-800">
+                  <div className="flex-1 rounded-3xl overflow-hidden shadow-md border border-slate-200/70 dark:border-slate-800 min-h-[160px] bg-slate-200 dark:bg-slate-800">
                     <img
                       src="https://images.unsplash.com/photo-1514888286974-6c03e2ca1dba?w=600&auto=format&fit=crop&q=85"
                       alt="Mèo cưng khỏe mạnh với chế độ dinh dưỡng chuẩn tại Petosory"
                       className="w-full h-full object-cover"
                     />
                   </div>
-
-                  {/* Highlight Perk Card */}
-                  <div className="p-4 rounded-3xl bg-slate-900 dark:bg-gradient-to-br dark:from-orange-500/20 dark:to-slate-900 border border-slate-800 dark:border-orange-500/30 text-white space-y-2 shadow-lg">
-                    <div className="w-9 h-9 rounded-2xl bg-orange-500/20 text-orange-400 flex items-center justify-center">
-                      <Truck className="w-4 h-4" aria-hidden="true" />
-                    </div>
-                    <div>
-                      <p className="text-xs font-extrabold text-white">Combo Spa + Pate</p>
-                      <p className="text-[11px] text-slate-300 leading-snug mt-0.5">
-                        Ưu đãi <span className="text-orange-400 font-bold">giảm 10%</span> & Freeship từ 500k
-                      </p>
-                    </div>
+                  <div className="flex-1 rounded-3xl overflow-hidden shadow-md border border-slate-200/70 dark:border-slate-800 min-h-[140px] bg-slate-200 dark:bg-slate-800">
+                    <img
+                      src="https://images.unsplash.com/photo-1587300003388-59208cc962cb?w=600&auto=format&fit=crop&q=85"
+                      alt="Thú cưng vui khỏe sau buổi chăm sóc tại Petosory"
+                      className="w-full h-full object-cover"
+                    />
                   </div>
                 </div>
               </div>
@@ -376,7 +301,7 @@ export const HomePage = () => {
           </Link>
         </div>
 
-        <div className="rounded-3xl border border-slate-200/90 dark:border-slate-800 shadow-xl shadow-slate-200/60 dark:shadow-black/40 overflow-hidden bg-white dark:bg-[#0d1526]">
+        <div className="rounded-3xl border border-slate-200/90 dark:border-slate-800 shadow-xl shadow-slate-200/60 dark:shadow-black/40 overflow-hidden bg-white dark:bg-slate-900">
           <PetMapHeroView embedded />
         </div>
       </section>
@@ -405,24 +330,25 @@ export const HomePage = () => {
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
-          {ECOSYSTEM_CATEGORIES.map((cat) => {
-            const Icon = cat.icon;
-            return (
-              <Link
-                key={cat.id}
-                to={cat.to}
-                className={`group p-5 rounded-3xl bg-white dark:bg-[#101827] border border-slate-200/80 dark:border-slate-800 ${cat.ringHover} shadow-xs hover:shadow-lg hover:-translate-y-0.5 transition-all duration-200 flex flex-col justify-between gap-4`}
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <div className={`w-12 h-12 rounded-2xl ${cat.iconBg} flex items-center justify-center shrink-0`}>
-                    <Icon className="w-6 h-6" aria-hidden="true" />
-                  </div>
-                  <span className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+          {ECOSYSTEM_CATEGORIES.map((cat) => (
+            <Link
+              key={cat.id}
+              to={cat.to}
+              className="group rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 hover:border-orange-400/70 dark:hover:border-orange-500/50 shadow-xs hover:shadow-md hover:-translate-y-0.5 transition-all duration-200 overflow-hidden flex flex-col justify-between"
+            >
+              <div className="aspect-[16/10] overflow-hidden bg-slate-100 dark:bg-slate-800">
+                <img
+                  src={cat.image}
+                  alt={cat.title}
+                  className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
+                />
+              </div>
+
+              <div className="p-5 flex-1 flex flex-col justify-between gap-4">
+                <div className="space-y-1.5">
+                  <span className="inline-block text-[11px] font-semibold text-orange-600 dark:text-orange-400">
                     {cat.badge}
                   </span>
-                </div>
-
-                <div className="space-y-1">
                   <h3 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white group-hover:text-orange-600 dark:group-hover:text-orange-400 transition-colors">
                     {cat.title}
                   </h3>
@@ -431,61 +357,49 @@ export const HomePage = () => {
                   </p>
                 </div>
 
-                <div className="flex items-center text-xs font-bold text-slate-700 dark:text-slate-300 group-hover:text-orange-600 dark:group-hover:text-orange-400 pt-2 border-t border-slate-100 dark:border-slate-800/80">
+                <div className="flex items-center text-xs font-bold text-slate-700 dark:text-slate-300 group-hover:text-orange-600 dark:group-hover:text-orange-400 pt-2.5 border-t border-slate-100 dark:border-slate-800/80">
                   <span>Xem sản phẩm</span>
                   <ArrowRight className="w-3.5 h-3.5 ml-1.5 group-hover:translate-x-1 transition-transform" aria-hidden="true" />
                 </div>
-              </Link>
-            );
-          })}
+              </div>
+            </Link>
+          ))}
         </div>
       </section>
 
       {/* =================================================================
-          4. HOW IT WORKS (3-STEP PROCESS)
+          4. HOW IT WORKS (3-STEP EDITORIAL PROCESS)
       ================================================================= */}
       <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-16">
-        <div className="p-7 sm:p-10 rounded-3xl bg-white dark:bg-[#101827] border border-slate-200/80 dark:border-slate-800 shadow-sm">
-          <div className="text-center max-w-2xl mx-auto mb-10 space-y-2">
-            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-xs font-bold">
-              <Clock className="w-3.5 h-3.5 text-orange-500" aria-hidden="true" />
-              <span>Quy trình đơn giản & Minh bạch</span>
-            </span>
-            <h2 className="text-2xl sm:text-3xl font-black text-slate-900 dark:text-white tracking-tight">
-              Đặt lịch Spa & mua sắm chỉ trong 3 bước
-            </h2>
-            <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
-              Không còn cảnh gọi điện hỏi giá hay chờ đợi mệt mỏi — mọi lịch hẹn đều được đồng bộ tức thì.
+        <div className="p-7 sm:p-10 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 shadow-xs">
+          <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-10 pb-6 border-b border-slate-100 dark:border-slate-800">
+            <div className="space-y-1.5 max-w-xl">
+              <span className="text-xs font-bold text-orange-600 dark:text-orange-400 uppercase tracking-wider">
+                Quy trình đơn giản & Minh bạch
+              </span>
+              <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white tracking-tight">
+                Đặt lịch Spa & mua sắm chỉ trong 3 bước
+              </h2>
+            </div>
+            <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 max-w-sm">
+              Không còn cảnh gọi điện hỏi giá hay chờ đợi — mọi lịch hẹn đều được đồng bộ tức thì.
             </p>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6 relative">
-            {HOW_IT_WORKS_STEPS.map((item) => {
-              const StepIcon = item.icon;
-              return (
-                <div
-                  key={item.step}
-                  className="relative p-6 rounded-2xl bg-slate-50/80 dark:bg-[#151f33]/70 border border-slate-200/70 dark:border-slate-800/90 space-y-4"
-                >
-                  <div className="flex items-center justify-between">
-                    <div className={`w-11 h-11 rounded-2xl border flex items-center justify-center ${item.accent}`}>
-                      <StepIcon className="w-5 h-5" aria-hidden="true" />
-                    </div>
-                    <span className="text-3xl font-black text-slate-200 dark:text-slate-800 select-none">
-                      {item.step}
-                    </span>
-                  </div>
-                  <div className="space-y-1.5">
-                    <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
-                      {item.title}
-                    </h3>
-                    <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-                      {item.desc}
-                    </p>
-                  </div>
-                </div>
-              );
-            })}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
+            {HOW_IT_WORKS_STEPS.map((item) => (
+              <div key={item.step} className="space-y-3">
+                <span className="block text-3xl sm:text-4xl font-extrabold text-orange-500/85 dark:text-orange-400/90 tracking-tight select-none">
+                  {item.step}
+                </span>
+                <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
+                  {item.title}
+                </h3>
+                <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
+                  {item.desc}
+                </p>
+              </div>
+            ))}
           </div>
         </div>
       </section>
@@ -513,7 +427,7 @@ export const HomePage = () => {
             <div
               role="tablist"
               aria-label="Lọc sản phẩm nổi bật"
-              className="inline-flex items-center p-1 rounded-2xl bg-white dark:bg-[#101827] border border-slate-200 dark:border-slate-800 shadow-xs"
+              className="inline-flex items-center p-1 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs"
             >
               {PRODUCT_FILTERS.map((tab) => {
                 const active = productFilter === tab.id;
@@ -557,7 +471,7 @@ export const HomePage = () => {
       </section>
 
       {/* =================================================================
-          6. SOCIAL PROOF — VERIFIED TESTIMONIALS
+          6. SOCIAL PROOF — VERIFIED TESTIMONIALS (STATIC 4-COLUMN GRID)
       ================================================================= */}
       <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-16">
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-7">
@@ -566,36 +480,17 @@ export const HomePage = () => {
               <Heart className="w-3.5 h-3.5" aria-hidden="true" />
               <span>Đánh giá thực tế</span>
             </div>
-            <h2 className="text-2xl sm:text-3xl font-black text-slate-900 dark:text-white tracking-tight">
+            <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white tracking-tight">
               Cộng đồng Sen tin tưởng mỗi ngày
             </h2>
           </div>
-
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={handlePrevReview}
-              aria-label="Xem đánh giá trước"
-              className="w-10 h-10 rounded-xl bg-white dark:bg-[#101827] border border-slate-200 dark:border-slate-800 hover:border-orange-400 text-slate-600 dark:text-slate-300 hover:text-orange-600 flex items-center justify-center transition-colors cursor-pointer"
-            >
-              <ChevronLeft className="w-4 h-4" aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              onClick={handleNextReview}
-              aria-label="Xem đánh giá tiếp theo"
-              className="w-10 h-10 rounded-xl bg-white dark:bg-[#101827] border border-slate-200 dark:border-slate-800 hover:border-orange-400 text-slate-600 dark:text-slate-300 hover:text-orange-600 flex items-center justify-center transition-colors cursor-pointer"
-            >
-              <ChevronRight className="w-4 h-4" aria-hidden="true" />
-            </button>
-          </div>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5">
           {visibleTestimonials.map((rev) => (
             <article
               key={rev.id}
-              className="p-6 rounded-3xl bg-white dark:bg-[#101827] border border-slate-200/80 dark:border-slate-800 shadow-xs flex flex-col justify-between gap-5"
+              className="p-6 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 shadow-xs flex flex-col justify-between gap-5"
             >
               <div className="space-y-4">
                 <div className="flex items-center justify-between">
@@ -676,7 +571,7 @@ export const HomePage = () => {
             {featuredBlog && (
               <Link
                 to={`/blogs/${featuredBlog.id}`}
-                className="lg:col-span-7 group rounded-3xl bg-white dark:bg-[#101827] border border-slate-200/80 dark:border-slate-800 overflow-hidden shadow-xs hover:shadow-xl transition-all duration-300 flex flex-col"
+                className="lg:col-span-7 group rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 overflow-hidden shadow-xs hover:shadow-xl transition-all duration-300 flex flex-col"
               >
                 <div className="aspect-[16/10] overflow-hidden bg-slate-100 dark:bg-slate-800 relative">
                   <img
@@ -719,7 +614,7 @@ export const HomePage = () => {
                 <Link
                   key={blog.id}
                   to={`/blogs/${blog.id}`}
-                  className="group flex-1 rounded-3xl bg-white dark:bg-[#101827] border border-slate-200/80 dark:border-slate-800 overflow-hidden shadow-xs hover:shadow-lg transition-all duration-300 flex flex-col sm:flex-row"
+                  className="group flex-1 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 overflow-hidden shadow-xs hover:shadow-lg transition-all duration-300 flex flex-col sm:flex-row"
                 >
                   <div className="sm:w-44 aspect-video sm:aspect-auto overflow-hidden bg-slate-100 dark:bg-slate-800 relative shrink-0">
                     <img
@@ -764,27 +659,23 @@ export const HomePage = () => {
       <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-16">
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           {/* Pet Parent Registration CTA */}
-          <div className="relative overflow-hidden p-8 rounded-3xl bg-gradient-to-br from-orange-500 via-orange-600 to-amber-600 text-white shadow-xl shadow-orange-500/20 flex flex-col justify-between gap-6">
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute -top-16 -right-16 w-52 h-52 rounded-full bg-white/15 blur-2xl"
-            />
-            <div className="relative space-y-3">
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/20 backdrop-blur-xs text-xs font-bold">
+          <div className="p-8 rounded-3xl bg-orange-600 text-white shadow-sm flex flex-col justify-between gap-6">
+            <div className="space-y-3">
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/15 text-xs font-bold">
                 <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>Dành cho khách hàng mới</span>
               </span>
-              <h3 className="text-2xl sm:text-3xl font-black tracking-tight leading-tight">
+              <h3 className="text-2xl sm:text-3xl font-extrabold tracking-tight leading-tight">
                 Tham gia Petosory & nhận ưu đãi 20% cho lần đặt lịch đầu tiên
               </h3>
               <p className="text-xs sm:text-sm text-orange-50/90 leading-relaxed max-w-md">
                 Đăng ký siêu nhanh chỉ với 1 chạm bằng tài khoản Google. Lưu hồ sơ thú cưng, nhắc lịch tắm định kỳ và theo dõi đơn hàng dễ dàng.
               </p>
             </div>
-            <div className="relative flex flex-wrap gap-3">
+            <div className="flex flex-wrap gap-3">
               <Link
                 to="/register"
-                className="inline-flex items-center gap-2 px-5 py-3 rounded-2xl bg-white hover:bg-orange-50 text-orange-600 text-xs sm:text-sm font-extrabold shadow-md transition-all cursor-pointer"
+                className="inline-flex items-center gap-2 px-5 py-3 rounded-2xl bg-white hover:bg-orange-50 text-orange-600 text-xs sm:text-sm font-bold shadow-xs transition-all cursor-pointer"
               >
                 <UserPlus className="w-4 h-4" aria-hidden="true" />
                 <span>Đăng ký miễn phí ngay</span>
@@ -793,27 +684,23 @@ export const HomePage = () => {
           </div>
 
           {/* Spa Owner Partner CTA */}
-          <div className="relative overflow-hidden p-8 rounded-3xl bg-slate-900 dark:bg-[#111b2e] border border-slate-800 text-white shadow-xl flex flex-col justify-between gap-6">
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute -bottom-16 -right-16 w-56 h-56 rounded-full bg-sky-500/15 blur-2xl"
-            />
-            <div className="relative space-y-3">
+          <div className="p-8 rounded-3xl bg-slate-900 dark:bg-slate-900 border border-slate-800 text-white shadow-sm flex flex-col justify-between gap-6">
+            <div className="space-y-3">
               <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-sky-500/15 border border-sky-500/30 text-sky-300 text-xs font-bold">
                 <Store className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>Dành cho chủ cơ sở Pet Spa</span>
               </span>
-              <h3 className="text-2xl sm:text-3xl font-black tracking-tight leading-tight">
+              <h3 className="text-2xl sm:text-3xl font-extrabold tracking-tight leading-tight">
                 Đưa tiệm Spa của bạn lên bản đồ Petosory Map
               </h3>
               <p className="text-xs sm:text-sm text-slate-300 leading-relaxed max-w-md">
                 Tự chấm tọa độ cơ sở trên bản đồ, tiếp nhận & duyệt lịch hẹn khách đặt theo thời gian thực ngay trên Owner Dashboard.
               </p>
             </div>
-            <div className="relative flex flex-wrap gap-3">
+            <div className="flex flex-wrap gap-3">
               <Link
                 to="/owner-dashboard"
-                className="inline-flex items-center gap-2 px-5 py-3 rounded-2xl bg-orange-500 hover:bg-orange-600 text-white text-xs sm:text-sm font-extrabold shadow-md shadow-orange-500/20 transition-all cursor-pointer"
+                className="inline-flex items-center gap-2 px-5 py-3 rounded-2xl bg-orange-500 hover:bg-orange-600 text-white text-xs sm:text-sm font-bold shadow-xs transition-all cursor-pointer"
               >
                 <MapPin className="w-4 h-4" aria-hidden="true" />
                 <span>Mở Owner Dashboard</span>

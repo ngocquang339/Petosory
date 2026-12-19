@@ -1,9 +1,9 @@
 import React, { useState, useEffect } from 'react';
 import { Minus, Plus, Trash2, AlertTriangle } from 'lucide-react';
-import { formatCurrency } from '../../utils/helpers';
-import { useCart } from '../../hooks/useCart';
-import Modal from '../common/Modal';
-import Button from '../common/Button';
+import { formatCurrency } from '@/shared/utils/helpers';
+import { useCart } from '@/features/cart/hooks/useCart';
+import Modal from '@/shared/components/common/Modal';
+import Button from '@/shared/components/common/Button';
 
 export const CartItem = ({ item, isUnavailable = false, liveStock = null }) => {
   const { selectedIds, toggleSelectItem, updateQuantity, removeFromCart } = useCart();

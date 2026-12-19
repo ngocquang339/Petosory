@@ -1,13 +1,13 @@
-import { storage } from '../utils/storage';
-import { INITIAL_PRODUCTS, PRODUCT_CATEGORIES } from '../utils/constants';
-import { supabase, isSupabaseConfigured } from './supabaseClient';
-import { checkoutApi } from './checkoutApi';
+import { storage } from '@/shared/utils/storage';
+import { INITIAL_PRODUCTS, PRODUCT_CATEGORIES } from '@/shared/utils/constants';
+import { supabase, isSupabaseConfigured } from '@/shared/api/supabaseClient';
+import { checkoutApi } from '@/features/spa/services/checkoutApi';
 import {
   classifyProductEdit,
   scanBannedKeywords,
   MAJOR_FIELD_LABELS,
   catalogGovernanceService,
-} from './catalogGovernanceService';
+} from '@/features/spa/services/catalogGovernanceService';
 
 const DEFAULT_PRODUCT_IMG =
   'https://images.unsplash.com/photo-1589924691995-400dc9ecc119?w=600&auto=format&fit=crop&q=80';

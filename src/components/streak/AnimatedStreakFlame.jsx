@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useRef } from 'react';
-import { getFlameTier } from '../../services/streakService';
+import { getFlameTier } from '@/features/spa/services/streakService';
 
 /**
  * 60fps sculpted multi-tongue SVG living flame with soft bloom glow that evolves

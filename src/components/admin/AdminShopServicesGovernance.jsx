@@ -14,8 +14,8 @@ import {
   shopServicesBookingService,
   DEFAULT_SERVICE_GOV_CONFIG,
   SERVICE_CATEGORIES,
-} from '../../services/shopServicesBookingService';
-import { formatCurrency } from '../../utils/helpers';
+} from '@/features/spa/services/shopServicesBookingService';
+import { formatCurrency } from '@/shared/utils/helpers';
 
 const catShort = (id) =>
   SERVICE_CATEGORIES.find((c) => c.id === id)?.shortLabel || id;

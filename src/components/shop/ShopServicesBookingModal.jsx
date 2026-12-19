@@ -12,8 +12,8 @@ import {
   shopServicesBookingService,
   resolveWeightTierPrice,
   calculateServiceBookingFinance,
-} from '../../services/shopServicesBookingService';
-import { formatCurrency } from '../../utils/helpers';
+} from '@/features/spa/services/shopServicesBookingService';
+import { formatCurrency } from '@/shared/utils/helpers';
 
 export const ShopServicesBookingModal = ({
   isOpen,

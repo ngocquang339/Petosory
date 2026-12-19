@@ -1,4 +1,4 @@
-import { storage } from '../utils/storage';
+import { storage } from '@/shared/utils/storage';
 
 const VOUCHERS_KEY = 'platform_vouchers';
 

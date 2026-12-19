@@ -20,10 +20,10 @@ import {
   VOUCHER_AUDIENCE_LABELS,
   FLASH_SLOTS,
   BASELINE_AVG_30D_PRICES,
-} from '../../services/marketingService';
-import { financeService } from '../../services/financeService';
-import { formatCurrency } from '../../utils/helpers';
-import Button from '../common/Button';
+} from '@/features/spa/services/marketingService';
+import { financeService } from '@/features/spa/services/financeService';
+import { formatCurrency } from '@/shared/utils/helpers';
+import Button from '@/shared/components/common/Button';
 
 export const ShopMarketingPanel = ({
   products = [],

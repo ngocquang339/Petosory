@@ -21,8 +21,8 @@ import {
   PENALTY_CATEGORIES,
   TICKET_PRIORITIES,
   TICKET_CATEGORIES,
-} from '../../services/complianceService';
-import { formatCurrency } from '../../utils/helpers';
+} from '@/features/spa/services/complianceService';
+import { formatCurrency } from '@/shared/utils/helpers';
 
 const priorityRank = (id) =>
   TICKET_PRIORITIES.find((p) => p.id === id)?.rank ?? 9;

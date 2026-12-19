@@ -1,172 +1,36 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  Smile,
-  Zap,
-  Moon,
-  Frown,
-  Thermometer,
   CheckCircle2,
-  Clock,
   Sparkles,
   Stethoscope,
   MapPin,
   ShoppingBag,
-  Trash2,
   Plus,
   Heart,
-  Utensils,
-  Activity,
-  AlertTriangle,
   FileText,
   PawPrint,
   Building2,
   BellRing,
   X,
+  Zap,
+  Utensils,
 } from 'lucide-react';
-import { useAuth } from '../hooks/useAuth';
-import { ROLES } from '../utils/constants';
-import AnimatedPetCharacter from '../components/pet/AnimatedPetCharacter';
+import { useAuth } from '@/features/auth/hooks/useAuth';
+import { ROLES } from '@/shared/utils/constants';
+import AnimatedPetCharacter from '@/components/pet/AnimatedPetCharacter';
 import { petStatusService } from '../services/petStatusService';
 import { spaService } from '../services/spaService';
-import { MAX_PETS } from '../services/userService';
-import { formatBookingCode } from '../utils/helpers';
-import Button from '../components/common/Button';
-import Modal from '../components/common/Modal';
-import Input from '../components/common/Input';
-
-const MOOD_OPTIONS = [
-  {
-    id: 'happy',
-    label: 'Vui vẻ',
-    desc: 'Khỏe mạnh, tươi tỉnh',
-    icon: Smile,
-    activeClass:
-      'bg-emerald-500 text-white border-emerald-500 shadow-lg shadow-emerald-500/25',
-    idleClass:
-      'bg-white dark:bg-slate-800/80 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-emerald-400',
-    badgeClass:
-      'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300',
-  },
-  {
-    id: 'playful',
-    label: 'Năng động',
-    desc: 'Rất sung, muốn chơi',
-    icon: Zap,
-    activeClass:
-      'bg-sky-500 text-white border-sky-500 shadow-lg shadow-sky-500/25',
-    idleClass:
-      'bg-white dark:bg-slate-800/80 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-sky-400',
-    badgeClass:
-      'bg-sky-100 text-sky-700 dark:bg-sky-500/20 dark:text-sky-300',
-  },
-  {
-    id: 'sleepy',
-    label: 'Buồn ngủ',
-    desc: 'Nằm nghỉ, thư giãn',
-    icon: Moon,
-    activeClass:
-      'bg-indigo-500 text-white border-indigo-500 shadow-lg shadow-indigo-500/25',
-    idleClass:
-      'bg-white dark:bg-slate-800/80 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-indigo-400',
-    badgeClass:
-      'bg-indigo-100 text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-300',
-  },
-  {
-    id: 'sad',
-    label: 'Chưa ổn',
-    desc: 'Hơi buồn, ủ rũ',
-    icon: Frown,
-    activeClass:
-      'bg-amber-600 text-white border-amber-600 shadow-lg shadow-amber-600/25',
-    idleClass:
-      'bg-white dark:bg-slate-800/80 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-amber-400',
-    badgeClass:
-      'bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-300',
-  },
-  {
-    id: 'sick',
-    label: 'Cần khám',
-    desc: 'Có dấu hiệu bất thường',
-    icon: Thermometer,
-    activeClass:
-      'bg-rose-600 text-white border-rose-600 shadow-lg shadow-rose-600/25',
-    idleClass:
-      'bg-white dark:bg-slate-800/80 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-rose-400',
-    badgeClass:
-      'bg-rose-100 text-rose-700 dark:bg-rose-500/20 dark:text-rose-300',
-  },
-];
-
-const QUICK_TAG_GROUPS = [
-  {
-    id: 'diet',
-    title: 'Ăn uống',
-    icon: Utensils,
-    tags: [
-      { label: 'Ăn hết khẩu phần', severity: 'good' },
-      { label: 'Uống đủ nước', severity: 'good' },
-      { label: 'Ăn ít hơn bình thường', severity: 'warn' },
-      { label: 'Bỏ ăn', severity: 'alert' },
-    ],
-  },
-  {
-    id: 'activity',
-    title: 'Vận động & Sinh hoạt',
-    icon: Activity,
-    tags: [
-      { label: 'Chạy nhảy khỏe', severity: 'good' },
-      { label: 'Đi dạo công viên', severity: 'good' },
-      { label: 'Tiêu hóa bình thường', severity: 'good' },
-      { label: 'Lười vận động', severity: 'warn' },
-      { label: 'Tiêu hóa bất thường', severity: 'alert' },
-    ],
-  },
-  {
-    id: 'symptoms',
-    title: 'Dấu hiệu cần lưu ý (nếu có)',
-    icon: AlertTriangle,
-    tags: [
-      { label: 'Ủ rũ / ít tương tác', severity: 'warn' },
-      { label: 'Gãi ngứa / rụng lông', severity: 'warn' },
-      { label: 'Hắt hơi / sổ mũi', severity: 'alert' },
-      { label: 'Nôn trớ', severity: 'alert' },
-      { label: 'Sốt nhẹ / nóng mũi', severity: 'alert' },
-    ],
-  },
-  {
-    id: 'post_visit',
-    title: 'Theo dõi hậu khám / sau dịch vụ Spa',
-    icon: Stethoscope,
-    tags: [
-      { label: 'Hồi phục tốt sau khám', severity: 'good' },
-      { label: 'Uống thuốc đều, không phản ứng phụ', severity: 'good' },
-      { label: 'Có dấu hiệu dị ứng thuốc / nổi mẩn', severity: 'alert' },
-      { label: 'Tái phát triệu chứng cũ', severity: 'alert' },
-      { label: 'Sưng đỏ / kích ứng sau Spa', severity: 'alert' },
-    ],
-  },
-];
-
-const QUICK_NOTE_TEMPLATES = [
-  'Hôm nay bé ăn hết bữa, chạy nhảy rất vui vẻ!',
-  'Bé hơi ủ rũ từ sáng và ăn ít, cần theo dõi thêm.',
-  'Bé có dấu hiệu mệt và nóng mũi, dự kiến đưa đi khám thú y.',
-];
-
-const formatDateTime = (iso) => {
-  try {
-    return new Date(iso).toLocaleString('vi-VN', {
-      hour: '2-digit',
-      minute: '2-digit',
-      day: '2-digit',
-      month: '2-digit',
-      year: 'numeric',
-    });
-  } catch {
-    return '';
-  }
-};
+import { MAX_PETS } from '@/features/user/services/userService';
+import { formatBookingCode } from '@/shared/utils/helpers';
+import Button from '@/shared/components/common/Button';
+import {
+  MOOD_OPTIONS,
+  QUICK_TAG_GROUPS,
+  QUICK_NOTE_TEMPLATES,
+} from '@/features/spa/constants/petStatusConstants';
+import PetStatusLogList from '@/features/spa/components/pet-status/PetStatusLogList';
+import PetManagementModals from '@/features/spa/components/pet-status/PetManagementModals';
 
 export const PetStatusPage = () => {
   const { user, role, addPet, deletePet } = useAuth();
@@ -434,7 +298,7 @@ export const PetStatusPage = () => {
   // Spa Owners do not maintain personal pet check-ins; they monitor customer post-visit alerts in Owner Dashboard
   if (role === ROLES.SPA_OWNER) {
     return (
-      <div className="bg-slate-50 dark:bg-[#090d16] min-h-[75vh] py-16 px-4">
+      <div className="bg-slate-50 dark:bg-slate-950 min-h-[75vh] py-16 px-4">
         <div
           data-testid="spa-owner-pet-status-redirect"
           className="max-w-xl mx-auto bg-white dark:bg-slate-800 rounded-3xl border border-slate-200 dark:border-slate-700 p-8 text-center shadow-xl space-y-5"
@@ -468,7 +332,7 @@ export const PetStatusPage = () => {
   }
 
   return (
-    <div className="bg-slate-50 dark:bg-[#090d16] min-h-screen py-8 sm:py-10 transition-colors duration-200">
+    <div className="bg-slate-50 dark:bg-slate-950 min-h-screen py-8 sm:py-10 transition-colors duration-200">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
         {/* TOP HEADER & PET SWITCHER */}
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-5">
@@ -579,7 +443,7 @@ export const PetStatusPage = () => {
         {!activePet ? (
           <div
             data-testid="pet-status-empty-state"
-            className="bg-white dark:bg-[#101827] rounded-3xl border border-dashed border-slate-300 dark:border-slate-700 p-10 sm:p-14 text-center max-w-2xl mx-auto space-y-5 shadow-xs"
+            className="bg-white dark:bg-slate-900 rounded-3xl border border-dashed border-slate-300 dark:border-slate-700 p-10 sm:p-14 text-center max-w-2xl mx-auto space-y-5 shadow-xs"
           >
             <div className="w-16 h-16 rounded-2xl bg-orange-50 dark:bg-orange-950/50 border border-orange-200 dark:border-orange-800/60 text-orange-500 flex items-center justify-center mx-auto">
               <PawPrint className="w-8 h-8" />
@@ -642,7 +506,7 @@ export const PetStatusPage = () => {
                 </div>
               </div>
             ) : (
-              <div className="p-5 rounded-3xl bg-white dark:bg-[#101827] border border-slate-200/80 dark:border-slate-800 shadow-xs space-y-3">
+              <div className="p-5 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 shadow-xs space-y-3">
                 <div className="flex items-center gap-2 text-orange-600 dark:text-orange-400">
                   <Sparkles className="w-5 h-5 shrink-0" />
                   <h3 className="text-sm font-extrabold">
@@ -675,7 +539,7 @@ export const PetStatusPage = () => {
           {/* RIGHT COLUMN: CHECK-IN FORM */}
           <form
             onSubmit={handleSaveStatus}
-            className="lg:col-span-7 bg-white dark:bg-[#101827] p-6 sm:p-8 rounded-3xl border border-slate-200/80 dark:border-slate-800 shadow-sm space-y-7"
+            className="lg:col-span-7 bg-white dark:bg-slate-900 p-6 sm:p-8 rounded-3xl border border-slate-200/80 dark:border-slate-800 shadow-sm space-y-7"
           >
             {/* 1. Mood Selector */}
             <div className="space-y-3">
@@ -929,289 +793,32 @@ export const PetStatusPage = () => {
         </div>
 
         {/* BOTTOM SECTION: STATUS CHECK-IN TIMELINE */}
-        <section className="bg-white dark:bg-[#101827] p-6 sm:p-8 rounded-3xl border border-slate-200/80 dark:border-slate-800 shadow-sm space-y-5">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100 dark:border-slate-800">
-            <div>
-              <h2 className="text-lg sm:text-xl font-black text-slate-900 dark:text-white flex items-center gap-2">
-                <Clock className="w-5 h-5 text-orange-500" />
-                <span>Lịch sử cập nhật tình trạng ({visibleLogs.length})</span>
-              </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Theo dõi sự thay đổi sức khỏe và tâm trạng của thú cưng theo từng ngày.
-              </p>
-            </div>
-
-            <div className="inline-flex items-center p-1 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-bold">
-              <button
-                type="button"
-                onClick={() => setFilterByPet(false)}
-                className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer ${
-                  !filterByPet
-                    ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs'
-                    : 'text-slate-500 dark:text-slate-400'
-                }`}
-              >
-                Tất cả thú cưng
-              </button>
-              <button
-                type="button"
-                onClick={() => setFilterByPet(true)}
-                className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer ${
-                  filterByPet
-                    ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs'
-                    : 'text-slate-500 dark:text-slate-400'
-                }`}
-              >
-                Chỉ bé {activePet.name}
-              </button>
-            </div>
-          </div>
-
-          {visibleLogs.length === 0 ? (
-            <div className="text-center py-10 text-slate-400 text-xs space-y-2">
-              <PawPrint className="w-8 h-8 mx-auto opacity-40" />
-              <p>Chưa có nhật ký cập nhật nào cho bé {activePet.name}. Hãy lưu cập nhật đầu tiên ở phía trên!</p>
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {visibleLogs.map((log) => {
-                const moodMeta =
-                  MOOD_OPTIONS.find((m) => m.id === log.mood) || MOOD_OPTIONS[0];
-                const MoodIcon = moodMeta.icon;
-
-                return (
-                  <article
-                    key={log.id}
-                    className="p-4 rounded-2xl bg-slate-50/80 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-700/70 space-y-3 flex flex-col justify-between"
-                  >
-                    <div className="space-y-2.5">
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span className="text-xs font-black text-slate-900 dark:text-white">
-                            Bé {log.petName}
-                          </span>
-                          {log.bookingId && (
-                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-purple-100 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300 border border-purple-200 dark:border-purple-800">
-                              Ca {formatBookingCode(log.bookingId, recentBookings)} • Đã báo Spa
-                            </span>
-                          )}
-                          <span
-                            className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold ${moodMeta.badgeClass}`}
-                          >
-                            <MoodIcon className="w-3 h-3" />
-                            <span>{moodMeta.label}</span>
-                          </span>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteLog(log.id)}
-                          title="Xóa bản ghi này"
-                          className="p-1 rounded-lg text-slate-400 hover:text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-
-                      {log.note && (
-                        <p className="text-xs sm:text-sm text-slate-700 dark:text-slate-200 leading-relaxed">
-                          “{log.note}”
-                        </p>
-                      )}
-
-                      {log.tags && log.tags.length > 0 && (
-                        <div className="flex flex-wrap gap-1.5">
-                          {log.tags.map((t) => (
-                            <span
-                              key={t}
-                              className="text-[10.5px] font-semibold px-2 py-0.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300"
-                            >
-                              {t}
-                            </span>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="pt-2.5 border-t border-slate-200/70 dark:border-slate-700/70 flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
-                      <div className="flex items-center gap-3">
-                        <span>Năng lượng: <strong className="text-slate-800 dark:text-slate-200">{log.energyLevel || 4}/5</strong></span>
-                        <span>Thèm ăn: <strong className="text-slate-800 dark:text-slate-200">{log.appetiteLevel || 4}/5</strong></span>
-                      </div>
-                      <span>{formatDateTime(log.createdAt)}</span>
-                    </div>
-                  </article>
-                );
-              })}
-            </div>
-          )}
-        </section>
+        <PetStatusLogList
+          activePetName={activePet.name}
+          visibleLogs={visibleLogs}
+          recentBookings={recentBookings}
+          filterByPet={filterByPet}
+          setFilterByPet={setFilterByPet}
+          onDeleteLog={handleDeleteLog}
+        />
         </>
         )}
       </div>
 
-      {/* Centered Add Pet Modal Panel */}
-      <Modal
-        isOpen={addPetOpen}
-        onClose={() => !addingPet && setAddPetOpen(false)}
-        title="Thêm bé thú cưng mới"
-        size="md"
-      >
-        <form onSubmit={handleAddPetSubmit} noValidate className="space-y-4">
-          <Input
-            id="pet-status-add-name"
-            data-testid="add-pet-name-input"
-            label="Tên bé cưng"
-            required
-            value={petForm.name}
-            onChange={(e) => {
-              setPetForm((prev) => ({ ...prev, name: e.target.value }));
-              if (petFormError) setPetFormError('');
-            }}
-            error={petFormError}
-            errorTestId="error-add-pet-name"
-            placeholder="VD: Mochi, Kem, Bông, Bắp..."
-          />
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                Loài <span className="text-rose-500">*</span>
-              </label>
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  data-testid="add-pet-type-dog"
-                  onClick={() => setPetForm((prev) => ({ ...prev, type: 'dog' }))}
-                  className={`py-2.5 text-xs font-bold rounded-xl border transition-all cursor-pointer ${
-                    petForm.type === 'dog'
-                      ? 'border-orange-500 bg-orange-50 dark:bg-orange-500/20 text-orange-600 dark:text-orange-300'
-                      : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:border-orange-400'
-                  }`}
-                >
-                  🐶 Chó
-                </button>
-                <button
-                  type="button"
-                  data-testid="add-pet-type-cat"
-                  onClick={() => setPetForm((prev) => ({ ...prev, type: 'cat' }))}
-                  className={`py-2.5 text-xs font-bold rounded-xl border transition-all cursor-pointer ${
-                    petForm.type === 'cat'
-                      ? 'border-orange-500 bg-orange-50 dark:bg-orange-500/20 text-orange-600 dark:text-orange-300'
-                      : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:border-orange-400'
-                  }`}
-                >
-                  🐱 Mèo
-                </button>
-              </div>
-            </div>
-
-            <Input
-              id="pet-status-add-breed"
-              data-testid="add-pet-breed-input"
-              label="Giống loài"
-              value={petForm.breed}
-              onChange={(e) => setPetForm((prev) => ({ ...prev, breed: e.target.value }))}
-              placeholder="VD: Corgi, Poodle, Mèo Anh..."
-            />
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-start">
-            <Input
-              id="pet-status-add-age"
-              data-testid="add-pet-age-input"
-              label="Độ tuổi"
-              value={petForm.age}
-              onChange={(e) => setPetForm((prev) => ({ ...prev, age: e.target.value }))}
-              placeholder="VD: 1 tuổi"
-            />
-            <Input
-              id="pet-status-add-weight"
-              data-testid="add-pet-weight-input"
-              label="Cân nặng"
-              value={petForm.weight}
-              onChange={(e) => setPetForm((prev) => ({ ...prev, weight: e.target.value }))}
-              placeholder="VD: 5 kg"
-            />
-            <div className="w-full">
-              <label
-                htmlFor="pet-status-add-gender"
-                className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-              >
-                Giới tính
-              </label>
-              <select
-                id="pet-status-add-gender"
-                data-testid="add-pet-gender-select"
-                value={petForm.gender}
-                onChange={(e) => setPetForm((prev) => ({ ...prev, gender: e.target.value }))}
-                className="w-full h-[42px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white px-3 py-2.5 text-sm focus:outline-none focus:border-orange-500"
-              >
-                <option value="Đực">Đực</option>
-                <option value="Cái">Cái</option>
-              </select>
-            </div>
-          </div>
-
-          <div className="flex justify-end gap-2.5 pt-3 border-t border-slate-100 dark:border-slate-800">
-            <Button
-              type="button"
-              variant="outline"
-              size="md"
-              onClick={() => setAddPetOpen(false)}
-              disabled={addingPet}
-            >
-              Hủy
-            </Button>
-            <Button
-              type="submit"
-              data-testid="submit-add-pet-btn"
-              variant="primary"
-              size="md"
-              icon={Plus}
-              loading={addingPet}
-            >
-              Thêm bé cưng
-            </Button>
-          </div>
-        </form>
-      </Modal>
-
-      {/* CONFIRM REMOVE PET MODAL */}
-      <Modal
-        isOpen={Boolean(petToRemove)}
-        onClose={() => !removingPet && setPetToRemove(null)}
-        title="Gỡ bé khỏi danh sách theo dõi"
-        maxWidth="max-w-md"
-      >
-        {petToRemove && (
-          <div className="space-y-4">
-            <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-              Bạn có chắc muốn gỡ bé <strong className="text-slate-900 dark:text-white">{petToRemove.name}</strong> ({petToRemove.breed || (petToRemove.type === 'cat' ? 'Mèo' : 'Chó')}) khỏi danh sách thú cưng đang theo dõi không? Sau khi gỡ, bạn sẽ có thêm chỗ trống để thêm bé mới.
-            </p>
-            <div className="flex justify-end gap-2.5 pt-2 border-t border-slate-100 dark:border-slate-800">
-              <Button
-                type="button"
-                variant="outline"
-                size="md"
-                onClick={() => setPetToRemove(null)}
-                disabled={removingPet}
-              >
-                Hủy
-              </Button>
-              <Button
-                type="button"
-                variant="danger"
-                size="md"
-                data-testid="confirm-remove-pet-btn"
-                loading={removingPet}
-                onClick={handleConfirmRemovePet}
-              >
-                Gỡ bé này
-              </Button>
-            </div>
-          </div>
-        )}
-      </Modal>
+      <PetManagementModals
+        addPetOpen={addPetOpen}
+        setAddPetOpen={setAddPetOpen}
+        addingPet={addingPet}
+        petForm={petForm}
+        setPetForm={setPetForm}
+        petFormError={petFormError}
+        setPetFormError={setPetFormError}
+        onAddPetSubmit={handleAddPetSubmit}
+        petToRemove={petToRemove}
+        setPetToRemove={setPetToRemove}
+        removingPet={removingPet}
+        onConfirmRemovePet={handleConfirmRemovePet}
+      />
     </div>
   );
 };

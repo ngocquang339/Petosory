@@ -29,11 +29,11 @@ import {
   createPetPinIcon,
   isInsideHanoi,
   HANOI_MAX_BOUNDS,
-} from '../../utils/maps';
+} from '@/shared/utils/maps';
 import { spaService } from '../../services/spaService';
-import { formatCurrency } from '../../utils/helpers';
-import Button from '../common/Button';
-import Input from '../common/Input';
+import { formatCurrency } from '@/shared/utils/helpers';
+import Button from '@/shared/components/common/Button';
+import Input from '@/shared/components/common/Input';
 import { Link } from 'react-router-dom';
 
 // Controller to smoothly fly to new coordinates

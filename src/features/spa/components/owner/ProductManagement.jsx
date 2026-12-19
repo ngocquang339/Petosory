@@ -21,8 +21,8 @@ import {
   Layers,
   Lock,
 } from 'lucide-react';
-import { formatCurrency } from '../../utils/helpers';
-import { productService } from '../../services/productService';
+import { formatCurrency } from '@/shared/utils/helpers';
+import { productService } from '@/features/catalog/services/productService';
 import {
   catalogGovernanceService,
   PET_SPECIES,
@@ -32,11 +32,11 @@ import {
   classifyProductEdit,
   analyzeProductExpiry,
 } from '../../services/catalogGovernanceService';
-import Button from '../common/Button';
-import Input from '../common/Input';
-import Modal from '../common/Modal';
-import BulkImportModal from '../shop/BulkImportModal';
-import CatalogProposalModal from '../shop/CatalogProposalModal';
+import Button from '@/shared/components/common/Button';
+import Input from '@/shared/components/common/Input';
+import Modal from '@/shared/components/common/Modal';
+import BulkImportModal from '@/components/shop/BulkImportModal';
+import CatalogProposalModal from '@/components/shop/CatalogProposalModal';
 
 const SAMPLE_IMAGES = [
   {

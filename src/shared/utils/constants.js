@@ -1,10 +1,11 @@
-import { REAL_HANOI_PET_PLACES } from '../data/realHanoiPetPlaces';
+import { REAL_HANOI_PET_PLACES } from '@/data/realHanoiPetPlaces';
 
 export const ROLES = {
   GUEST: 'guest',
   CUSTOMER: 'customer',
   SPA_OWNER: 'spa_owner',
   SHOP_OWNER: 'shop_owner',
+  DELIVERY: 'delivery',
   ADMIN: 'admin',
 };
 
