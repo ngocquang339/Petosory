@@ -13,6 +13,7 @@ import Header from './components/layout/Header';
 import Footer from './components/layout/Footer';
 import MobileBottomNav from './components/layout/MobileBottomNav';
 import LegalReconsentModal from './components/common/LegalReconsentModal';
+import MaintenanceGateOverlay from './components/common/MaintenanceGateOverlay';
 
 // Pages matching Package Diagram & Use Case Diagram
 import HomePage from './pages/HomePage';
@@ -158,6 +159,7 @@ function App() {
               <ScrollToTop />
               <SeoRouteHandler />
               <LegalReconsentModal />
+              <MaintenanceGateOverlay />
               <div className="min-h-screen flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-100 transition-colors pb-16 md:pb-0">
                 <Header />
                 <main className="flex-1">

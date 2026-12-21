@@ -34,6 +34,7 @@ import {
   MessageSquare,
   Scissors,
   LayoutTemplate,
+  SlidersHorizontal,
 } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
 import { orderService } from '../services/orderService';
@@ -64,6 +65,7 @@ import AdminCrmGovernance from '../components/admin/AdminCrmGovernance';
 import AdminComplianceGovernance from '../components/admin/AdminComplianceGovernance';
 import AdminShopServicesGovernance from '../components/admin/AdminShopServicesGovernance';
 import AdminCmsGovernance from '../components/admin/AdminCmsGovernance';
+import AdminSystemOpsGovernance from '../components/admin/AdminSystemOpsGovernance';
 import ReturnManagementPanel from '../components/order/ReturnManagementPanel';
 import { financeService } from '../services/financeService';
 import { marketingService } from '../services/marketingService';
@@ -814,6 +816,13 @@ export const AdminDashboardPage = () => {
               badge: 0,
               badgeColor: '',
             },
+            {
+              id: 'system_ops',
+              label: 'Cấu hình Hệ thống',
+              icon: SlidersHorizontal,
+              badge: 0,
+              badgeColor: '',
+            },
           ].map((tab) => {
             const Icon = tab.icon;
             const active = portalTab === tab.id;
@@ -962,6 +971,8 @@ export const AdminDashboardPage = () => {
           onRefreshData={() => loadAllAdminData(true)}
           onNotify={showToast}
         />
+      ) : portalTab === 'system_ops' ? (
+        <AdminSystemOpsGovernance onNotify={showToast} />
       ) : (
         <>
           {/* Orders & Fulfillment 5-Module Governance Switcher */}

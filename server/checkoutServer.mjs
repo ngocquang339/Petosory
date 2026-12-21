@@ -203,6 +203,14 @@ import {
   getPendingConsentsForUser,
   computeHelpdeskMetrics,
 } from '../src/services/trustLegalHelpdeskService.js';
+import {
+  SEED_SYSTEM_INTEGRATIONS,
+  SEED_FEATURE_FLAGS,
+  DEFAULT_MAINTENANCE_MODE,
+  DEFAULT_GLOBAL_SETTINGS,
+  DEFAULT_LOCALIZATION_CONFIG,
+  maskApiKey,
+} from '../src/services/systemOpsService.js';
 
 // Load optional .env entries into process.env without external dependencies
 try {
@@ -4724,6 +4732,126 @@ function buildLegalOverviewSnapshot() {
   };
 }
 
+async function persistSystemIntegrationToSupabase(it) {
+  if (!supabase || sandboxMode || !it?.id) return;
+  try {
+    await supabase.from('system_integrations').upsert(
+      {
+        id: it.id,
+        category: it.category,
+        provider_name: it.providerName,
+        failover_provider_name: it.failoverProviderName || '',
+        active_provider_mode: it.activeProviderMode === 'FAILOVER' ? 'FAILOVER' : 'PRIMARY',
+        is_enabled: Boolean(it.isEnabled),
+        endpoint_url: it.endpointUrl || '',
+        webhook_url: it.webhookUrl || '',
+        api_key_masked: it.apiKeyMasked || '',
+        api_key_set: Boolean(it.apiKeySet),
+        health_status: it.healthStatus || 'HEALTHY',
+        latency_ms: Math.max(0, Math.round(Number(it.latencyMs) || 0)),
+        last_checked_at: it.lastCheckedAt || new Date().toISOString(),
+        updated_by: it.updatedBy || 'System Ops',
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip if table not created yet
+  }
+}
+
+async function persistFeatureFlagToSupabase(ff) {
+  if (!supabase || sandboxMode || !ff?.id) return;
+  try {
+    await supabase.from('system_feature_flags').upsert(
+      {
+        id: ff.id,
+        flag_key: ff.flagKey,
+        name: ff.name,
+        description: ff.description || '',
+        is_enabled: Boolean(ff.isEnabled),
+        rollout_pct: Math.max(0, Math.min(100, Math.round(Number(ff.rolloutPct) || 0))),
+        kill_switch_triggered: Boolean(ff.killSwitchTriggered),
+        target_roles: ff.targetRoles || ['customer'],
+        owner: ff.owner || 'Product Team',
+        expires_at: ff.expiresAt || '2027-12-31',
+        updated_by: ff.updatedBy || 'System Ops',
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+async function persistMaintenanceAndGlobalsToSupabase() {
+  if (!supabase || sandboxMode) return;
+  try {
+    await supabase.from('system_maintenance_and_globals').upsert(
+      {
+        id: 'default',
+        maintenance_mode: state.maintenanceMode || DEFAULT_MAINTENANCE_MODE,
+        global_settings: state.globalSettings || DEFAULT_GLOBAL_SETTINGS,
+        updated_by: state.globalSettings?.updatedBy || state.maintenanceMode?.updatedBy || 'System Ops',
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+async function persistLocalizationToSupabase(loc) {
+  if (!supabase || sandboxMode || !loc) return;
+  try {
+    await supabase.from('system_localization_config').upsert(
+      {
+        id: 'default',
+        default_locale: loc.defaultLocale === 'en' ? 'en' : 'vi',
+        supported_locales: loc.supportedLocales || ['vi', 'en'],
+        timezone: loc.timezone || 'Asia/Ho_Chi_Minh',
+        currency_code: loc.currencyCode === 'USD' ? 'USD' : 'VND',
+        usd_exchange_rate: Math.max(1000, Math.round(Number(loc.usdExchangeRate) || 25400)),
+        supported_provinces: loc.supportedProvinces || [],
+        translations: loc.translations || DEFAULT_LOCALIZATION_CONFIG.translations,
+        updated_by: loc.updatedBy || 'System Ops',
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+function buildSystemOpsOverviewSnapshot() {
+  const integrations = (state.systemIntegrations || []).map((it) => {
+    const { apiKeySecret: _secret, ...safe } = it;
+    return safe;
+  });
+  const flags = state.systemFeatureFlags || [];
+  const maintenanceMode = state.maintenanceMode || DEFAULT_MAINTENANCE_MODE;
+  const globalSettings = state.globalSettings || DEFAULT_GLOBAL_SETTINGS;
+  const localization = state.localizationConfig || DEFAULT_LOCALIZATION_CONFIG;
+
+  return {
+    integrations,
+    featureFlags: flags,
+    maintenanceMode,
+    globalSettings,
+    localization,
+    summary: {
+      healthyIntegrations: integrations.filter((i) => i.healthStatus === 'HEALTHY').length,
+      degradedOrDownIntegrations: integrations.filter((i) => ['DEGRADED', 'DOWN'].includes(i.healthStatus)).length,
+      failoverActiveCount: integrations.filter((i) => i.activeProviderMode === 'FAILOVER').length,
+      enabledFlagsCount: flags.filter((f) => f.isEnabled && !f.killSwitchTriggered).length,
+      activeProvincesCount: (localization.supportedProvinces || []).filter((p) => p.isEnabled).length,
+    },
+  };
+}
+
 function buildSitemapXml(origin = 'https://petosory.vn') {
   const base = String(origin || 'https://petosory.vn').replace(/\/+$/, '');
   const today = getNowDate().toISOString().slice(0, 10);
@@ -7942,6 +8070,78 @@ async function hydrateFromSupabase() {
         updatedAt: t.updated_at || new Date().toISOString(),
       }));
     }
+
+    // Hydrate Admin Module 7: System Integrations, Feature Flags, Maintenance, Global Settings & Localization
+    const [
+      { data: sysIntRows, error: sysIntErr },
+      { data: sysFfRows, error: sysFfErr },
+      { data: sysMgRows, error: sysMgErr },
+      { data: sysLocRows, error: sysLocErr },
+    ] = await Promise.all([
+      supabase.from('system_integrations').select('*'),
+      supabase.from('system_feature_flags').select('*'),
+      supabase.from('system_maintenance_and_globals').select('*').eq('id', 'default'),
+      supabase.from('system_localization_config').select('*').eq('id', 'default'),
+    ]);
+    if (!sysIntErr && Array.isArray(sysIntRows) && sysIntRows.length > 0) {
+      state.systemIntegrations = sysIntRows.map((i) => ({
+        id: i.id,
+        category: i.category,
+        providerName: i.provider_name,
+        failoverProviderName: i.failover_provider_name || '',
+        activeProviderMode: i.active_provider_mode === 'FAILOVER' ? 'FAILOVER' : 'PRIMARY',
+        isEnabled: i.is_enabled !== false,
+        endpointUrl: i.endpoint_url || '',
+        webhookUrl: i.webhook_url || '',
+        apiKeyMasked: i.api_key_masked || '',
+        apiKeySet: Boolean(i.api_key_set),
+        healthStatus: i.health_status || 'HEALTHY',
+        latencyMs: Number(i.latency_ms) || 80,
+        lastCheckedAt: i.last_checked_at || new Date().toISOString(),
+      }));
+    }
+    if (!sysFfErr && Array.isArray(sysFfRows) && sysFfRows.length > 0) {
+      state.systemFeatureFlags = sysFfRows.map((f) => ({
+        id: f.id,
+        flagKey: f.flag_key,
+        name: f.name,
+        description: f.description || '',
+        isEnabled: Boolean(f.is_enabled),
+        rolloutPct: Number(f.rollout_pct) || 0,
+        killSwitchTriggered: Boolean(f.kill_switch_triggered),
+        targetRoles: Array.isArray(f.target_roles) ? f.target_roles : ['customer'],
+        owner: f.owner || 'Product Team',
+        expiresAt: f.expires_at || '2027-12-31',
+      }));
+    }
+    if (!sysMgErr && Array.isArray(sysMgRows) && sysMgRows.length > 0) {
+      const m = sysMgRows[0];
+      if (m.maintenance_mode && typeof m.maintenance_mode === 'object') {
+        state.maintenanceMode = { ...DEFAULT_MAINTENANCE_MODE, ...m.maintenance_mode };
+      }
+      if (m.global_settings && typeof m.global_settings === 'object') {
+        state.globalSettings = { ...DEFAULT_GLOBAL_SETTINGS, ...m.global_settings };
+      }
+    }
+    if (!sysLocErr && Array.isArray(sysLocRows) && sysLocRows.length > 0) {
+      const lc = sysLocRows[0];
+      state.localizationConfig = {
+        id: 'default',
+        defaultLocale: lc.default_locale === 'en' ? 'en' : 'vi',
+        supportedLocales: Array.isArray(lc.supported_locales) ? lc.supported_locales : ['vi', 'en'],
+        timezone: lc.timezone || 'Asia/Ho_Chi_Minh',
+        currencyCode: lc.currency_code === 'USD' ? 'USD' : 'VND',
+        usdExchangeRate: Number(lc.usd_exchange_rate) || 25400,
+        supportedProvinces:
+          Array.isArray(lc.supported_provinces) && lc.supported_provinces.length > 0
+            ? lc.supported_provinces
+            : structuredClone(DEFAULT_LOCALIZATION_CONFIG.supportedProvinces),
+        translations:
+          lc.translations && typeof lc.translations === 'object'
+            ? { ...DEFAULT_LOCALIZATION_CONFIG.translations, ...lc.translations }
+            : structuredClone(DEFAULT_LOCALIZATION_CONFIG.translations),
+      };
+    }
   } catch (err) {
     console.warn('[Supabase hydrate skipped]:', err?.message || err);
   }
@@ -8164,6 +8364,11 @@ function createFreshState() {
     legalPolicies: structuredClone(SEED_LEGAL_POLICIES),
     legalConsentLogs: structuredClone(SEED_LEGAL_CONSENT_LOGS),
     helpdeskTickets: structuredClone(SEED_HELPDESK_TICKETS),
+    systemIntegrations: structuredClone(SEED_SYSTEM_INTEGRATIONS),
+    systemFeatureFlags: structuredClone(SEED_FEATURE_FLAGS),
+    maintenanceMode: structuredClone(DEFAULT_MAINTENANCE_MODE),
+    globalSettings: structuredClone(DEFAULT_GLOBAL_SETTINGS),
+    localizationConfig: structuredClone(DEFAULT_LOCALIZATION_CONFIG),
     bookings: new Map(),
     bookingIdempotency: new Map(),
     loginAttempts: new Map(),
@@ -25057,6 +25262,345 @@ const server = http.createServer(async (req, res) => {
         return { ticket: tk, tickets, metrics: computeHelpdeskMetrics(tickets) };
       });
       if (out.notFound) return sendJson(res, 404, { code: 'NOT_FOUND', message: 'Không tìm thấy phiếu hỗ trợ.' });
+      return sendJson(res, 200, out);
+    }
+
+    // ================= ADMIN MODULE 7: SYSTEM OPS, INTEGRATIONS HUB, FEATURE FLAGS & LOCALIZATION =================
+
+    // GET /api/system/runtime-config — Safe public runtime config (ZERO API keys or internal secrets!)
+    if (req.method === 'GET' && pathname === '/api/system/runtime-config') {
+      const m = state.maintenanceMode || DEFAULT_MAINTENANCE_MODE;
+      const g = state.globalSettings || DEFAULT_GLOBAL_SETTINGS;
+      const l = state.localizationConfig || DEFAULT_LOCALIZATION_CONFIG;
+      return sendJson(res, 200, {
+        maintenanceMode: {
+          enabled: Boolean(m.enabled),
+          title: m.title,
+          message: m.message,
+          scheduledStartAt: m.scheduledStartAt || '',
+          scheduledEndAt: m.scheduledEndAt || '',
+          allowAdminBypass: m.allowAdminBypass !== false,
+        },
+        featureFlags: (state.systemFeatureFlags || []).map((f) => ({
+          flagKey: f.flagKey,
+          isEnabled: Boolean(f.isEnabled) && !f.killSwitchTriggered,
+          rolloutPct: f.killSwitchTriggered ? 0 : Number(f.rolloutPct) || 0,
+        })),
+        publicLimits: {
+          otpExpirySeconds: Number(g.otpExpirySeconds) || 300,
+          cartCheckoutHoldMinutes: Number(g.cartCheckoutHoldMinutes) || 15,
+          bookingSlotHoldMinutes: Number(g.bookingSlotHoldMinutes) || 10,
+          maxUploadSizeMb: Number(g.maxUploadSizeMb) || 20,
+          allowedUploadFormats: g.allowedUploadFormats || [],
+        },
+        localization: {
+          defaultLocale: l.defaultLocale || 'vi',
+          timezone: l.timezone || 'Asia/Ho_Chi_Minh',
+          currencyCode: l.currencyCode || 'VND',
+          usdExchangeRate: Number(l.usdExchangeRate) || 25400,
+          activeProvinces: (l.supportedProvinces || []).filter((p) => p.isEnabled),
+          translations: l.translations || DEFAULT_LOCALIZATION_CONFIG.translations,
+        },
+      });
+    }
+
+    // GET /api/admin/system-ops/overview
+    if (req.method === 'GET' && pathname === '/api/admin/system-ops/overview') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Admin kỹ thuật mới có quyền truy cập cấu hình hệ thống.' });
+      }
+      return sendJson(res, 200, buildSystemOpsOverviewSnapshot());
+    }
+
+    // PUT /api/admin/system-ops/integrations/:id — Update integration config & rotate masked API key
+    const putIntMatch = pathname.match(/^\/api\/admin\/system-ops\/integrations\/([^/]+)$/);
+    if (req.method === 'PUT' && putIntMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Admin mới được chỉnh cấu hình tích hợp bên thứ ba.' });
+      }
+      const intId = decodeURIComponent(putIntMatch[1]);
+      const body = await readBody(req);
+      if (body.endpointUrl && !isSafeExternalHttpsUrl(body.endpointUrl)) {
+        return sendJson(res, 400, { code: 'INVALID_URL', message: 'Endpoint URL phải là HTTPS công khai hợp lệ (chặn localhost/IP nội bộ).' });
+      }
+      if (body.webhookUrl && !isSafeExternalHttpsUrl(body.webhookUrl)) {
+        return sendJson(res, 400, { code: 'INVALID_URL', message: 'Webhook URL phải là HTTPS công khai hợp lệ (chặn localhost/IP nội bộ).' });
+      }
+      const out = await withTransactionLock(async () => {
+        const it = (state.systemIntegrations || []).find((x) => x.id === intId);
+        if (!it) return { notFound: true };
+        if (body.isEnabled !== undefined) {
+          it.isEnabled = Boolean(body.isEnabled);
+          it.healthStatus = it.isEnabled ? (it.healthStatus === 'DISABLED' ? 'HEALTHY' : it.healthStatus) : 'DISABLED';
+        }
+        if (body.endpointUrl !== undefined) it.endpointUrl = sanitizeText(body.endpointUrl, 240);
+        if (body.webhookUrl !== undefined) it.webhookUrl = sanitizeText(body.webhookUrl, 240);
+        if (body.apiKey && String(body.apiKey).trim().length >= 6) {
+          it.apiKeyMasked = maskApiKey(body.apiKey);
+          it.apiKeySet = true;
+        }
+        it.updatedBy = auth.user.fullName || 'Admin';
+        await persistSystemIntegrationToSupabase(it);
+        return buildSystemOpsOverviewSnapshot();
+      });
+      if (out.notFound) return sendJson(res, 404, { code: 'NOT_FOUND', message: 'Không tìm thấy dịch vụ tích hợp.' });
+      return sendJson(res, 200, out);
+    }
+
+    // POST /api/admin/system-ops/integrations/:id/health-check
+    const hcIntMatch = pathname.match(/^\/api\/admin\/system-ops\/integrations\/([^/]+)\/health-check$/);
+    if (req.method === 'POST' && hcIntMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Admin mới được chạy Health Check dịch vụ.' });
+      }
+      const intId = decodeURIComponent(hcIntMatch[1]);
+      const body = await readBody(req);
+      const out = await withTransactionLock(async () => {
+        const it = (state.systemIntegrations || []).find((x) => x.id === intId);
+        if (!it) return { notFound: true };
+        const nowIso = new Date().toISOString();
+        const sim = String(body.simulateStatus || '').toUpperCase();
+        if (!it.isEnabled) {
+          it.healthStatus = 'DISABLED';
+          it.latencyMs = 0;
+        } else if (['HEALTHY', 'DEGRADED', 'DOWN'].includes(sim)) {
+          it.healthStatus = sim;
+          it.latencyMs = sim === 'DOWN' ? 5000 : sim === 'DEGRADED' ? 780 : 75;
+        } else {
+          it.healthStatus = it.activeProviderMode === 'FAILOVER' ? 'HEALTHY' : it.healthStatus === 'DOWN' ? 'DEGRADED' : 'HEALTHY';
+          it.latencyMs = it.healthStatus === 'HEALTHY' ? 58 + (Date.now() % 65) : 520;
+        }
+        it.lastCheckedAt = nowIso;
+        await persistSystemIntegrationToSupabase(it);
+        return { checked: it, ...buildSystemOpsOverviewSnapshot() };
+      });
+      if (out.notFound) return sendJson(res, 404, { code: 'NOT_FOUND', message: 'Không tìm thấy dịch vụ tích hợp.' });
+      return sendJson(res, 200, out);
+    }
+
+    // POST /api/admin/system-ops/integrations/:id/failover — Instant failover to backup provider (or failback to primary)
+    const foIntMatch = pathname.match(/^\/api\/admin\/system-ops\/integrations\/([^/]+)\/failover$/);
+    if (req.method === 'POST' && foIntMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Admin mới được chuyển đổi nhà cung cấp dự phòng.' });
+      }
+      const intId = decodeURIComponent(foIntMatch[1]);
+      const body = await readBody(req);
+      const actorName = auth.user.fullName || 'Admin';
+      const out = await withTransactionLock(async () => {
+        const it = (state.systemIntegrations || []).find((x) => x.id === intId);
+        if (!it) return { notFound: true };
+        const nextMode =
+          body.mode === 'PRIMARY' || body.mode === 'FAILOVER'
+            ? body.mode
+            : it.activeProviderMode === 'PRIMARY'
+            ? 'FAILOVER'
+            : 'PRIMARY';
+        it.activeProviderMode = nextMode;
+        it.isEnabled = true;
+        it.healthStatus = 'HEALTHY';
+        it.latencyMs = 82;
+        it.lastCheckedAt = new Date().toISOString();
+        it.updatedBy = actorName;
+        await persistSystemIntegrationToSupabase(it);
+
+        state.adminUserAuditLogs = [
+          {
+            id: `audit-fo-${Date.now().toString(36)}`,
+            actorId: auth.user.id,
+            actorName,
+            action: `INTEGRATION_SWITCH_${nextMode}`,
+            targetUserId: it.id,
+            targetLabel: `Tích hợp ${it.category} → ${nextMode === 'FAILOVER' ? it.failoverProviderName : it.providerName}`,
+            details: `Chuyển luồng dịch vụ sang chế độ ${nextMode}.`,
+            createdAt: it.lastCheckedAt,
+          },
+          ...(state.adminUserAuditLogs || []),
+        ].slice(0, 200);
+
+        return { integration: it, ...buildSystemOpsOverviewSnapshot() };
+      });
+      if (out.notFound) return sendJson(res, 404, { code: 'NOT_FOUND', message: 'Không tìm thấy dịch vụ tích hợp.' });
+      return sendJson(res, 200, out);
+    }
+
+    // PUT /api/admin/system-ops/feature-flags/:key — Toggle, adjust gradual rollout %, or fire kill switch
+    const ffMatch = pathname.match(/^\/api\/admin\/system-ops\/feature-flags\/([^/]+)$/);
+    if (req.method === 'PUT' && ffMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Admin mới được chỉnh Feature Flags.' });
+      }
+      const flagKey = decodeURIComponent(ffMatch[1]);
+      const body = await readBody(req);
+      const actorName = auth.user.fullName || 'Admin';
+      const out = await withTransactionLock(async () => {
+        const ff = (state.systemFeatureFlags || []).find((f) => f.flagKey === flagKey || f.id === flagKey);
+        if (!ff) return { notFound: true };
+        if (body.killSwitch === true) {
+          ff.isEnabled = false;
+          ff.rolloutPct = 0;
+          ff.killSwitchTriggered = true;
+        } else {
+          if (body.isEnabled !== undefined) {
+            ff.isEnabled = Boolean(body.isEnabled);
+            if (ff.isEnabled) ff.killSwitchTriggered = false;
+          }
+          if (body.rolloutPct !== undefined) {
+            ff.rolloutPct = Math.max(0, Math.min(100, Math.round(Number(body.rolloutPct) || 0)));
+          }
+        }
+        ff.updatedBy = actorName;
+        await persistFeatureFlagToSupabase(ff);
+        return { flag: ff, ...buildSystemOpsOverviewSnapshot() };
+      });
+      if (out.notFound) return sendJson(res, 404, { code: 'NOT_FOUND', message: 'Không tìm thấy Feature Flag.' });
+      return sendJson(res, 200, out);
+    }
+
+    // PUT /api/admin/system-ops/maintenance — Enable/schedule/disable Maintenance Mode
+    if (req.method === 'PUT' && pathname === '/api/admin/system-ops/maintenance') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Admin mới được bật/tắt chế độ bảo trì.' });
+      }
+      const body = await readBody(req);
+      const out = await withTransactionLock(async () => {
+        const cur = state.maintenanceMode || DEFAULT_MAINTENANCE_MODE;
+        state.maintenanceMode = {
+          ...cur,
+          enabled: body.enabled !== undefined ? Boolean(body.enabled) : cur.enabled,
+          title: sanitizeText(body.title || cur.title, 160),
+          message: sanitizeText(body.message || cur.message, 600),
+          scheduledStartAt: sanitizeText(body.scheduledStartAt ?? cur.scheduledStartAt ?? '', 40),
+          scheduledEndAt: sanitizeText(body.scheduledEndAt ?? cur.scheduledEndAt ?? '', 40),
+          allowAdminBypass: body.allowAdminBypass !== undefined ? Boolean(body.allowAdminBypass) : true,
+          updatedBy: auth.user.fullName || 'Admin',
+          updatedAt: new Date().toISOString(),
+        };
+        await persistMaintenanceAndGlobalsToSupabase();
+        return buildSystemOpsOverviewSnapshot();
+      });
+      return sendJson(res, 200, out);
+    }
+
+    // PUT /api/admin/system-ops/global-settings — Save global OTP, hold timers, upload limits, banned keywords & search weights
+    if (req.method === 'PUT' && pathname === '/api/admin/system-ops/global-settings') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Admin mới được chỉnh tham số hệ thống toàn cục.' });
+      }
+      const body = await readBody(req);
+      const w = body.searchRankingWeights;
+      if (w && typeof w === 'object') {
+        const sum =
+          (Number(w.relevance) || 0) +
+          (Number(w.rating) || 0) +
+          (Number(w.salesVolume) || 0) +
+          (Number(w.proximity) || 0) +
+          (Number(w.verifiedBadge) || 0);
+        if (Math.round(sum) !== 100) {
+          return sendJson(res, 400, {
+            code: 'INVALID_WEIGHTS',
+            message: `Tổng 5 trọng số xếp hạng tìm kiếm phải đúng bằng 100% (hiện tại: ${sum}%).`,
+          });
+        }
+      }
+      const out = await withTransactionLock(async () => {
+        const cur = state.globalSettings || DEFAULT_GLOBAL_SETTINGS;
+        const formats = Array.isArray(body.allowedUploadFormats)
+          ? body.allowedUploadFormats.map((f) => sanitizeText(String(f).toLowerCase().replace(/[^a-z0-9]/g, ''), 10)).filter(Boolean)
+          : cur.allowedUploadFormats;
+        const keywords = Array.isArray(body.bannedKeywords)
+          ? body.bannedKeywords.map((k) => sanitizeText(k, 80)).filter(Boolean)
+          : cur.bannedKeywords;
+
+        state.globalSettings = {
+          ...cur,
+          otpExpirySeconds: Math.max(30, Math.min(1800, Math.round(Number(body.otpExpirySeconds ?? cur.otpExpirySeconds) || 300))),
+          cartCheckoutHoldMinutes: Math.max(5, Math.min(120, Math.round(Number(body.cartCheckoutHoldMinutes ?? cur.cartCheckoutHoldMinutes) || 15))),
+          bookingSlotHoldMinutes: Math.max(5, Math.min(60, Math.round(Number(body.bookingSlotHoldMinutes ?? cur.bookingSlotHoldMinutes) || 10))),
+          maxUploadSizeMb: Math.max(1, Math.min(100, Math.round(Number(body.maxUploadSizeMb ?? cur.maxUploadSizeMb) || 20))),
+          allowedUploadFormats: formats,
+          bannedKeywords: keywords,
+          searchRankingWeights: w
+            ? {
+                relevance: Math.max(0, Math.round(Number(w.relevance) || 0)),
+                rating: Math.max(0, Math.round(Number(w.rating) || 0)),
+                salesVolume: Math.max(0, Math.round(Number(w.salesVolume) || 0)),
+                proximity: Math.max(0, Math.round(Number(w.proximity) || 0)),
+                verifiedBadge: Math.max(0, Math.round(Number(w.verifiedBadge) || 0)),
+              }
+            : cur.searchRankingWeights,
+          updatedBy: auth.user.fullName || 'Admin',
+          updatedAt: new Date().toISOString(),
+        };
+        await persistMaintenanceAndGlobalsToSupabase();
+        return buildSystemOpsOverviewSnapshot();
+      });
+      return sendJson(res, 200, out);
+    }
+
+    // PUT /api/admin/system-ops/localization — Save multi-region provinces, timezone, currency & VI/EN translations
+    if (req.method === 'PUT' && pathname === '/api/admin/system-ops/localization') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Admin mới được chỉnh cấu hình đa khu vực / đa ngôn ngữ.' });
+      }
+      const body = await readBody(req);
+      const out = await withTransactionLock(async () => {
+        const cur = state.localizationConfig || DEFAULT_LOCALIZATION_CONFIG;
+        const nextProvinces = Array.isArray(body.supportedProvinces)
+          ? body.supportedProvinces.map((p) => ({
+              code: sanitizeText(p.code || '', 12),
+              name: sanitizeText(p.name || '', 80),
+              region: sanitizeText(p.region || '', 40),
+              isEnabled: Boolean(p.isEnabled),
+              partnerCount: Math.max(0, Math.round(Number(p.partnerCount) || 0)),
+            }))
+          : cur.supportedProvinces;
+
+        const sanitizeDict = (obj, fb) => {
+          if (!obj || typeof obj !== 'object') return fb;
+          const resDict = {};
+          for (const [k, v] of Object.entries(obj)) {
+            const cleanK = sanitizeText(k, 60);
+            if (cleanK) resDict[cleanK] = sanitizeText(v, 200);
+          }
+          return resDict;
+        };
+
+        state.localizationConfig = {
+          ...cur,
+          defaultLocale: body.defaultLocale === 'en' ? 'en' : 'vi',
+          timezone: sanitizeText(body.timezone || cur.timezone, 60),
+          currencyCode: body.currencyCode === 'USD' ? 'USD' : 'VND',
+          usdExchangeRate: Math.max(1000, Math.round(Number(body.usdExchangeRate ?? cur.usdExchangeRate) || 25400)),
+          supportedProvinces: nextProvinces,
+          translations: body.translations
+            ? {
+                vi: sanitizeDict(body.translations.vi, cur.translations.vi),
+                en: sanitizeDict(body.translations.en, cur.translations.en),
+              }
+            : cur.translations,
+          updatedBy: auth.user.fullName || 'Admin',
+          updatedAt: new Date().toISOString(),
+        };
+        await persistLocalizationToSupabase(state.localizationConfig);
+        return buildSystemOpsOverviewSnapshot();
+      });
       return sendJson(res, 200, out);
     }
 
