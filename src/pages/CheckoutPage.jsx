@@ -17,11 +17,14 @@ import {
   WifiOff,
   MapPin,
   RefreshCw,
+  Building2,
+  PackageCheck,
 } from 'lucide-react';
 import { useCart } from '../hooks/useCart';
 import { useAuth } from '../hooks/useAuth';
 import { authService } from '../services/authService';
 import { orderService } from '../services/orderService';
+import { ecosystemService, CLICK_COLLECT_PURPOSES } from '../services/ecosystemService';
 import {
   COIN_VALUE_VND,
   spendStreakCoins,
@@ -37,6 +40,24 @@ import Modal from '../components/common/Modal';
 import VietQrPaymentBox from '../components/checkout/VietQrPaymentBox';
 
 const COMPLETED_CHECKOUT_KEY = 'petosory_last_completed_checkout';
+
+const DEFAULT_SPA_BRANCHES = [
+  {
+    id: 'real-pethealth-tqd',
+    name: 'Bệnh viện Thú y PetHealth – 55 Trần Quang Diệu',
+    address: '55 Trần Quang Diệu, Ô Chợ Dừa, Đống Đa, Hà Nội',
+  },
+  {
+    id: 'real-2vet-caug',
+    name: 'Hệ thống Thú y 2Vet – 335 Kim Mã',
+    address: '335 Kim Mã, Ngọc Khánh, Ba Đình, Hà Nội',
+  },
+  {
+    id: 'real-petmart-langha',
+    name: 'Pet Mart Spa & Grooming – 3 Đại Cồ Việt',
+    address: '3 Đại Cồ Việt, Cầu Dền, Hai Bà Trưng, Hà Nội',
+  },
+];
 
 const generateIdempotencyKey = () =>
   `idem-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
@@ -98,6 +119,15 @@ export const CheckoutPage = () => {
 
   // TC16: Dynamic shipping region
   const [shippingRegion, setShippingRegion] = useState('hanoi_inner');
+  // Click & Collect / Boarding Supply delivery mode
+  const [deliveryMode, setDeliveryMode] = useState('HOME'); // 'HOME' | 'SPA_COLLECT'
+  const [spaBranches, setSpaBranches] = useState(DEFAULT_SPA_BRANCHES);
+  const [ccSpaId, setCcSpaId] = useState(DEFAULT_SPA_BRANCHES[0].id);
+  const [ccPurpose, setCcPurpose] = useState('COLLECT_AT_SPA');
+  const [ccBookingCode, setCcBookingCode] = useState('SPA-0001');
+  const [ccPetName, setCcPetName] = useState('Mochi');
+  const savedHomeAddressRef = useRef('');
+
   const [paymentMethod, setPaymentMethod] = useState('COD');
   const [errors, setErrors] = useState({});
   const [submitting, setSubmitting] = useState(false);
@@ -199,6 +229,60 @@ export const CheckoutPage = () => {
       }));
     }
   }, [user]);
+
+  useEffect(() => {
+    let active = true;
+    fetch('/api/spas')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((list) => {
+        if (!active || !Array.isArray(list) || list.length === 0) return;
+        const normalized = list
+          .filter((s) => s && s.id && s.name && s.address)
+          .slice(0, 8)
+          .map((s) => ({ id: s.id, name: s.name, address: s.address }));
+        if (normalized.length > 0) {
+          setSpaBranches(normalized);
+          setCcSpaId((prev) => (normalized.some((x) => x.id === prev) ? prev : normalized[0].id));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const selectedSpaBranch = useMemo(
+    () => spaBranches.find((s) => s.id === ccSpaId) || spaBranches[0] || DEFAULT_SPA_BRANCHES[0],
+    [spaBranches, ccSpaId]
+  );
+
+  const handleSelectDeliveryMode = (mode) => {
+    if (mode === deliveryMode) return;
+    setDeliveryMode(mode);
+    if (mode === 'SPA_COLLECT') {
+      if (formData.address && !spaBranches.some((s) => s.address === formData.address)) {
+        savedHomeAddressRef.current = formData.address;
+      }
+      setFormData((prev) => ({
+        ...prev,
+        address: selectedSpaBranch.address,
+      }));
+      if (errors.address) setErrors((prev) => ({ ...prev, address: null }));
+    } else {
+      setFormData((prev) => ({
+        ...prev,
+        address: savedHomeAddressRef.current || user?.address || '',
+      }));
+    }
+  };
+
+  const handleSelectSpaBranch = (nextSpaId) => {
+    setCcSpaId(nextSpaId);
+    const nextSpa = spaBranches.find((s) => s.id === nextSpaId) || selectedSpaBranch;
+    if (deliveryMode === 'SPA_COLLECT' && nextSpa) {
+      setFormData((prev) => ({ ...prev, address: nextSpa.address }));
+    }
+  };
 
   const subtotal = useMemo(
     () => checkoutItems.reduce((sum, item) => sum + item.price * item.quantity, 0),
@@ -426,9 +510,18 @@ export const CheckoutPage = () => {
     setCheckoutError(null);
 
     try {
+      const effectiveReceiver =
+        deliveryMode === 'SPA_COLLECT'
+          ? {
+              ...formData,
+              address: selectedSpaBranch.address,
+              note: `[CLICK & COLLECT • ${ccPurpose}] Spa: ${selectedSpaBranch.name} • Mã lịch: ${ccBookingCode || 'SPA-0001'} • Bé: ${ccPetName || 'Thú cưng'}${formData.note ? ` | ${formData.note}` : ''}`,
+            }
+          : formData;
+
       const createdOrder = await orderService.createOrder({
         items: checkoutItems,
-        receiver: formData,
+        receiver: effectiveReceiver,
         paymentMethod,
         shippingRegion,
         voucherCode: activePromoCode,
@@ -440,6 +533,31 @@ export const CheckoutPage = () => {
         idempotencyKey: idempotencyKeyRef.current,
         confirmPriceChange,
       });
+
+      // Automatically link Click & Collect / Boarding Supply parcel custody chain when delivering straight to Spa branch
+      if (deliveryMode === 'SPA_COLLECT' && createdOrder?.id) {
+        try {
+          await ecosystemService.createClickCollectParcel({
+            orderId: createdOrder.id,
+            items: checkoutItems.map((it) => ({
+              productId: it.id,
+              id: it.id,
+              name: it.name,
+              price: it.price,
+              quantity: it.quantity,
+              image: it.image || '',
+            })),
+            spaId: selectedSpaBranch.id,
+            spaName: selectedSpaBranch.name,
+            spaBranchAddress: selectedSpaBranch.address,
+            bookingCode: (ccBookingCode || 'SPA-0001').trim(),
+            petName: (ccPetName || 'Mochi').trim(),
+            purpose: ccPurpose,
+          });
+        } catch {
+          // Non-blocking: order already created cleanly
+        }
+      }
 
       setPriceChangePrompt(null);
 
@@ -684,6 +802,128 @@ export const CheckoutPage = () => {
             </div>
 
             <div className="space-y-3">
+              {/* Click & Collect vs Home Delivery Mode Switch */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  data-testid="checkout-delivery-home"
+                  onClick={() => handleSelectDeliveryMode('HOME')}
+                  className={`p-3 rounded-xl border-2 text-left transition-all cursor-pointer flex items-start gap-2.5 ${
+                    deliveryMode === 'HOME'
+                      ? 'border-orange-500 bg-orange-50/70 dark:bg-orange-950/25'
+                      : 'border-slate-200 dark:border-slate-700 hover:border-slate-300'
+                  }`}
+                >
+                  <Truck className="w-4 h-4 text-orange-500 shrink-0 mt-0.5" />
+                  <div>
+                    <p className="text-xs font-black text-slate-900 dark:text-white">Giao tận nhà riêng</p>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Shop giao trực tiếp đến địa chỉ cá nhân của bạn
+                    </p>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  data-testid="checkout-delivery-spa"
+                  onClick={() => handleSelectDeliveryMode('SPA_COLLECT')}
+                  className={`p-3 rounded-xl border-2 text-left transition-all cursor-pointer flex items-start gap-2.5 ${
+                    deliveryMode === 'SPA_COLLECT'
+                      ? 'border-purple-600 bg-purple-50/80 dark:bg-purple-950/30'
+                      : 'border-slate-200 dark:border-slate-700 hover:border-purple-300'
+                  }`}
+                >
+                  <PackageCheck className="w-4 h-4 text-purple-600 shrink-0 mt-0.5" />
+                  <div>
+                    <p className="text-xs font-black text-purple-900 dark:text-purple-200">
+                      Giao tới Chi nhánh Spa (Click &amp; Collect)
+                    </p>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Mua bao hạt nặng/cát mèo hoặc đồ ăn lưu trú giao thẳng tới Spa có lịch hẹn
+                    </p>
+                  </div>
+                </button>
+              </div>
+
+              {deliveryMode === 'SPA_COLLECT' && (
+                <div
+                  data-testid="checkout-click-collect-box"
+                  className="p-4 rounded-2xl border-2 border-purple-200 dark:border-purple-800 bg-purple-50/50 dark:bg-purple-950/20 space-y-3 text-xs"
+                >
+                  <div className="flex items-center gap-2 font-black text-purple-900 dark:text-purple-200">
+                    <Building2 className="w-4 h-4 text-purple-600 shrink-0" />
+                    <span>Điểm nhận hàng kết hợp tại Chi nhánh Spa (Ghi nhận chuỗi bảo quản 4 bên)</span>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
+                      Chọn Chi nhánh Spa nhận hộ / nơi bé đang lưu trú:
+                    </label>
+                    <select
+                      data-testid="checkout-cc-spa"
+                      value={ccSpaId}
+                      onChange={(e) => handleSelectSpaBranch(e.target.value)}
+                      className="w-full rounded-xl border border-purple-300 dark:border-purple-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-bold"
+                    >
+                      {spaBranches.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.name} — {s.address}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
+                      Mục đích giao tới Spa:
+                    </label>
+                    <select
+                      data-testid="checkout-cc-purpose"
+                      value={ccPurpose}
+                      onChange={(e) => setCcPurpose(e.target.value)}
+                      className="w-full rounded-xl border border-purple-300 dark:border-purple-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-bold"
+                    >
+                      {CLICK_COLLECT_PURPOSES.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
+                        Mã lịch hẹn / Ca lưu trú tại Spa:
+                      </label>
+                      <input
+                        type="text"
+                        data-testid="checkout-cc-booking-code"
+                        value={ccBookingCode}
+                        onChange={(e) => setCcBookingCode(e.target.value)}
+                        placeholder="VD: SPA-0001"
+                        className="w-full rounded-xl border border-purple-300 dark:border-purple-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-mono font-bold"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
+                        Tên thú cưng (Shop dán tem tránh nhầm đồ):
+                      </label>
+                      <input
+                        type="text"
+                        data-testid="checkout-cc-pet-name"
+                        value={ccPetName}
+                        onChange={(e) => setCcPetName(e.target.value)}
+                        placeholder="VD: Mochi"
+                        className="w-full rounded-xl border border-purple-300 dark:border-purple-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-bold"
+                      />
+                    </div>
+                  </div>
+                  <p className="text-[11px] text-purple-800 dark:text-purple-300">
+                    ✓ Shop sẽ dán tem Mã lịch &amp; Tên bé trước khi giao tới <strong>{selectedSpaBranch.name}</strong>. Spa xác nhận nhận hộ &amp; Admin lưu chuỗi giao nhận trung gian (SHA-256) chống thất lạc.
+                  </p>
+                </div>
+              )}
+
               <Input
                 label="Họ và tên người nhận"
                 required

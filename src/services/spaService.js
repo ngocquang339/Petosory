@@ -326,6 +326,21 @@ const getBookingAuthHeaders = () => {
   if (user?.email) headers['x-user-email'] = user.email;
   if (user?.id) headers['x-user-id'] = user.id;
   if (user?.role) headers['x-user-role'] = user.role;
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      const rawSub = sessionStorage.getItem('petosory_active_spa_sub_account');
+      if (rawSub) {
+        const sub = JSON.parse(rawSub);
+        if (sub?.id) {
+          headers['x-spa-sub-account-id'] = String(sub.id);
+          headers['x-spa-sub-account-name'] = encodeURIComponent(sub.fullName || '');
+          headers['x-spa-sub-account-role'] = String(sub.staffRole || '');
+        }
+      }
+    }
+  } catch {
+    // ignore
+  }
   return headers;
 };
 
@@ -736,9 +751,14 @@ export const spaService = {
     return updated;
   },
 
-  async getSpaSlots(spaId, date) {
+  async getSpaSlots(spaId, date, options = {}) {
+    const params = new URLSearchParams({ date });
+    if (options?.durationMinutes) params.set('durationMinutes', String(options.durationMinutes));
+    if (options?.bufferMinutes !== undefined && options?.bufferMinutes !== null) {
+      params.set('bufferMinutes', String(options.bufferMinutes));
+    }
     const res = await fetch(
-      `/api/spas/${encodeURIComponent(spaId)}/slots?date=${encodeURIComponent(date)}`
+      `/api/spas/${encodeURIComponent(spaId)}/slots?${params.toString()}`
     );
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw createApiError(res.status, data, 'Không thể tải khung giờ trống');

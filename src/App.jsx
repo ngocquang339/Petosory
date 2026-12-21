@@ -1,16 +1,18 @@
-import React, { useEffect } from 'react';
-import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
+import React, { useEffect, useState } from 'react';
+import { BrowserRouter, Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { AuthProvider } from './context/AuthContext';
 import { CartProvider } from './context/CartContext';
 import { LocationProvider } from './context/LocationContext';
 import { ThemeProvider } from './context/ThemeContext';
 import { useAuth } from './hooks/useAuth';
 import { isManagementRole, getRoleHomePath } from './utils/constants';
+import { cmsService, applyDocumentSeo } from './services/cmsService';
 
 // Layout components
 import Header from './components/layout/Header';
 import Footer from './components/layout/Footer';
 import MobileBottomNav from './components/layout/MobileBottomNav';
+import LegalReconsentModal from './components/common/LegalReconsentModal';
 
 // Pages matching Package Diagram & Use Case Diagram
 import HomePage from './pages/HomePage';
@@ -27,12 +29,19 @@ import ProfilePage from './pages/ProfilePage';
 import PetStatusPage from './pages/PetStatusPage';
 import BlogPage from './pages/BlogPage';
 import BlogDetailPage from './pages/BlogDetailPage';
+import StaticPageView from './pages/StaticPageView';
+import HelpCenterPage from './pages/HelpCenterPage';
 import LoginPage from './pages/LoginPage';
 import RegisterPage from './pages/RegisterPage';
 import ResetPasswordPage from './pages/ResetPasswordPage';
 import OwnerDashboardPage from './pages/OwnerDashboardPage';
 import ShopDashboardPage from './pages/ShopDashboardPage';
 import AdminDashboardPage from './pages/AdminDashboardPage';
+
+const normalizePath = (p) => {
+  const s = String(p || '/').trim();
+  return s.length > 1 ? s.replace(/\/+$/, '').toLowerCase() : '/';
+};
 
 // Customer-only route guard: management roles (SPA_OWNER, SHOP_OWNER, ADMIN) focus solely on their management portal
 function CustomerOnlyRoute({ children }) {
@@ -43,9 +52,80 @@ function CustomerOnlyRoute({ children }) {
   return children;
 }
 
+// Fallback route that FIRST checks Admin-configured 301 Redirects before redirecting home!
 function RoleFallbackRedirect() {
   const { role } = useAuth();
+  const { pathname } = useLocation();
+  const navigate = useNavigate();
+  const [checked, setChecked] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    const norm = normalizePath(pathname);
+    cmsService.getPublicSiteMeta().then((meta) => {
+      if (!active) return;
+      const hit = (meta?.redirects || []).find(
+        (r) => r.isActive !== false && normalizePath(r.fromPath) === norm
+      );
+      if (hit && hit.toPath) {
+        cmsService.recordRedirectHit(hit.id);
+        if (/^https?:\/\//i.test(hit.toPath)) {
+          window.location.replace(hit.toPath);
+        } else {
+          navigate(hit.toPath, { replace: true });
+        }
+        return;
+      }
+      setChecked(true);
+    });
+    return () => {
+      active = false;
+    };
+  }, [pathname, navigate]);
+
+  if (!checked) return null;
   return <Navigate to={getRoleHomePath(role)} replace />;
+}
+
+// Global SEO & Open Graph route applier + active 301 Redirect handler
+function SeoRouteHandler() {
+  const { pathname } = useLocation();
+  const navigate = useNavigate();
+
+  useEffect(() => {
+    let active = true;
+    const norm = normalizePath(pathname);
+    cmsService.getPublicSiteMeta().then((meta) => {
+      if (!active || !meta) return;
+      const redir = (meta.redirects || []).find(
+        (r) => r.isActive !== false && normalizePath(r.fromPath) === norm
+      );
+      if (redir && redir.toPath) {
+        cmsService.recordRedirectHit(redir.id);
+        if (/^https?:\/\//i.test(redir.toPath)) {
+          window.location.replace(redir.toPath);
+        } else {
+          navigate(redir.toPath, { replace: true });
+        }
+        return;
+      }
+      const seoRule = (meta.pageSeoRules || []).find((r) => normalizePath(r.path) === norm);
+      if (seoRule) {
+        applyDocumentSeo({
+          title: seoRule.metaTitle,
+          description: seoRule.metaDescription,
+          ogTitle: seoRule.ogTitle || seoRule.metaTitle,
+          ogDescription: seoRule.ogDescription || seoRule.metaDescription,
+          ogImage: seoRule.ogImage,
+        });
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [pathname, navigate]);
+
+  return null;
 }
 
 // Reset window scroll to top (header) on every route/query navigation unless jumping to an explicit #hash anchor
@@ -76,6 +156,8 @@ function App() {
           <CartProvider>
             <BrowserRouter>
               <ScrollToTop />
+              <SeoRouteHandler />
+              <LegalReconsentModal />
               <div className="min-h-screen flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-100 transition-colors pb-16 md:pb-0">
                 <Header />
                 <main className="flex-1">
@@ -94,6 +176,8 @@ function App() {
                     <Route path="/pet-status" element={<CustomerOnlyRoute><PetStatusPage /></CustomerOnlyRoute>} />
                     <Route path="/blogs" element={<CustomerOnlyRoute><BlogPage /></CustomerOnlyRoute>} />
                     <Route path="/blogs/:id" element={<CustomerOnlyRoute><BlogDetailPage /></CustomerOnlyRoute>} />
+                    <Route path="/page/:slug" element={<StaticPageView />} />
+                    <Route path="/help" element={<HelpCenterPage />} />
                     <Route path="/login" element={<LoginPage />} />
                     <Route path="/register" element={<RegisterPage />} />
                     <Route path="/reset-password" element={<ResetPasswordPage />} />

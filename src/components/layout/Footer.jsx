@@ -1,12 +1,28 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Phone, Mail, MapPin, Shield, Truck, Clock, Sparkles } from 'lucide-react';
 import { useAuth } from '../../hooks/useAuth';
 import { isManagementRole, getRoleHomePath } from '../../utils/constants';
+import { cmsService } from '../../services/cmsService';
 
 export const Footer = () => {
   const { role } = useAuth();
   const isManager = isManagementRole(role);
+  const [siteMeta, setSiteMeta] = useState(() => cmsService.getCachedSiteMeta());
+
+  useEffect(() => {
+    const sync = () => {
+      cmsService.getPublicSiteMeta().then((m) => {
+        if (m?.siteContact) setSiteMeta(m);
+      });
+    };
+    sync();
+    window.addEventListener('petosory:cms-updated', sync);
+    return () => window.removeEventListener('petosory:cms-updated', sync);
+  }, []);
+
+  const contact = siteMeta?.siteContact || {};
+  const staticPages = siteMeta?.staticPages || [];
 
   if (isManager) {
     return (
@@ -22,14 +38,17 @@ export const Footer = () => {
           <div className="flex flex-wrap items-center justify-center gap-4 text-slate-400">
             <span className="inline-flex items-center gap-1.5">
               <Phone className="w-3.5 h-3.5 text-sky-400" />
-              Hotline đối tác: <strong className="text-slate-200">1900 6868</strong>
+              Hotline đối tác:{' '}
+              <strong className="text-slate-200">{contact.hotline || '1900 6868'}</strong>
             </span>
             <span className="inline-flex items-center gap-1.5">
               <Mail className="w-3.5 h-3.5 text-emerald-400" />
-              support@petosory.vn
+              {contact.supportEmail || 'support@petosory.vn'}
             </span>
           </div>
-          <span className="text-[11px] text-slate-500">© 2026 Petosory Platform</span>
+          <span className="text-[11px] text-slate-500">
+            {contact.copyrightText || '© 2026 Petosory Platform'}
+          </span>
         </div>
       </footer>
     );
@@ -46,7 +65,7 @@ export const Footer = () => {
             </div>
             <div>
               <h4 className="text-sm font-bold text-white">Giao hàng hỏa tốc</h4>
-              <p className="text-xs text-slate-400">Nội thành 2H & toàn quốc</p>
+              <p className="text-xs text-slate-400">Nội thành 2H &amp; toàn quốc</p>
             </div>
           </div>
 
@@ -85,27 +104,34 @@ export const Footer = () => {
       {/* Main footer columns */}
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-8">
-          {/* Brand */}
+          {/* Brand & Live Contact Info */}
           <div className="lg:col-span-2 space-y-4">
             <Link to="/" className="flex items-center gap-2">
               <span className="text-2xl">🐾</span>
               <span className="text-2xl font-black text-white tracking-tight">Petosory</span>
             </Link>
             <p className="text-xs sm:text-sm text-slate-400 leading-relaxed max-w-sm">
-              PETOSORY - Nền tảng chăm sóc thú cưng One For All. Kết nối khách hàng, spa làm đẹp, phòng khám thú y và mua sắm thông minh.
+              {contact.footerAboutText ||
+                'PETOSORY - Nền tảng chăm sóc thú cưng One For All. Kết nối khách hàng, spa làm đẹp, phòng khám thú y và mua sắm thông minh.'}
             </p>
             <div className="space-y-2 text-xs text-slate-300">
               <div className="flex items-center gap-2">
                 <MapPin className="w-4 h-4 text-orange-400 shrink-0" />
-                <span>Trụ sở chính: 142 Hoàng Cầu, Đống Đa, Hà Nội</span>
+                <span data-testid="footer-hq-address">
+                  Trụ sở chính: {contact.headquartersAddress || '142 Hoàng Cầu, Đống Đa, Hà Nội'}
+                </span>
               </div>
               <div className="flex items-center gap-2">
                 <Phone className="w-4 h-4 text-sky-400 shrink-0" />
-                <span>Hotline: 1900 6868 (8:00 - 21:00)</span>
+                <span data-testid="footer-hotline">
+                  Hotline: {contact.hotline || '1900 6868'} ({contact.workingHours || '8:00 - 21:00'})
+                </span>
               </div>
               <div className="flex items-center gap-2">
                 <Mail className="w-4 h-4 text-emerald-400 shrink-0" />
-                <span>Email hỗ trợ: support@petosory.vn</span>
+                <span data-testid="footer-support-email">
+                  Email hỗ trợ: {contact.supportEmail || 'support@petosory.vn'}
+                </span>
               </div>
             </div>
           </div>
@@ -121,44 +147,51 @@ export const Footer = () => {
               </li>
               <li>
                 <Link to="/shop" className="hover:text-orange-400 transition-colors">
-                  Cửa hàng phụ kiện & thức ăn
+                  Cửa hàng phụ kiện &amp; thức ăn
                 </Link>
               </li>
               <li>
                 <Link to="/blogs" className="hover:text-orange-400 transition-colors">
-                  Cẩm nang nuôi mèo & chó
+                  Cẩm nang &amp; Cộng đồng Pet
                 </Link>
               </li>
               <li>
-                <Link to="/orders" className="hover:text-orange-400 transition-colors">
-                  Tra cứu tình trạng đơn hàng
+                <Link
+                  to="/help"
+                  data-testid="footer-help-link"
+                  className="hover:text-orange-400 transition-colors font-semibold text-orange-300"
+                >
+                  Trung tâm Trợ giúp (FAQ)
                 </Link>
               </li>
             </ul>
           </div>
 
-          {/* Customer policies */}
+          {/* Dynamic Static Pages & Policies */}
           <div>
-            <h5 className="text-sm font-bold text-white uppercase tracking-wider mb-4">Chính sách</h5>
+            <h5 className="text-sm font-bold text-white uppercase tracking-wider mb-4">
+              Về Petosory &amp; Chính sách
+            </h5>
             <ul className="space-y-2.5 text-xs text-slate-400">
-              <li>
-                <span className="hover:text-orange-400 cursor-pointer">Chính sách giao hàng & đổi trả</span>
-              </li>
-              <li>
-                <span className="hover:text-orange-400 cursor-pointer">Bảo mật thông tin khách hàng</span>
-              </li>
-              <li>
-                <span className="hover:text-orange-400 cursor-pointer">Điều khoản dịch vụ Pet Spa</span>
-              </li>
-              <li>
-                <span className="hover:text-orange-400 cursor-pointer">Dành cho đối tác chủ Spa</span>
-              </li>
+              {staticPages.slice(0, 5).map((pg) => (
+                <li key={pg.id}>
+                  <Link
+                    to={`/page/${pg.slug}`}
+                    data-testid={`footer-static-${pg.slug}`}
+                    className="hover:text-orange-400 transition-colors"
+                  >
+                    {pg.title}
+                  </Link>
+                </li>
+              ))}
             </ul>
           </div>
 
           {/* Newsletter */}
           <div>
-            <h5 className="text-sm font-bold text-white uppercase tracking-wider mb-4">Nhận ưu đãi 20%</h5>
+            <h5 className="text-sm font-bold text-white uppercase tracking-wider mb-4">
+              Nhận ưu đãi 20%
+            </h5>
             <p className="text-xs text-slate-400 mb-3">
               Đăng ký email để nhận mã giảm giá và cẩm nang chăm sóc boss yêu mỗi tuần.
             </p>
@@ -168,7 +201,10 @@ export const Footer = () => {
                 placeholder="Nhập email của bạn..."
                 className="bg-slate-800 border border-slate-700 text-white rounded-xl px-3 py-2 text-xs focus:outline-none focus:border-orange-500"
               />
-              <button className="bg-orange-500 hover:bg-orange-600 text-white rounded-xl py-2 text-xs font-semibold cursor-pointer transition-colors">
+              <button
+                type="button"
+                className="bg-orange-500 hover:bg-orange-600 text-white rounded-xl py-2 text-xs font-semibold cursor-pointer transition-colors"
+              >
                 Đăng ký ngay
               </button>
             </div>
@@ -178,10 +214,9 @@ export const Footer = () => {
 
       {/* Copyright */}
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-8 border-t border-slate-800 text-center text-xs text-slate-500">
-        <p>© 2026 Petosory Platform. Thiết kế và phát triển theo mô hình kiến trúc chuẩn Package & Use Case Diagram.</p>
+        <p>{contact.copyrightText || '© 2026 Petosory Platform.'}</p>
       </div>
     </footer>
   );
 };
 export default Footer;
-

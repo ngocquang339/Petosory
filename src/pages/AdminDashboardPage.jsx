@@ -33,6 +33,7 @@ import {
   Megaphone,
   MessageSquare,
   Scissors,
+  LayoutTemplate,
 } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
 import { orderService } from '../services/orderService';
@@ -62,6 +63,7 @@ import AdminMarketingGovernance from '../components/admin/AdminMarketingGovernan
 import AdminCrmGovernance from '../components/admin/AdminCrmGovernance';
 import AdminComplianceGovernance from '../components/admin/AdminComplianceGovernance';
 import AdminShopServicesGovernance from '../components/admin/AdminShopServicesGovernance';
+import AdminCmsGovernance from '../components/admin/AdminCmsGovernance';
 import ReturnManagementPanel from '../components/order/ReturnManagementPanel';
 import { financeService } from '../services/financeService';
 import { marketingService } from '../services/marketingService';
@@ -792,6 +794,13 @@ export const AdminDashboardPage = () => {
               badgeColor: '',
             },
             {
+              id: 'cms',
+              label: 'Giao diện (CMS) & Blog',
+              icon: LayoutTemplate,
+              badge: 0,
+              badgeColor: '',
+            },
+            {
               id: 'finance',
               label: 'Tài chính & Escrow',
               icon: Wallet,
@@ -800,7 +809,7 @@ export const AdminDashboardPage = () => {
             },
             {
               id: 'analytics',
-              label: 'Báo cáo Doanh thu',
+              label: 'Báo cáo Doanh thu & BI',
               icon: BarChart3,
               badge: 0,
               badgeColor: '',
@@ -937,6 +946,8 @@ export const AdminDashboardPage = () => {
           onUsersChanged={() => loadAllAdminData(true)}
           onNotify={showToast}
         />
+      ) : portalTab === 'cms' ? (
+        <AdminCmsGovernance onNotify={showToast} />
       ) : portalTab === 'finance' ? (
         <AdminFinanceGovernance
           shopProfiles={shopProfiles}

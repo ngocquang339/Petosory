@@ -25,9 +25,17 @@ import {
   Quote,
   PawPrint,
   UserPlus,
+  Zap,
+  X,
 } from 'lucide-react';
 import { productService } from '../services/productService';
 import { blogService } from '../services/blogService';
+import {
+  cmsService,
+  CAMPAIGN_THEME_PRESETS,
+  DEFAULT_CMS_LAYOUT_BLOCKS,
+  applyDocumentSeo,
+} from '../services/cmsService';
 import PetMapHeroView from '../components/map/PetMapHeroView';
 import DailyLoginStreakBanner from '../components/streak/DailyLoginStreakBanner';
 import ProductCard from '../components/product/ProductCard';
@@ -155,18 +163,67 @@ export const HomePage = () => {
   const [productFilter, setProductFilter] = useState('all');
   const [blogs, setBlogs] = useState([]);
   const [reviewOffset, setReviewOffset] = useState(0);
+  const [cmsData, setCmsData] = useState(() => cmsService.getCachedHomepageCms());
+  const [slideIdx, setSlideIdx] = useState(0);
+  const [popupDismissedId, setPopupDismissedId] = useState(null);
 
   useEffect(() => {
     const loadHomeData = async () => {
-      const [prods, blogList] = await Promise.all([
+      const [prods, blogList, cms] = await Promise.all([
         productService.getProducts(),
         blogService.getBlogs(),
+        cmsService.getPublicHomepageCms(),
       ]);
       setAllProducts(prods || []);
       setBlogs((blogList || []).slice(0, 3));
+      if (cms?.config) {
+        setCmsData(cms);
+        if (cms.config.seoConfig) {
+          applyDocumentSeo({
+            title: cms.config.seoConfig.siteTitle,
+            description: cms.config.seoConfig.metaDescription,
+            keywords: cms.config.seoConfig.metaKeywords,
+          });
+        }
+      }
     };
     loadHomeData();
+    const onCmsUpdated = () => loadHomeData();
+    window.addEventListener('petosory:cms-updated', onCmsUpdated);
+    return () => window.removeEventListener('petosory:cms-updated', onCmsUpdated);
   }, []);
+
+  const activeSlides = useMemo(
+    () => (cmsData?.config?.bannerSlides || []).filter((s) => s.active !== false),
+    [cmsData]
+  );
+  const currentSlide = activeSlides.length > 0 ? activeSlides[slideIdx % activeSlides.length] : null;
+  const activeCampaign = cmsData?.activeCampaign || null;
+  const activePopup =
+    cmsData?.activePopup && cmsData.activePopup.id !== popupDismissedId ? cmsData.activePopup : null;
+
+  const orderedPriorityCategories = useMemo(() => {
+    const ids = cmsData?.config?.priorityCategoryIds;
+    if (!Array.isArray(ids) || ids.length === 0) return ECOSYSTEM_CATEGORIES;
+    const byId = new Map(ECOSYSTEM_CATEGORIES.map((c) => [c.id, c]));
+    const picked = ids.map((id) => byId.get(id)).filter(Boolean);
+    return picked.length > 0 ? picked : ECOSYSTEM_CATEGORIES;
+  }, [cmsData]);
+
+  const orderedBlocks = useMemo(() => {
+    const blocks = cmsData?.config?.layoutBlocks;
+    return Array.isArray(blocks) && blocks.length > 0
+      ? blocks.filter((b) => b.visible !== false)
+      : DEFAULT_CMS_LAYOUT_BLOCKS;
+  }, [cmsData]);
+
+  const flashSaleProducts = useMemo(() => {
+    if (Array.isArray(cmsData?.flashSaleProducts) && cmsData.flashSaleProducts.length > 0) {
+      return cmsData.flashSaleProducts.slice(0, 4);
+    }
+    const discounted = allProducts.filter((p) => p.originalPrice && p.originalPrice > p.price);
+    return (discounted.length > 0 ? discounted : allProducts).slice(0, 4);
+  }, [cmsData, allProducts]);
 
   const displayedProducts = useMemo(() => {
     let list = allProducts;
@@ -201,9 +258,612 @@ export const HomePage = () => {
 
   const featuredBlog = blogs[0];
   const secondaryBlogs = blogs.slice(1, 3);
+  const campaignTheme =
+    CAMPAIGN_THEME_PRESETS[activeCampaign?.themePreset] || CAMPAIGN_THEME_PRESETS.DEFAULT;
+
+  const renderCmsBlock = (blockId) => {
+    switch (blockId) {
+      case 'banner_slider':
+        if (!currentSlide) return null;
+        return (
+          <section
+            key="banner_slider"
+            data-testid="home-cms-block-banner_slider"
+            className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-10"
+          >
+            <div className="relative rounded-3xl overflow-hidden shadow-lg border border-slate-200/80 dark:border-slate-800 bg-slate-900 min-h-[240px] sm:min-h-[300px] flex items-end">
+              {currentSlide.imageUrl && (
+                <img
+                  src={currentSlide.imageUrl}
+                  alt={currentSlide.title}
+                  className="absolute inset-0 w-full h-full object-cover opacity-65"
+                />
+              )}
+              <div className="absolute inset-0 bg-gradient-to-r from-slate-950/90 via-slate-950/55 to-transparent" />
+              <div className="relative z-10 p-6 sm:p-10 max-w-2xl space-y-3 text-white">
+                {currentSlide.badge && (
+                  <span className="inline-block px-3 py-1 rounded-full bg-orange-500 text-white text-[11px] font-black uppercase tracking-wider">
+                    {currentSlide.badge}
+                  </span>
+                )}
+                <h2 className="text-xl sm:text-3xl font-black leading-tight">{currentSlide.title}</h2>
+                {currentSlide.subtitle && (
+                  <p className="text-xs sm:text-sm text-slate-200 leading-relaxed">
+                    {currentSlide.subtitle}
+                  </p>
+                )}
+                <div className="pt-1 flex flex-wrap items-center gap-3">
+                  <Link
+                    to={currentSlide.ctaLink || '/shop'}
+                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-orange-500 hover:bg-orange-600 text-white text-xs sm:text-sm font-bold shadow-md"
+                  >
+                    <span>{currentSlide.ctaLabel || 'Khám phá ngay'}</span>
+                    <ArrowRight className="w-4 h-4" />
+                  </Link>
+                </div>
+              </div>
+
+              {activeSlides.length > 1 && (
+                <div className="absolute bottom-4 right-5 z-10 flex items-center gap-2">
+                  <button
+                    type="button"
+                    aria-label="Slide trước"
+                    onClick={() =>
+                      setSlideIdx((prev) => (prev - 1 + activeSlides.length) % activeSlides.length)
+                    }
+                    className="w-8 h-8 rounded-full bg-black/50 hover:bg-black/75 text-white flex items-center justify-center cursor-pointer"
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Slide tiếp theo"
+                    onClick={() => setSlideIdx((prev) => (prev + 1) % activeSlides.length)}
+                    className="w-8 h-8 rounded-full bg-black/50 hover:bg-black/75 text-white flex items-center justify-center cursor-pointer"
+                  >
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                </div>
+              )}
+            </div>
+          </section>
+        );
+
+      case 'seasonal_spotlight':
+        return (
+          <section
+            key="seasonal_spotlight"
+            data-testid="home-cms-block-seasonal_spotlight"
+            className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-12"
+          >
+            <div
+              data-testid={activeCampaign ? `home-seasonal-active-${activeCampaign.id}` : 'home-seasonal-default'}
+              className={`relative overflow-hidden rounded-3xl p-6 sm:p-8 bg-gradient-to-r ${
+                activeCampaign ? campaignTheme.cardCls : 'from-orange-500 via-amber-500 to-orange-600 text-white'
+              } shadow-lg flex flex-col lg:flex-row lg:items-center justify-between gap-6`}
+            >
+              <div className="space-y-2.5 max-w-2xl relative z-10">
+                <span
+                  className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-black uppercase ${
+                    activeCampaign ? campaignTheme.badgeCls : 'bg-white/20 text-white'
+                  }`}
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>{activeCampaign?.spotlightBadge || 'MỤC NỔI BẬT THEO MÙA'}</span>
+                </span>
+                <h2 className="text-xl sm:text-3xl font-black leading-tight">
+                  {activeCampaign?.spotlightTitle || 'Chăm Sóc Thú Cưng Giao Mùa — Đề Kháng Khỏe & Lông Mượt'}
+                </h2>
+                <p className="text-xs sm:text-sm opacity-90 leading-relaxed">
+                  {activeCampaign?.spotlightSubtitle ||
+                    'Khám phá các gói tắm sục ozon khử nấm, vitamin tăng đề kháng và ưu đãi định kỳ từ hệ sinh thái Petosory.'}
+                </p>
+              </div>
+              <Link
+                to={activeCampaign?.ctaLink || '/shop'}
+                className="relative z-10 self-start lg:self-center px-6 py-3 rounded-2xl bg-white text-slate-900 hover:bg-slate-50 text-xs sm:text-sm font-black inline-flex items-center gap-2 shadow-md shrink-0"
+              >
+                <span>{activeCampaign?.ctaLabel || 'Khám phá bộ sưu tập mùa'}</span>
+                <ArrowRight className="w-4 h-4" />
+              </Link>
+            </div>
+          </section>
+        );
+
+      case 'flash_sale':
+        if (flashSaleProducts.length === 0) return null;
+        return (
+          <section
+            key="flash_sale"
+            data-testid="home-cms-block-flash_sale"
+            className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-14"
+          >
+            <div className="p-6 sm:p-7 rounded-3xl bg-gradient-to-br from-rose-50 via-white to-orange-50 dark:from-rose-950/30 dark:via-[#101827] dark:to-orange-950/20 border border-rose-200/80 dark:border-rose-800/50 space-y-6">
+              <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+                <div className="space-y-1">
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-rose-600 text-white text-[11px] font-black">
+                    <Zap className="w-3.5 h-3.5 fill-amber-300 text-amber-300" />
+                    <span>{cmsData?.config?.flashSaleConfig?.badgeText || '⚡ FLASH SALE'}</span>
+                  </span>
+                  <h2 className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white">
+                    {cmsData?.config?.flashSaleConfig?.title || 'Flash Sale Hôm Nay — Deal Sốc Cho Boss'}
+                  </h2>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    {cmsData?.config?.flashSaleConfig?.subtitle}
+                  </p>
+                </div>
+                <Link
+                  to="/shop"
+                  className="text-xs font-bold text-rose-600 hover:underline inline-flex items-center gap-1 shrink-0"
+                >
+                  Xem toàn bộ Flash Sale <ChevronRight className="w-4 h-4" />
+                </Link>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+                {flashSaleProducts.map((product) => (
+                  <ProductCard key={product.id} product={product} />
+                ))}
+              </div>
+            </div>
+          </section>
+        );
+
+      case 'pet_map':
+        return (
+          <section
+            key="pet_map"
+            id="pet-map-hub"
+            data-testid="home-cms-block-pet_map"
+            className="scroll-mt-24 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-14"
+          >
+            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-6">
+              <div className="space-y-1.5">
+                <div className="inline-flex items-center gap-2 text-xs font-bold text-orange-600 dark:text-orange-400 uppercase tracking-wider">
+                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" aria-hidden="true" />
+                  <span>Bản đồ GPS thời gian thực</span>
+                </div>
+                <h2 className="text-2xl sm:text-3xl font-black text-slate-900 dark:text-white tracking-tight">
+                  Tìm Pet Spa & Grooming gần bạn nhất
+                </h2>
+                <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 max-w-2xl">
+                  Gõ tên tiệm hoặc địa chỉ cụ thể, lọc theo bán kính & dịch vụ và đặt lịch trực tiếp ngay trên bản đồ.
+                </p>
+              </div>
+
+              <Link
+                to="/map"
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-white dark:bg-slate-800/90 hover:bg-orange-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 hover:text-orange-600 dark:hover:text-orange-400 border border-slate-200 dark:border-slate-700 text-xs font-bold shadow-xs transition-all shrink-0 self-start sm:self-auto"
+              >
+                <Maximize2 className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Mở toàn màn hình</span>
+              </Link>
+            </div>
+
+            <div className="rounded-3xl border border-slate-200/90 dark:border-slate-800 shadow-xl shadow-slate-200/60 dark:shadow-black/40 overflow-hidden bg-white dark:bg-[#0d1526]">
+              <PetMapHeroView embedded />
+            </div>
+          </section>
+        );
+
+      case 'priority_categories':
+        return (
+          <section
+            key="priority_categories"
+            data-testid="home-cms-block-priority_categories"
+            className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-16"
+          >
+            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-7">
+              <div>
+                <div className="inline-flex items-center gap-1.5 text-xs font-bold text-orange-600 dark:text-orange-400 uppercase tracking-wider mb-1">
+                  <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Hệ sinh thái Petosory</span>
+                </div>
+                <h2 className="text-2xl sm:text-3xl font-black text-slate-900 dark:text-white tracking-tight">
+                  Mọi thứ Boss cần, trong một điểm chạm
+                </h2>
+              </div>
+              <Link
+                to="/shop"
+                className="inline-flex items-center gap-1 text-xs sm:text-sm font-bold text-orange-600 dark:text-orange-400 hover:text-orange-500 transition-colors"
+              >
+                <span>Khám phá tất cả danh mục</span>
+                <ChevronRight className="w-4 h-4" aria-hidden="true" />
+              </Link>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+              {orderedPriorityCategories.map((cat) => {
+                const Icon = cat.icon;
+                return (
+                  <Link
+                    key={cat.id}
+                    to={cat.to}
+                    className={`group p-5 rounded-3xl bg-white dark:bg-[#101827] border border-slate-200/80 dark:border-slate-800 ${cat.ringHover} shadow-xs hover:shadow-lg hover:-translate-y-0.5 transition-all duration-200 flex flex-col justify-between gap-4`}
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className={`w-12 h-12 rounded-2xl ${cat.iconBg} flex items-center justify-center shrink-0`}>
+                        <Icon className="w-6 h-6" aria-hidden="true" />
+                      </div>
+                      <span className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                        {cat.badge}
+                      </span>
+                    </div>
+
+                    <div className="space-y-1">
+                      <h3 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white group-hover:text-orange-600 dark:group-hover:text-orange-400 transition-colors">
+                        {cat.title}
+                      </h3>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                        {cat.subtitle}
+                      </p>
+                    </div>
+
+                    <div className="flex items-center text-xs font-bold text-slate-700 dark:text-slate-300 group-hover:text-orange-600 dark:group-hover:text-orange-400 pt-2 border-t border-slate-100 dark:border-slate-800/80">
+                      <span>Xem sản phẩm</span>
+                      <ArrowRight className="w-3.5 h-3.5 ml-1.5 group-hover:translate-x-1 transition-transform" aria-hidden="true" />
+                    </div>
+                  </Link>
+                );
+              })}
+            </div>
+          </section>
+        );
+
+      case 'featured_products':
+        return (
+          <section
+            key="featured_products"
+            data-testid="home-cms-block-featured_products"
+            className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-16"
+          >
+            <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-5 mb-7">
+              <div className="space-y-1">
+                <div className="inline-flex items-center gap-1.5 text-xs font-bold text-orange-600 dark:text-orange-400 uppercase tracking-wider">
+                  <ShoppingBag className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Siêu thị Pet Shop</span>
+                </div>
+                <h2 className="text-2xl sm:text-3xl font-black text-slate-900 dark:text-white tracking-tight">
+                  Sản phẩm dinh dưỡng & phụ kiện nổi bật
+                </h2>
+                <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
+                  Cam kết 100% hàng chính hãng, đổi trả linh hoạt trong 7 ngày và giao nhanh nội thành 2H.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <div
+                  role="tablist"
+                  aria-label="Lọc sản phẩm nổi bật"
+                  className="inline-flex items-center p-1 rounded-2xl bg-white dark:bg-[#101827] border border-slate-200 dark:border-slate-800 shadow-xs"
+                >
+                  {PRODUCT_FILTERS.map((tab) => {
+                    const active = productFilter === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        onClick={() => setProductFilter(tab.id)}
+                        className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                          active
+                            ? 'bg-orange-500 text-white shadow-sm shadow-orange-500/25'
+                            : 'text-slate-600 dark:text-slate-300 hover:text-orange-600 dark:hover:text-orange-400'
+                        }`}
+                      >
+                        {tab.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <Link to="/shop">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    icon={ArrowRight}
+                    className="border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-800"
+                  >
+                    Xem cửa hàng
+                  </Button>
+                </Link>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+              {displayedProducts.map((product) => (
+                <ProductCard key={product.id} product={product} />
+              ))}
+            </div>
+          </section>
+        );
+
+      case 'pet_journal':
+        if (blogs.length === 0) return null;
+        return (
+          <section
+            key="pet_journal"
+            data-testid="home-cms-block-pet_journal"
+            className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-16"
+          >
+            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-7">
+              <div className="space-y-1">
+                <div className="inline-flex items-center gap-1.5 text-xs font-bold text-orange-600 dark:text-orange-400 uppercase tracking-wider">
+                  <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Kiến thức từ bác sĩ & groomer</span>
+                </div>
+                <h2 className="text-2xl sm:text-3xl font-black text-slate-900 dark:text-white tracking-tight">
+                  Cẩm nang chăm sóc Boss yêu
+                </h2>
+              </div>
+
+              <Link to="/blogs">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  icon={ArrowRight}
+                  className="border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-800"
+                >
+                  Đọc tất cả bài viết
+                </Button>
+              </Link>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+              {featuredBlog && (
+                <Link
+                  to={`/blogs/${featuredBlog.slug || featuredBlog.id}`}
+                  className="lg:col-span-7 group rounded-3xl bg-white dark:bg-[#101827] border border-slate-200/80 dark:border-slate-800 overflow-hidden shadow-xs hover:shadow-xl transition-all duration-300 flex flex-col"
+                >
+                  <div className="aspect-[16/10] overflow-hidden bg-slate-100 dark:bg-slate-800 relative">
+                    <img
+                      src={featuredBlog.image}
+                      alt={featuredBlog.title}
+                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                    />
+                    <span className="absolute top-4 left-4 bg-orange-600 text-white text-[11px] font-bold px-3 py-1 rounded-full shadow-md">
+                      {featuredBlog.category}
+                    </span>
+                  </div>
+                  <div className="p-6 flex-1 flex flex-col justify-between gap-4">
+                    <div className="space-y-2.5">
+                      <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+                        <span className="font-semibold text-slate-700 dark:text-slate-300">{featuredBlog.author}</span>
+                        <span>•</span>
+                        <span>{featuredBlog.date}</span>
+                        <span>•</span>
+                        <span>{featuredBlog.readTime}</span>
+                      </div>
+                      <h3 className="text-lg sm:text-xl font-black text-slate-900 dark:text-white group-hover:text-orange-600 dark:group-hover:text-orange-400 transition-colors leading-snug">
+                        {featuredBlog.title}
+                      </h3>
+                      <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 line-clamp-2 leading-relaxed">
+                        {featuredBlog.excerpt}
+                      </p>
+                    </div>
+                    <div className="flex items-center text-xs font-bold text-orange-600 dark:text-orange-400 pt-3 border-t border-slate-100 dark:border-slate-800">
+                      <span>Đọc chi tiết bài viết</span>
+                      <ChevronRight className="w-4 h-4 ml-1 group-hover:translate-x-1 transition-transform" aria-hidden="true" />
+                    </div>
+                  </div>
+                </Link>
+              )}
+
+              <div className="lg:col-span-5 flex flex-col gap-6">
+                {secondaryBlogs.map((blog) => (
+                  <Link
+                    key={blog.id}
+                    to={`/blogs/${blog.slug || blog.id}`}
+                    className="group flex-1 rounded-3xl bg-white dark:bg-[#101827] border border-slate-200/80 dark:border-slate-800 overflow-hidden shadow-xs hover:shadow-lg transition-all duration-300 flex flex-col sm:flex-row"
+                  >
+                    <div className="sm:w-44 aspect-video sm:aspect-auto overflow-hidden bg-slate-100 dark:bg-slate-800 relative shrink-0">
+                      <img
+                        src={blog.image}
+                        alt={blog.title}
+                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                      />
+                      <span className="absolute top-3 left-3 bg-slate-900/85 backdrop-blur-xs text-white text-[10px] font-bold px-2.5 py-0.5 rounded-full">
+                        {blog.category}
+                      </span>
+                    </div>
+                    <div className="p-5 flex-1 flex flex-col justify-between gap-3">
+                      <div className="space-y-1.5">
+                        <div className="flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+                          <span>{blog.date}</span>
+                          <span>•</span>
+                          <span>{blog.readTime}</span>
+                        </div>
+                        <h3 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white group-hover:text-orange-600 dark:group-hover:text-orange-400 transition-colors line-clamp-2 leading-snug">
+                          {blog.title}
+                        </h3>
+                        <p className="text-xs text-slate-500 dark:text-slate-400 line-clamp-2 leading-relaxed">
+                          {blog.excerpt}
+                        </p>
+                      </div>
+                      <div className="flex items-center text-xs font-bold text-orange-600 dark:text-orange-400">
+                        <span>Đọc tiếp</span>
+                        <ChevronRight className="w-3.5 h-3.5 ml-1 group-hover:translate-x-1 transition-transform" aria-hidden="true" />
+                      </div>
+                    </div>
+                  </Link>
+                ))}
+              </div>
+            </div>
+          </section>
+        );
+
+      case 'testimonials':
+        return (
+          <section
+            key="testimonials"
+            data-testid="home-cms-block-testimonials"
+            className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-16"
+          >
+            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-7">
+              <div className="space-y-1">
+                <div className="inline-flex items-center gap-1.5 text-xs font-bold text-orange-600 dark:text-orange-400 uppercase tracking-wider">
+                  <Heart className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Đánh giá thực tế</span>
+                </div>
+                <h2 className="text-2xl sm:text-3xl font-black text-slate-900 dark:text-white tracking-tight">
+                  Cộng đồng Sen tin tưởng mỗi ngày
+                </h2>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handlePrevReview}
+                  aria-label="Xem đánh giá trước"
+                  className="w-10 h-10 rounded-xl bg-white dark:bg-[#101827] border border-slate-200 dark:border-slate-800 hover:border-orange-400 text-slate-600 dark:text-slate-300 hover:text-orange-600 flex items-center justify-center transition-colors cursor-pointer"
+                >
+                  <ChevronLeft className="w-4 h-4" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  onClick={handleNextReview}
+                  aria-label="Xem đánh giá tiếp theo"
+                  className="w-10 h-10 rounded-xl bg-white dark:bg-[#101827] border border-slate-200 dark:border-slate-800 hover:border-orange-400 text-slate-600 dark:text-slate-300 hover:text-orange-600 flex items-center justify-center transition-colors cursor-pointer"
+                >
+                  <ChevronRight className="w-4 h-4" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+              {visibleTestimonials.map((rev) => (
+                <article
+                  key={rev.id}
+                  className="p-6 rounded-3xl bg-white dark:bg-[#101827] border border-slate-200/80 dark:border-slate-800 shadow-xs flex flex-col justify-between gap-5"
+                >
+                  <div className="space-y-4">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-1" aria-label={`Đánh giá ${rev.rating} trên 5 sao`}>
+                        {Array.from({ length: rev.rating }).map((_, idx) => (
+                          <Star
+                            key={idx}
+                            className="w-4 h-4 fill-amber-400 text-amber-400"
+                            aria-hidden="true"
+                          />
+                        ))}
+                      </div>
+                      <Quote className="w-5 h-5 text-orange-500/30" aria-hidden="true" />
+                    </div>
+                    <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+                      “{rev.quote}”
+                    </p>
+                  </div>
+
+                  <div className="pt-4 border-t border-slate-100 dark:border-slate-800 flex items-center gap-3">
+                    <img
+                      src={rev.avatar}
+                      alt={rev.name}
+                      className="w-11 h-11 rounded-full object-cover border-2 border-orange-200 dark:border-orange-500/40 shrink-0"
+                    />
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <h3 className="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white truncate">
+                          {rev.name}
+                        </h3>
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" aria-label="Đã xác thực" />
+                      </div>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">{rev.pet}</p>
+                      <p className="text-[10px] font-semibold text-orange-600 dark:text-orange-400 truncate mt-0.5">
+                        {rev.service}
+                      </p>
+                    </div>
+                  </div>
+                </article>
+              ))}
+            </div>
+          </section>
+        );
+
+      case 'dual_cta':
+        return (
+          <section
+            key="dual_cta"
+            data-testid="home-cms-block-dual_cta"
+            className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-16"
+          >
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              <div className="relative overflow-hidden p-8 rounded-3xl bg-gradient-to-br from-orange-500 via-orange-600 to-amber-600 text-white shadow-xl shadow-orange-500/20 flex flex-col justify-between gap-6">
+                <div className="relative space-y-3">
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/20 backdrop-blur-xs text-xs font-bold">
+                    <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Dành cho khách hàng mới</span>
+                  </span>
+                  <h3 className="text-2xl sm:text-3xl font-black tracking-tight leading-tight">
+                    Tham gia Petosory & nhận ưu đãi 20% cho lần đặt lịch đầu tiên
+                  </h3>
+                  <p className="text-xs sm:text-sm text-orange-50/90 leading-relaxed max-w-md">
+                    Đăng ký siêu nhanh chỉ với 1 chạm bằng tài khoản Google. Lưu hồ sơ thú cưng, nhắc lịch tắm định kỳ và theo dõi đơn hàng dễ dàng.
+                  </p>
+                </div>
+                <div className="relative flex flex-wrap gap-3">
+                  <Link
+                    to="/register"
+                    className="inline-flex items-center gap-2 px-5 py-3 rounded-2xl bg-white hover:bg-orange-50 text-orange-600 text-xs sm:text-sm font-extrabold shadow-md transition-all cursor-pointer"
+                  >
+                    <UserPlus className="w-4 h-4" aria-hidden="true" />
+                    <span>Đăng ký miễn phí ngay</span>
+                  </Link>
+                </div>
+              </div>
+
+              <div className="relative overflow-hidden p-8 rounded-3xl bg-slate-900 dark:bg-[#111b2e] border border-slate-800 text-white shadow-xl flex flex-col justify-between gap-6">
+                <div className="relative space-y-3">
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-sky-500/15 border border-sky-500/30 text-sky-300 text-xs font-bold">
+                    <Store className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Dành cho chủ cơ sở Pet Spa</span>
+                  </span>
+                  <h3 className="text-2xl sm:text-3xl font-black tracking-tight leading-tight">
+                    Đưa tiệm Spa của bạn lên bản đồ Petosory Map
+                  </h3>
+                  <p className="text-xs sm:text-sm text-slate-300 leading-relaxed max-w-md">
+                    Tự chấm tọa độ cơ sở trên bản đồ, tiếp nhận & duyệt lịch hẹn khách đặt theo thời gian thực ngay trên Owner Dashboard.
+                  </p>
+                </div>
+                <div className="relative flex flex-wrap gap-3">
+                  <Link
+                    to="/owner-dashboard"
+                    className="inline-flex items-center gap-2 px-5 py-3 rounded-2xl bg-orange-500 hover:bg-orange-600 text-white text-xs sm:text-sm font-extrabold shadow-md shadow-orange-500/20 transition-all cursor-pointer"
+                  >
+                    <MapPin className="w-4 h-4" aria-hidden="true" />
+                    <span>Mở Owner Dashboard</span>
+                    <ArrowRight className="w-4 h-4" aria-hidden="true" />
+                  </Link>
+                </div>
+              </div>
+            </div>
+          </section>
+        );
+
+      default:
+        return null;
+    }
+  };
 
   return (
     <div className="bg-slate-50 dark:bg-[#090d16] text-slate-800 dark:text-slate-100 transition-colors duration-200 pb-20">
+      {/* ACTIVE SCHEDULED CAMPAIGN RIBBON (Auto-activates at startAt & auto-removes at endAt) */}
+      {activeCampaign && (
+        <div
+          data-testid="home-campaign-ribbon"
+          className={`${campaignTheme.ribbonCls} py-2.5 px-4 text-center text-xs sm:text-sm font-black shadow-sm`}
+        >
+          <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-center gap-3">
+            <span>{activeCampaign.ribbonText || activeCampaign.name}</span>
+            <Link
+              to={activeCampaign.ctaLink || '/shop'}
+              className="px-3 py-1 rounded-full bg-white/20 hover:bg-white/30 text-white text-[11px] font-bold underline"
+            >
+              {activeCampaign.ctaLabel || 'Xem ngay'}
+            </Link>
+          </div>
+        </div>
+      )}
+
       {/* =================================================================
           0. DAILY LOGIN STREAK & REWARD BANNER (Visible immediately on arrival)
       ================================================================= */}
@@ -350,100 +1010,13 @@ export const HomePage = () => {
       </section>
 
       {/* =================================================================
-          2. INTERACTIVE PET MAP HUB (FRAMED FLAGSHIP EXPERIENCE)
+          DYNAMIC CMS ORDERED SECTIONS (Controlled from Admin CMS)
       ================================================================= */}
-      <section id="pet-map-hub" className="scroll-mt-24 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-14">
-        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-6">
-          <div className="space-y-1.5">
-            <div className="inline-flex items-center gap-2 text-xs font-bold text-orange-600 dark:text-orange-400 uppercase tracking-wider">
-              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" aria-hidden="true" />
-              <span>Bản đồ GPS thời gian thực</span>
-            </div>
-            <h2 className="text-2xl sm:text-3xl font-black text-slate-900 dark:text-white tracking-tight">
-              Tìm Pet Spa & Grooming gần bạn nhất
-            </h2>
-            <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 max-w-2xl">
-              Gõ tên tiệm hoặc địa chỉ cụ thể, lọc theo bán kính & dịch vụ và đặt lịch trực tiếp ngay trên bản đồ.
-            </p>
-          </div>
+      <div data-testid="home-cms-dynamic-blocks">
+        {orderedBlocks.map((blk) => renderCmsBlock(blk.id))}
+      </div>
 
-          <Link
-            to="/map"
-            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-white dark:bg-slate-800/90 hover:bg-orange-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 hover:text-orange-600 dark:hover:text-orange-400 border border-slate-200 dark:border-slate-700 text-xs font-bold shadow-xs transition-all shrink-0 self-start sm:self-auto"
-          >
-            <Maximize2 className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>Mở toàn màn hình</span>
-          </Link>
-        </div>
-
-        <div className="rounded-3xl border border-slate-200/90 dark:border-slate-800 shadow-xl shadow-slate-200/60 dark:shadow-black/40 overflow-hidden bg-white dark:bg-[#0d1526]">
-          <PetMapHeroView embedded />
-        </div>
-      </section>
-
-      {/* =================================================================
-          3. ECOSYSTEM CATEGORIES (CLEAN BENTO STRIP)
-      ================================================================= */}
-      <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-16">
-        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-7">
-          <div>
-            <div className="inline-flex items-center gap-1.5 text-xs font-bold text-orange-600 dark:text-orange-400 uppercase tracking-wider mb-1">
-              <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Hệ sinh thái Petosory</span>
-            </div>
-            <h2 className="text-2xl sm:text-3xl font-black text-slate-900 dark:text-white tracking-tight">
-              Mọi thứ Boss cần, trong một điểm chạm
-            </h2>
-          </div>
-          <Link
-            to="/shop"
-            className="inline-flex items-center gap-1 text-xs sm:text-sm font-bold text-orange-600 dark:text-orange-400 hover:text-orange-500 transition-colors"
-          >
-            <span>Khám phá tất cả danh mục</span>
-            <ChevronRight className="w-4 h-4" aria-hidden="true" />
-          </Link>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
-          {ECOSYSTEM_CATEGORIES.map((cat) => {
-            const Icon = cat.icon;
-            return (
-              <Link
-                key={cat.id}
-                to={cat.to}
-                className={`group p-5 rounded-3xl bg-white dark:bg-[#101827] border border-slate-200/80 dark:border-slate-800 ${cat.ringHover} shadow-xs hover:shadow-lg hover:-translate-y-0.5 transition-all duration-200 flex flex-col justify-between gap-4`}
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <div className={`w-12 h-12 rounded-2xl ${cat.iconBg} flex items-center justify-center shrink-0`}>
-                    <Icon className="w-6 h-6" aria-hidden="true" />
-                  </div>
-                  <span className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
-                    {cat.badge}
-                  </span>
-                </div>
-
-                <div className="space-y-1">
-                  <h3 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white group-hover:text-orange-600 dark:group-hover:text-orange-400 transition-colors">
-                    {cat.title}
-                  </h3>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-                    {cat.subtitle}
-                  </p>
-                </div>
-
-                <div className="flex items-center text-xs font-bold text-slate-700 dark:text-slate-300 group-hover:text-orange-600 dark:group-hover:text-orange-400 pt-2 border-t border-slate-100 dark:border-slate-800/80">
-                  <span>Xem sản phẩm</span>
-                  <ArrowRight className="w-3.5 h-3.5 ml-1.5 group-hover:translate-x-1 transition-transform" aria-hidden="true" />
-                </div>
-              </Link>
-            );
-          })}
-        </div>
-      </section>
-
-      {/* =================================================================
-          4. HOW IT WORKS (3-STEP PROCESS)
-      ================================================================= */}
+      {/* HOW IT WORKS (3-STEP PROCESS) */}
       <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-16">
         <div className="p-7 sm:p-10 rounded-3xl bg-white dark:bg-[#101827] border border-slate-200/80 dark:border-slate-800 shadow-sm">
           <div className="text-center max-w-2xl mx-auto mb-10 space-y-2">
@@ -454,9 +1027,6 @@ export const HomePage = () => {
             <h2 className="text-2xl sm:text-3xl font-black text-slate-900 dark:text-white tracking-tight">
               Đặt lịch Spa & mua sắm chỉ trong 3 bước
             </h2>
-            <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
-              Không còn cảnh gọi điện hỏi giá hay chờ đợi mệt mỏi — mọi lịch hẹn đều được đồng bộ tức thì.
-            </p>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6 relative">
@@ -490,339 +1060,65 @@ export const HomePage = () => {
         </div>
       </section>
 
-      {/* =================================================================
-          5. FEATURED PRODUCTS WITH INTERACTIVE FILTER TABS
-      ================================================================= */}
-      <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-16">
-        <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-5 mb-7">
-          <div className="space-y-1">
-            <div className="inline-flex items-center gap-1.5 text-xs font-bold text-orange-600 dark:text-orange-400 uppercase tracking-wider">
-              <ShoppingBag className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Siêu thị Pet Shop</span>
-            </div>
-            <h2 className="text-2xl sm:text-3xl font-black text-slate-900 dark:text-white tracking-tight">
-              Sản phẩm dinh dưỡng & phụ kiện nổi bật
-            </h2>
-            <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
-              Cam kết 100% hàng chính hãng, đổi trả linh hoạt trong 7 ngày và giao nhanh nội thành 2H.
-            </p>
-          </div>
-
-          {/* Filter Pills + View All */}
-          <div className="flex flex-wrap items-center gap-2">
-            <div
-              role="tablist"
-              aria-label="Lọc sản phẩm nổi bật"
-              className="inline-flex items-center p-1 rounded-2xl bg-white dark:bg-[#101827] border border-slate-200 dark:border-slate-800 shadow-xs"
-            >
-              {PRODUCT_FILTERS.map((tab) => {
-                const active = productFilter === tab.id;
-                return (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    onClick={() => setProductFilter(tab.id)}
-                    className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-                      active
-                        ? 'bg-orange-500 text-white shadow-sm shadow-orange-500/25'
-                        : 'text-slate-600 dark:text-slate-300 hover:text-orange-600 dark:hover:text-orange-400'
-                    }`}
-                  >
-                    {tab.label}
-                  </button>
-                );
-              })}
-            </div>
-
-            <Link to="/shop">
-              <Button
-                variant="outline"
-                size="sm"
-                icon={ArrowRight}
-                className="border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-800"
-              >
-                Xem cửa hàng
-              </Button>
-            </Link>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
-          {displayedProducts.map((product) => (
-            <ProductCard key={product.id} product={product} />
-          ))}
-        </div>
-      </section>
-
-      {/* =================================================================
-          6. SOCIAL PROOF — VERIFIED TESTIMONIALS
-      ================================================================= */}
-      <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-16">
-        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-7">
-          <div className="space-y-1">
-            <div className="inline-flex items-center gap-1.5 text-xs font-bold text-orange-600 dark:text-orange-400 uppercase tracking-wider">
-              <Heart className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Đánh giá thực tế</span>
-            </div>
-            <h2 className="text-2xl sm:text-3xl font-black text-slate-900 dark:text-white tracking-tight">
-              Cộng đồng Sen tin tưởng mỗi ngày
-            </h2>
-          </div>
-
-          <div className="flex items-center gap-2">
+      {/* ANNOUNCEMENT / SCHEDULED CAMPAIGN POP-UP MODAL */}
+      {activePopup && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          data-testid="home-cms-popup"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs"
+        >
+          <div className="relative w-full max-w-md rounded-3xl overflow-hidden bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl">
             <button
               type="button"
-              onClick={handlePrevReview}
-              aria-label="Xem đánh giá trước"
-              className="w-10 h-10 rounded-xl bg-white dark:bg-[#101827] border border-slate-200 dark:border-slate-800 hover:border-orange-400 text-slate-600 dark:text-slate-300 hover:text-orange-600 flex items-center justify-center transition-colors cursor-pointer"
+              aria-label="Đóng thông báo"
+              data-testid="home-cms-popup-close"
+              onClick={() => setPopupDismissedId(activePopup.id)}
+              className="absolute top-3 right-3 z-10 w-8 h-8 rounded-full bg-black/50 hover:bg-black/75 text-white flex items-center justify-center cursor-pointer"
             >
-              <ChevronLeft className="w-4 h-4" aria-hidden="true" />
+              <X className="w-4 h-4" />
             </button>
-            <button
-              type="button"
-              onClick={handleNextReview}
-              aria-label="Xem đánh giá tiếp theo"
-              className="w-10 h-10 rounded-xl bg-white dark:bg-[#101827] border border-slate-200 dark:border-slate-800 hover:border-orange-400 text-slate-600 dark:text-slate-300 hover:text-orange-600 flex items-center justify-center transition-colors cursor-pointer"
-            >
-              <ChevronRight className="w-4 h-4" aria-hidden="true" />
-            </button>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-          {visibleTestimonials.map((rev) => (
-            <article
-              key={rev.id}
-              className="p-6 rounded-3xl bg-white dark:bg-[#101827] border border-slate-200/80 dark:border-slate-800 shadow-xs flex flex-col justify-between gap-5"
-            >
-              <div className="space-y-4">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-1" aria-label={`Đánh giá ${rev.rating} trên 5 sao`}>
-                    {Array.from({ length: rev.rating }).map((_, idx) => (
-                      <Star
-                        key={idx}
-                        className="w-4 h-4 fill-amber-400 text-amber-400"
-                        aria-hidden="true"
-                      />
-                    ))}
-                  </div>
-                  <Quote className="w-5 h-5 text-orange-500/30" aria-hidden="true" />
-                </div>
-
-                <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-                  “{rev.quote}”
-                </p>
-              </div>
-
-              <div className="pt-4 border-t border-slate-100 dark:border-slate-800 flex items-center gap-3">
+            {activePopup.imageUrl && (
+              <div className="aspect-video bg-slate-100 overflow-hidden">
                 <img
-                  src={rev.avatar}
-                  alt={rev.name}
-                  className="w-11 h-11 rounded-full object-cover border-2 border-orange-200 dark:border-orange-500/40 shrink-0"
+                  src={activePopup.imageUrl}
+                  alt={activePopup.title}
+                  className="w-full h-full object-cover"
                 />
-                <div className="min-w-0">
-                  <div className="flex items-center gap-1.5">
-                    <h3 className="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white truncate">
-                      {rev.name}
-                    </h3>
-                    <CheckCircle2
-                      className="w-3.5 h-3.5 text-emerald-500 shrink-0"
-                      aria-label="Đã xác thực"
-                    />
-                  </div>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">{rev.pet}</p>
-                  <p className="text-[10px] font-semibold text-orange-600 dark:text-orange-400 truncate mt-0.5">
-                    {rev.service}
-                  </p>
-                </div>
               </div>
-            </article>
-          ))}
-        </div>
-      </section>
-
-      {/* =================================================================
-          7. EDITORIAL PET CARE JOURNAL (MAGAZINE LAYOUT)
-      ================================================================= */}
-      {blogs.length > 0 && (
-        <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-16">
-          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-7">
-            <div className="space-y-1">
-              <div className="inline-flex items-center gap-1.5 text-xs font-bold text-orange-600 dark:text-orange-400 uppercase tracking-wider">
-                <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Kiến thức từ bác sĩ & groomer</span>
-              </div>
-              <h2 className="text-2xl sm:text-3xl font-black text-slate-900 dark:text-white tracking-tight">
-                Cẩm nang chăm sóc Boss yêu
-              </h2>
-            </div>
-
-            <Link to="/blogs">
-              <Button
-                variant="outline"
-                size="sm"
-                icon={ArrowRight}
-                className="border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-800"
-              >
-                Đọc tất cả bài viết
-              </Button>
-            </Link>
-          </div>
-
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-            {/* Large Featured Article */}
-            {featuredBlog && (
-              <Link
-                to={`/blogs/${featuredBlog.id}`}
-                className="lg:col-span-7 group rounded-3xl bg-white dark:bg-[#101827] border border-slate-200/80 dark:border-slate-800 overflow-hidden shadow-xs hover:shadow-xl transition-all duration-300 flex flex-col"
-              >
-                <div className="aspect-[16/10] overflow-hidden bg-slate-100 dark:bg-slate-800 relative">
-                  <img
-                    src={featuredBlog.image}
-                    alt={featuredBlog.title}
-                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-                  />
-                  <span className="absolute top-4 left-4 bg-orange-600 text-white text-[11px] font-bold px-3 py-1 rounded-full shadow-md">
-                    {featuredBlog.category}
-                  </span>
-                </div>
-                <div className="p-6 flex-1 flex flex-col justify-between gap-4">
-                  <div className="space-y-2.5">
-                    <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-                      <span className="font-semibold text-slate-700 dark:text-slate-300">{featuredBlog.author}</span>
-                      <span>•</span>
-                      <span>{featuredBlog.date}</span>
-                      <span>•</span>
-                      <span>{featuredBlog.readTime}</span>
-                    </div>
-                    <h3 className="text-lg sm:text-xl font-black text-slate-900 dark:text-white group-hover:text-orange-600 dark:group-hover:text-orange-400 transition-colors leading-snug">
-                      {featuredBlog.title}
-                    </h3>
-                    <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 line-clamp-2 leading-relaxed">
-                      {featuredBlog.excerpt}
-                    </p>
-                  </div>
-
-                  <div className="flex items-center text-xs font-bold text-orange-600 dark:text-orange-400 pt-3 border-t border-slate-100 dark:border-slate-800">
-                    <span>Đọc chi tiết bài viết</span>
-                    <ChevronRight className="w-4 h-4 ml-1 group-hover:translate-x-1 transition-transform" aria-hidden="true" />
-                  </div>
-                </div>
-              </Link>
             )}
-
-            {/* Right Stacked Articles */}
-            <div className="lg:col-span-5 flex flex-col gap-6">
-              {secondaryBlogs.map((blog) => (
+            <div className="p-6 space-y-3 text-center">
+              {activePopup.badge && (
+                <span className="inline-block px-3 py-0.5 rounded-full bg-orange-100 dark:bg-orange-950 text-orange-600 text-[11px] font-black uppercase">
+                  {activePopup.badge}
+                </span>
+              )}
+              <h3 className="text-lg font-black text-slate-900 dark:text-white">
+                {activePopup.title}
+              </h3>
+              <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+                {activePopup.body}
+              </p>
+              <div className="pt-2 flex items-center justify-center gap-2.5">
                 <Link
-                  key={blog.id}
-                  to={`/blogs/${blog.id}`}
-                  className="group flex-1 rounded-3xl bg-white dark:bg-[#101827] border border-slate-200/80 dark:border-slate-800 overflow-hidden shadow-xs hover:shadow-lg transition-all duration-300 flex flex-col sm:flex-row"
+                  to={activePopup.ctaLink || '/shop'}
+                  onClick={() => setPopupDismissedId(activePopup.id)}
+                  className="px-5 py-2.5 rounded-xl bg-orange-500 hover:bg-orange-600 text-white text-xs font-black shadow-sm"
                 >
-                  <div className="sm:w-44 aspect-video sm:aspect-auto overflow-hidden bg-slate-100 dark:bg-slate-800 relative shrink-0">
-                    <img
-                      src={blog.image}
-                      alt={blog.title}
-                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-                    />
-                    <span className="absolute top-3 left-3 bg-slate-900/85 backdrop-blur-xs text-white text-[10px] font-bold px-2.5 py-0.5 rounded-full">
-                      {blog.category}
-                    </span>
-                  </div>
-                  <div className="p-5 flex-1 flex flex-col justify-between gap-3">
-                    <div className="space-y-1.5">
-                      <div className="flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400">
-                        <span>{blog.date}</span>
-                        <span>•</span>
-                        <span>{blog.readTime}</span>
-                      </div>
-                      <h3 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white group-hover:text-orange-600 dark:group-hover:text-orange-400 transition-colors line-clamp-2 leading-snug">
-                        {blog.title}
-                      </h3>
-                      <p className="text-xs text-slate-500 dark:text-slate-400 line-clamp-2 leading-relaxed">
-                        {blog.excerpt}
-                      </p>
-                    </div>
-
-                    <div className="flex items-center text-xs font-bold text-orange-600 dark:text-orange-400">
-                      <span>Đọc tiếp</span>
-                      <ChevronRight className="w-3.5 h-3.5 ml-1 group-hover:translate-x-1 transition-transform" aria-hidden="true" />
-                    </div>
-                  </div>
+                  {activePopup.ctaLabel || 'Khám phá ngay'}
                 </Link>
-              ))}
-            </div>
-          </div>
-        </section>
-      )}
-
-      {/* =================================================================
-          8. DUAL CONVERSION CTA BANNER (CUSTOMERS + SPA PARTNERS)
-      ================================================================= */}
-      <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-16">
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          {/* Pet Parent Registration CTA */}
-          <div className="relative overflow-hidden p-8 rounded-3xl bg-gradient-to-br from-orange-500 via-orange-600 to-amber-600 text-white shadow-xl shadow-orange-500/20 flex flex-col justify-between gap-6">
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute -top-16 -right-16 w-52 h-52 rounded-full bg-white/15 blur-2xl"
-            />
-            <div className="relative space-y-3">
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/20 backdrop-blur-xs text-xs font-bold">
-                <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Dành cho khách hàng mới</span>
-              </span>
-              <h3 className="text-2xl sm:text-3xl font-black tracking-tight leading-tight">
-                Tham gia Petosory & nhận ưu đãi 20% cho lần đặt lịch đầu tiên
-              </h3>
-              <p className="text-xs sm:text-sm text-orange-50/90 leading-relaxed max-w-md">
-                Đăng ký siêu nhanh chỉ với 1 chạm bằng tài khoản Google. Lưu hồ sơ thú cưng, nhắc lịch tắm định kỳ và theo dõi đơn hàng dễ dàng.
-              </p>
-            </div>
-            <div className="relative flex flex-wrap gap-3">
-              <Link
-                to="/register"
-                className="inline-flex items-center gap-2 px-5 py-3 rounded-2xl bg-white hover:bg-orange-50 text-orange-600 text-xs sm:text-sm font-extrabold shadow-md transition-all cursor-pointer"
-              >
-                <UserPlus className="w-4 h-4" aria-hidden="true" />
-                <span>Đăng ký miễn phí ngay</span>
-              </Link>
-            </div>
-          </div>
-
-          {/* Spa Owner Partner CTA */}
-          <div className="relative overflow-hidden p-8 rounded-3xl bg-slate-900 dark:bg-[#111b2e] border border-slate-800 text-white shadow-xl flex flex-col justify-between gap-6">
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute -bottom-16 -right-16 w-56 h-56 rounded-full bg-sky-500/15 blur-2xl"
-            />
-            <div className="relative space-y-3">
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-sky-500/15 border border-sky-500/30 text-sky-300 text-xs font-bold">
-                <Store className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Dành cho chủ cơ sở Pet Spa</span>
-              </span>
-              <h3 className="text-2xl sm:text-3xl font-black tracking-tight leading-tight">
-                Đưa tiệm Spa của bạn lên bản đồ Petosory Map
-              </h3>
-              <p className="text-xs sm:text-sm text-slate-300 leading-relaxed max-w-md">
-                Tự chấm tọa độ cơ sở trên bản đồ, tiếp nhận & duyệt lịch hẹn khách đặt theo thời gian thực ngay trên Owner Dashboard.
-              </p>
-            </div>
-            <div className="relative flex flex-wrap gap-3">
-              <Link
-                to="/owner-dashboard"
-                className="inline-flex items-center gap-2 px-5 py-3 rounded-2xl bg-orange-500 hover:bg-orange-600 text-white text-xs sm:text-sm font-extrabold shadow-md shadow-orange-500/20 transition-all cursor-pointer"
-              >
-                <MapPin className="w-4 h-4" aria-hidden="true" />
-                <span>Mở Owner Dashboard</span>
-                <ArrowRight className="w-4 h-4" aria-hidden="true" />
-              </Link>
+                <button
+                  type="button"
+                  onClick={() => setPopupDismissedId(activePopup.id)}
+                  className="px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-600 dark:text-slate-300 cursor-pointer"
+                >
+                  Để sau
+                </button>
+              </div>
             </div>
           </div>
         </div>
-      </section>
+      )}
     </div>
   );
 };

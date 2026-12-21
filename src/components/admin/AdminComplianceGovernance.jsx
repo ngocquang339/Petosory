@@ -14,6 +14,9 @@ import {
   Lock,
   Unlock,
   Send,
+  Radar,
+  FileSignature,
+  Headphones,
 } from 'lucide-react';
 import {
   complianceService,
@@ -23,6 +26,10 @@ import {
   TICKET_CATEGORIES,
 } from '../../services/complianceService';
 import { formatCurrency } from '../../utils/helpers';
+import AdminAntiFraudPanel from './AdminAntiFraudPanel';
+import AdminLegalConsentPanel from './AdminLegalConsentPanel';
+import AdminPlatformHelpdeskPanel from './AdminPlatformHelpdeskPanel';
+import { trustLegalHelpdeskService } from '../../services/trustLegalHelpdeskService';
 
 const priorityRank = (id) =>
   TICKET_PRIORITIES.find((p) => p.id === id)?.rank ?? 9;
@@ -39,7 +46,9 @@ export const AdminComplianceGovernance = ({
   onProductsChanged,
   onNotify,
 }) => {
-  const [subTab, setSubTab] = useState('health_rules'); // 'health_rules' | 'appeals_tickets' | 'market_trends'
+  const [subTab, setSubTab] = useState('health_rules'); // 'health_rules' | 'appeals_tickets' | 'market_trends' | 'antifraud' | 'legal' | 'helpdesk'
+  const [openFraudAlerts, setOpenFraudAlerts] = useState(0);
+  const [openHelpdeskTickets, setOpenHelpdeskTickets] = useState(0);
   const [compState, setCompState] = useState(() => complianceService.getStateSync());
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -91,6 +100,16 @@ export const AdminComplianceGovernance = ({
 
   useEffect(() => {
     loadState();
+    trustLegalHelpdeskService
+      .getFraudOverview()
+      .then((res) => setOpenFraudAlerts(Number(res?.summary?.openAlertsCount) || 0))
+      .catch(() => {});
+    trustLegalHelpdeskService
+      .getAdminHelpdeskOverview()
+      .then((res) =>
+        setOpenHelpdeskTickets((res?.metrics?.openCount || 0) + (res?.metrics?.inProgressCount || 0))
+      )
+      .catch(() => {});
     const onUpd = () => loadState();
     window.addEventListener('petosory:compliance-updated', onUpd);
     return () => window.removeEventListener('petosory:compliance-updated', onUpd);
@@ -302,6 +321,27 @@ export const AdminComplianceGovernance = ({
               icon: Flame,
               badge: marketTrends.length,
               badgeCls: 'bg-violet-600 text-white',
+            },
+            {
+              id: 'antifraud',
+              label: '4. Chống Gian lận (Anti-Fraud)',
+              icon: Radar,
+              badge: openFraudAlerts,
+              badgeCls: 'bg-rose-600 text-white',
+            },
+            {
+              id: 'legal',
+              label: '5. Điều khoản & Nhật ký Đồng ý',
+              icon: FileSignature,
+              badge: 0,
+              badgeCls: 'bg-indigo-600 text-white',
+            },
+            {
+              id: 'helpdesk',
+              label: '6. CSKH Cấp sàn (Helpdesk)',
+              icon: Headphones,
+              badge: openHelpdeskTickets,
+              badgeCls: 'bg-sky-600 text-white',
             },
           ].map((tab) => {
             const Icon = tab.icon;
@@ -993,6 +1033,25 @@ export const AdminComplianceGovernance = ({
             </div>
           </div>
         </div>
+      )}
+
+      {/* ==================== TAB 4: ANTI-FRAUD DETECTION ==================== */}
+      {subTab === 'antifraud' && (
+        <AdminAntiFraudPanel
+          onNotify={onNotify}
+          onOpenCountChange={(cnt) => setOpenFraudAlerts(cnt)}
+        />
+      )}
+
+      {/* ==================== TAB 5: LEGAL & CONSENT LOG ==================== */}
+      {subTab === 'legal' && <AdminLegalConsentPanel onNotify={onNotify} />}
+
+      {/* ==================== TAB 6: PLATFORM CUSTOMER HELPDESK ==================== */}
+      {subTab === 'helpdesk' && (
+        <AdminPlatformHelpdeskPanel
+          onNotify={onNotify}
+          onOpenCountChange={(cnt) => setOpenHelpdeskTickets(cnt)}
+        />
       )}
     </div>
   );

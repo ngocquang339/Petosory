@@ -17,12 +17,14 @@ import {
   Trash2,
   Save,
   Megaphone,
+  PawPrint,
 } from 'lucide-react';
 import {
   crmService,
   CRM_SEGMENTS,
   REVIEW_REPORT_REASONS,
 } from '../../services/crmService';
+import { spaPetCrmService } from '../../services/spaPetCrmService';
 import { formatCurrency } from '../../utils/helpers';
 import Button from '../common/Button';
 
@@ -33,6 +35,7 @@ export const ShopCrmPanel = ({
 }) => {
   const [subTab, setSubTab] = useState('chat'); // 'chat' | 'automation' | 'reviews_qa' | 'broadcast'
   const [crmState, setCrmState] = useState(() => crmService.getStateSync());
+  const [sharedPassports, setSharedPassports] = useState([]);
   const [toast, setToast] = useState(null);
   const [busy, setBusy] = useState(false);
 
@@ -67,7 +70,11 @@ export const ShopCrmPanel = ({
   };
 
   const refreshCrm = useCallback(async () => {
-    const data = await crmService.getState();
+    const [data, petCrmData] = await Promise.all([
+      crmService.getState(),
+      spaPetCrmService.getState().catch(() => null),
+    ]);
+    if (petCrmData?.passports) setSharedPassports(petCrmData.passports);
     if (data) {
       setCrmState(data);
       const mySet = (data.chatSettings || []).find((s) => s.shopId === shopId) || data.chatSettings?.[0];
@@ -287,6 +294,7 @@ export const ShopCrmPanel = ({
           { id: 'automation', label: '2. Auto-reply & Bộ FAQ', icon: Bot, badge: settingsDraft?.faqItems?.length || 0 },
           { id: 'reviews_qa', label: '3. Đánh giá & Hỏi đáp (Q&A)', icon: Star, badge: unansweredQaCount },
           { id: 'broadcast', label: '4. CRM Tệp Khách & Broadcast', icon: Users, badge: shopCustomers.length },
+          { id: 'pet_passports', label: '5. Hộ chiếu Pet chia sẻ (Tư vấn hạt)', icon: PawPrint, badge: sharedPassports.length },
         ].map((t) => {
           const Icon = t.icon;
           const active = subTab === t.id;
@@ -873,6 +881,102 @@ export const ShopCrmPanel = ({
               )}
             </div>
           </div>
+        </div>
+      )}
+
+      {/* ==================== SUB-TAB 5: SHARED PET PASSPORTS (CONSENTED BY CUSTOMER) ==================== */}
+      {subTab === 'pet_passports' && (
+        <div
+          data-testid="shop-shared-passports-panel"
+          className="bg-white dark:bg-slate-800 rounded-2xl border border-slate-100 dark:border-slate-700 p-5 space-y-4 shadow-xs text-xs"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100 dark:border-slate-700">
+            <div>
+              <h3 className="text-sm font-black text-slate-900 dark:text-white flex items-center gap-2">
+                <PawPrint className="w-4 h-4 text-orange-500" />
+                Hộ chiếu Thú cưng được Khách đồng ý chia sẻ ({sharedPassports.length})
+              </h3>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                Dựa trên giống, cân nặng và dị ứng từ Hộ chiếu dùng chung để tư vấn đúng loại hạt, sữa tắm &amp; phụ kiện. Hệ thống chỉ hiển thị bé có khách bật đồng ý chia sẻ và tự che SĐT bảo mật.
+              </p>
+            </div>
+            <span className="px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-700 text-[10.5px] font-black inline-flex items-center gap-1">
+              <ShieldCheck className="w-3.5 h-3.5" />
+              Consent-Only &amp; PII Masked
+            </span>
+          </div>
+
+          {sharedPassports.length === 0 ? (
+            <p className="text-slate-400 py-8 text-center">
+              Chưa có khách hàng nào bật chia sẻ Hộ chiếu thú cưng cho Shop.
+            </p>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {sharedPassports.map((pp) => {
+                const matchedProducts = products
+                  .filter((p) => {
+                    const txt = `${p.name || ''} ${p.category || ''} ${p.petSpecies || ''}`.toLowerCase();
+                    return pp.species === 'cat'
+                      ? /mèo|cat|cát/.test(txt)
+                      : /chó|dog|puppy|poodle|hạt/.test(txt);
+                  })
+                  .slice(0, 2);
+                return (
+                  <div
+                    key={pp.id}
+                    data-testid={`shop-passport-card-${pp.id}`}
+                    className="p-4 rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/50 space-y-2.5"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <p className="font-black text-sm text-slate-900 dark:text-white">
+                          {pp.species === 'cat' ? '🐱' : '🐶'} Bé {pp.petName} — {pp.breed} ({pp.weightKg} kg)
+                        </p>
+                        <p className="text-[11px] text-slate-500">
+                          Chủ: <strong>{pp.ownerName}</strong> • SĐT:{' '}
+                          <span className="font-mono">{pp.ownerPhone}</span> (🔒 Đã ẩn PII)
+                        </p>
+                      </div>
+                      <span className="px-2 py-0.5 rounded-full bg-orange-100 text-orange-700 text-[10px] font-black">
+                        {pp.species === 'cat' ? 'Mèo' : 'Chó'}
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap gap-1.5 text-[10.5px]">
+                      {(pp.allergies || []).map((al, i) => (
+                        <span key={i} className="px-2 py-0.5 rounded-full bg-rose-100 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 font-bold">
+                          ⚠ {al}
+                        </span>
+                      ))}
+                      {(pp.temperamentTraits || []).slice(0, 2).map((tr, i) => (
+                        <span key={`t-${i}`} className="px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 font-bold">
+                          {tr}
+                        </span>
+                      ))}
+                    </div>
+
+                    <div className="p-2.5 rounded-xl bg-white dark:bg-slate-800 border border-emerald-200 dark:border-emerald-800/60 space-y-1">
+                      <p className="text-[10.5px] font-black text-emerald-700 dark:text-emerald-300">
+                        Gợi ý sản phẩm phù hợp để tư vấn cho bé {pp.petName}:
+                      </p>
+                      {matchedProducts.length > 0 ? (
+                        matchedProducts.map((mp) => (
+                          <p key={mp.id} className="text-[11px] text-slate-700 dark:text-slate-200 flex items-center justify-between gap-2">
+                            <span className="truncate">• {mp.name}</span>
+                            <strong className="text-orange-600 shrink-0">{formatCurrency(mp.price || 0)}</strong>
+                          </p>
+                        ))
+                      ) : (
+                        <p className="text-[11px] text-slate-500">
+                          • Ưu tiên chọn hạt {pp.allergies?.some((a) => /ngũ cốc|grain/i.test(a)) ? 'không ngũ cốc (Grain-free)' : 'phù hợp cân nặng ' + pp.weightKg + 'kg'}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
     </div>

@@ -118,6 +118,7 @@ const OPTIONAL_ORDER_COLUMNS = [
   'refund_info',
   'return_info',
   'admin_note',
+  'delivered_at',
 ];
 
 const upsertOrderToCloud = async (order) => {
@@ -299,7 +300,7 @@ export const orderService = {
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('petosory:products-updated'));
     }
-    await upsertOrderToCloud(createdOrder);
+    // Authoritative checkoutServer.mjs already persists createdOrder to Supabase cleanly (with schema-awareness & sandbox isolation)
     return createdOrder;
   },
 

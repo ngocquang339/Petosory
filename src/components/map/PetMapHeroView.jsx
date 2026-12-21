@@ -26,7 +26,9 @@ import Map from './Map';
 import DirectionsPanel from './DirectionsPanel';
 import BookingModal from '../spa/BookingModal';
 import SpaDetailModal from '../spa/SpaDetailModal';
+import SpaHygieneCompareModal from '../spa/SpaHygieneCompareModal';
 import { INITIAL_SPAS } from '../../utils/constants';
+import { executiveBiService } from '../../services/executiveBiService';
 import { calculateDistanceNum } from '../../utils/helpers';
 import {
   isVetLocation,
@@ -47,6 +49,8 @@ import {
   speakVietnameseNav,
 } from '../../utils/routing';
 import { spaService, fetchLiveOsmHanoiPlaces } from '../../services/spaService';
+import { spaGrowthService, formatDaysVi } from '../../services/spaGrowthService';
+import { spaSafetyHealthService } from '../../services/spaSafetyHealthService';
 
 const DISTRICT_COORDINATES = {
   'Đống Đa, Hà Nội': { lat: 21.0182, lng: 105.8245 },
@@ -117,7 +121,11 @@ export const PetMapHeroView = ({ embedded = false }) => {
   const [spas, setSpas] = useState(initialHanoiSpas);
   const [selectedSpa, setSelectedSpa] = useState(initialHanoiSpas[0]);
   const [bookingSpa, setBookingSpa] = useState(null);
+  const [growthState, setGrowthState] = useState(() => spaGrowthService.getStateSync());
+  const [safetyState, setSafetyState] = useState(() => spaSafetyHealthService.getStateSync());
   const [detailSpa, setDetailSpa] = useState(null);
+  const [compareModalOpen, setCompareModalOpen] = useState(false);
+  const [compareInitialBranchId, setCompareInitialBranchId] = useState(null);
 
   // Out-of-Hanoi warning state when GPS or search falls outside Hà Nội
   const [outOfHanoiAlert, setOutOfHanoiAlert] = useState(null);
@@ -417,11 +425,10 @@ export const PetMapHeroView = ({ embedded = false }) => {
         title: provinceLabel
           ? `Bạn đang ở ${provinceLabel} (ngoài phạm vi Hà Nội)`
           : 'Vị trí của bạn hiện nằm ngoài khu vực Hà Nội',
-        detail: `Hệ thống ghi nhận vị trí của bạn tại ${
-          provinceLabel ? `${provinceLabel} ` : ''
-        }[${lat.toFixed(4)}, ${lng.toFixed(
-          4
-        )}]. Hiện tại Petosory chỉ đang hoạt động và hỗ trợ định vị Pet Spa & Thú y trong phạm vi thành phố Hà Nội.`,
+        detail: `Hệ thống ghi nhận vị trí của bạn tại ${provinceLabel ? `${provinceLabel} ` : ''
+          }[${lat.toFixed(4)}, ${lng.toFixed(
+            4
+          )}]. Hiện tại Petosory chỉ đang hoạt động và hỗ trợ định vị Pet Spa & Thú y trong phạm vi thành phố Hà Nội.`,
       });
       setUserCoords(HANOI_DEFAULT_COORDS);
       setMapTargetCoords([HANOI_DEFAULT_COORDS.lat, HANOI_DEFAULT_COORDS.lng]);
@@ -554,9 +561,8 @@ export const PetMapHeroView = ({ embedded = false }) => {
       showNotice(
         {
           type: 'success',
-          message: `Đang di chuyển qua ${point.label} — tự động lọc Spa & Thú y trong bán kính ${
-            activeRadius < 1 ? `${Math.round(activeRadius * 1000)}m` : `${activeRadius}km`
-          }!`,
+          message: `Đang di chuyển qua ${point.label} — tự động lọc Spa & Thú y trong bán kính ${activeRadius < 1 ? `${Math.round(activeRadius * 1000)}m` : `${activeRadius}km`
+            }!`,
         },
         2100
       );
@@ -625,6 +631,20 @@ export const PetMapHeroView = ({ embedded = false }) => {
   const handleSearchAddress = async (queryText) => {
     const query = (queryText || searchQuery).trim();
     if (!query) return;
+
+    const matchingSpaCount = spas.filter(
+      (spa) =>
+        spa.name.toLowerCase().includes(query.toLowerCase()) ||
+        spa.address.toLowerCase().includes(query.toLowerCase()) ||
+        spa.services?.some((s) => s.name.toLowerCase().includes(query.toLowerCase()))
+    ).length;
+    executiveBiService.trackEvent({
+      eventType: 'SEARCH',
+      channel: 'SPA',
+      district: selectedDistrict || 'Đống Đa',
+      searchQuery: query,
+      resultCount: matchingSpaCount,
+    });
 
     stopRealtimeTracking();
     stopSimulation();
@@ -871,8 +891,8 @@ export const PetMapHeroView = ({ embedded = false }) => {
       const parsedRoutes = result?.routes?.length
         ? result.routes
         : result?.primary
-        ? [result.primary]
-        : [];
+          ? [result.primary]
+          : [];
       const newPrimary = parsedRoutes[0];
       // Only apply if still actively navigating in live GPS mode
       if (newPrimary && navWatchStopRef.current) {
@@ -882,8 +902,8 @@ export const PetMapHeroView = ({ embedded = false }) => {
         lastSpokenStepIdRef.current = null;
         const effectiveHeading =
           lastGpsSpeedRef.current != null &&
-          lastGpsSpeedRef.current >= 1.5 &&
-          Number.isFinite(originPos.heading)
+            lastGpsSpeedRef.current >= 1.5 &&
+            Number.isFinite(originPos.heading)
             ? originPos.heading
             : compassHeadingRef.current;
         applyNavigationPosition(originPos, newPrimary, effectiveHeading);
@@ -1029,8 +1049,8 @@ export const PetMapHeroView = ({ embedded = false }) => {
         err?.code === 'INSECURE_CONTEXT'
           ? 'Trình duyệt yêu cầu kết nối HTTPS (hoặc localhost) để đọc GPS & la bàn thật trên điện thoại — tạm chuyển sang chế độ Chạy thử lộ trình.'
           : err?.code === 1
-          ? 'Bạn chưa cấp quyền truy cập vị trí GPS — tạm chuyển sang chế độ Chạy thử lộ trình (bạn có thể bấm lại nút GPS thực tế sau khi cấp quyền).'
-          : 'Không nhận được tín hiệu GPS — đã chuyển sang chế độ Chạy thử lộ trình để bạn trải nghiệm.';
+            ? 'Bạn chưa cấp quyền truy cập vị trí GPS — tạm chuyển sang chế độ Chạy thử lộ trình (bạn có thể bấm lại nút GPS thực tế sau khi cấp quyền).'
+            : 'Không nhận được tín hiệu GPS — đã chuyển sang chế độ Chạy thử lộ trình để bạn trải nghiệm.';
       showNotice({ type: 'info', message: msg }, 5500);
       startNavigationEngine(activeNavRouteRef.current || route, true);
     });
@@ -1045,7 +1065,7 @@ export const PetMapHeroView = ({ embedded = false }) => {
                 handleLiveGpsFix(pos);
               }
             })
-            .catch(() => {});
+            .catch(() => { });
         }
       };
       document.addEventListener('visibilitychange', handleVisibilityResume);
@@ -1068,7 +1088,7 @@ export const PetMapHeroView = ({ embedded = false }) => {
     lastSpokenStepIdRef.current = null;
 
     // Request iOS Safari compass permission directly inside the user click gesture (no-op on Android/Desktop)
-    requestCompassPermission().catch(() => {});
+    requestCompassPermission().catch(() => { });
 
     // Always prioritize real-time GPS first (auto-requests geolocation permission like Google Maps),
     // with automatic fallback to Demo Drive if HTTPS is missing, permission denied, or outside Hà Nội.
@@ -1079,7 +1099,7 @@ export const PetMapHeroView = ({ embedded = false }) => {
     if (!isNavigating || !routeData) return;
     const nextUseDemo = !navUseDemoDrive;
     if (!nextUseDemo) {
-      requestCompassPermission().catch(() => {});
+      requestCompassPermission().catch(() => { });
     }
     startNavigationEngine(activeNavRouteRef.current || routeData, nextUseDemo);
   };
@@ -1114,8 +1134,8 @@ export const PetMapHeroView = ({ embedded = false }) => {
       const parsedRoutes = result?.routes?.length
         ? result.routes
         : result?.primary
-        ? [result.primary]
-        : [];
+          ? [result.primary]
+          : [];
       setRoutesList(parsedRoutes);
       setSelectedRouteIndex(0);
     } catch (err) {
@@ -1300,13 +1320,26 @@ export const PetMapHeroView = ({ embedded = false }) => {
       return true;
     });
 
-    // FL04: Sort by distance or rating
-    if (sortBy === 'rating') {
-      return [...list].sort(
-        (a, b) => Number(b.rating || 0) - Number(a.rating || 0) || (a.distanceNum || 0) - (b.distanceNum || 0)
-      );
-    }
-    return [...list].sort((a, b) => (a.distanceNum || 0) - (b.distanceNum || 0));
+    // FL04: Sort by distance or rating, prioritizing active Hyper-local Sponsored Ads within radius!
+    const adRankBySpa = Object.create(null);
+    (growthState?.rankedAds || []).forEach((ad, idx) => {
+      if (adRankBySpa[ad.spaId] === undefined) adRankBySpa[ad.spaId] = { ad, rankIdx: idx };
+    });
+    const baseSorted =
+      sortBy === 'rating'
+        ? [...list].sort(
+          (a, b) => Number(b.rating || 0) - Number(a.rating || 0) || (a.distanceNum || 0) - (b.distanceNum || 0)
+        )
+        : [...list].sort((a, b) => (a.distanceNum || 0) - (b.distanceNum || 0));
+
+    return baseSorted.sort((a, b) => {
+      const ra = adRankBySpa[a.id];
+      const rb = adRankBySpa[b.id];
+      if (ra && !rb) return -1;
+      if (!ra && rb) return 1;
+      if (ra && rb) return ra.rankIdx - rb.rankIdx;
+      return 0;
+    });
   }, [
     spasWithDistance,
     selectedRadius,
@@ -1317,7 +1350,30 @@ export const PetMapHeroView = ({ embedded = false }) => {
     minRating,
     searchQuery,
     sortBy,
+    growthState,
   ]);
+
+  useEffect(() => {
+    let active = true;
+    const syncGrowth = () => {
+      Promise.all([
+        spaGrowthService.getState({ lat: userCoords?.lat, lng: userCoords?.lng }).catch(() => null),
+        spaSafetyHealthService.getState('real-pethealth-tqd').catch(() => null),
+      ]).then(([gData, sData]) => {
+        if (!active) return;
+        if (gData) setGrowthState(gData);
+        if (sData) setSafetyState(sData);
+      });
+    };
+    syncGrowth();
+    window.addEventListener('petosory:spa-growth-updated', syncGrowth);
+    window.addEventListener('petosory:spa-safety-updated', syncGrowth);
+    return () => {
+      active = false;
+      window.removeEventListener('petosory:spa-growth-updated', syncGrowth);
+      window.removeEventListener('petosory:spa-safety-updated', syncGrowth);
+    };
+  }, [userCoords?.lat, userCoords?.lng]);
 
   const handleRefreshArea = () => {
     setMapTargetCoords([userCoords.lat, userCoords.lng]);
@@ -1326,9 +1382,8 @@ export const PetMapHeroView = ({ embedded = false }) => {
     showNotice(
       {
         type: 'info',
-        message: `Tìm thấy ${filteredSpas.length} cơ sở Spa & Thú y trong phạm vi ${
-          selectedRadius < 1 ? `${Math.round(selectedRadius * 1000)}m` : `${selectedRadius}km`
-        }.`,
+        message: `Tìm thấy ${filteredSpas.length} cơ sở Spa & Thú y trong phạm vi ${selectedRadius < 1 ? `${Math.round(selectedRadius * 1000)}m` : `${selectedRadius}km`
+          }.`,
       },
       3000
     );
@@ -1336,11 +1391,10 @@ export const PetMapHeroView = ({ embedded = false }) => {
 
   return (
     <div
-      className={`relative z-10 isolate w-full flex flex-col md:flex-row bg-slate-50 dark:bg-[#0b1320] text-slate-800 dark:text-slate-100 overflow-hidden font-sans transition-colors duration-200 ${
-        embedded
+      className={`relative z-10 isolate w-full flex flex-col md:flex-row bg-slate-50 dark:bg-[#0b1320] text-slate-800 dark:text-slate-100 overflow-hidden font-sans transition-colors duration-200 ${embedded
           ? 'h-[580px] sm:h-[640px] md:h-[660px] lg:h-[700px] rounded-3xl'
           : 'h-[calc(100vh-148px)] md:h-[calc(100vh-108px)] min-h-[540px] md:min-h-[620px] max-h-[920px]'
-      }`}
+        }`}
     >
       {/* MOBILE VIEW SWITCHER (Bản đồ / Danh sách) */}
       <div className="md:hidden shrink-0 p-2.5 bg-white dark:bg-[#0d1526] border-b border-slate-200 dark:border-slate-800 flex items-center gap-2">
@@ -1348,11 +1402,10 @@ export const PetMapHeroView = ({ embedded = false }) => {
           <button
             type="button"
             onClick={() => setMobileView('map')}
-            className={`py-2 px-3 rounded-xl text-xs font-extrabold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
-              mobileView === 'map'
+            className={`py-2 px-3 rounded-xl text-xs font-extrabold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${mobileView === 'map'
                 ? 'bg-orange-500 text-white shadow-sm shadow-orange-500/25'
                 : 'text-slate-600 dark:text-slate-300'
-            }`}
+              }`}
           >
             <MapIcon className="w-3.5 h-3.5" />
             <span>Bản đồ</span>
@@ -1360,11 +1413,10 @@ export const PetMapHeroView = ({ embedded = false }) => {
           <button
             type="button"
             onClick={() => setMobileView('list')}
-            className={`py-2 px-3 rounded-xl text-xs font-extrabold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
-              mobileView === 'list'
+            className={`py-2 px-3 rounded-xl text-xs font-extrabold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${mobileView === 'list'
                 ? 'bg-orange-500 text-white shadow-sm shadow-orange-500/25'
                 : 'text-slate-600 dark:text-slate-300'
-            }`}
+              }`}
           >
             {directionsTarget ? (
               <>
@@ -1383,9 +1435,8 @@ export const PetMapHeroView = ({ embedded = false }) => {
 
       {/* LEFT PANEL (Shows DirectionsPanel when navigating, otherwise Search & Spa List) */}
       <div
-        className={`w-full md:w-[420px] lg:w-[460px] flex-1 md:flex-none md:h-full flex-col bg-white dark:bg-[#0d1526] md:border-r border-slate-200 dark:border-slate-800 z-10 shrink-0 transition-colors duration-200 min-h-0 ${
-          mobileView === 'list' ? 'flex' : 'hidden md:flex'
-        }`}
+        className={`w-full md:w-[420px] lg:w-[460px] flex-1 md:flex-none md:h-full flex-col bg-white dark:bg-[#0d1526] md:border-r border-slate-200 dark:border-slate-800 z-10 shrink-0 transition-colors duration-200 min-h-0 ${mobileView === 'list' ? 'flex' : 'hidden md:flex'
+          }`}
       >
         {directionsTarget ? (
           <DirectionsPanel
@@ -1394,8 +1445,8 @@ export const PetMapHeroView = ({ embedded = false }) => {
               isLiveTracking
                 ? 'Vị trí GPS thực tế của bạn (Hà Nội)'
                 : isSimulatingMove
-                ? 'Vị trí đang mô phỏng (Hà Nội)'
-                : `${selectedDistrict} (Điểm xuất phát)`
+                  ? 'Vị trí đang mô phỏng (Hà Nội)'
+                  : `${selectedDistrict} (Điểm xuất phát)`
             }
             destination={directionsTarget}
             travelMode={travelMode}
@@ -1419,515 +1470,567 @@ export const PetMapHeroView = ({ embedded = false }) => {
           />
         ) : (
           <>
-        {/* Top Header */}
-        <div className="p-4 sm:p-5 border-b border-slate-200 dark:border-slate-800 space-y-3 shrink-0 bg-white/95 dark:bg-[#0d1526]/95 backdrop-blur-md">
-          {/* Brand Tagline Badge */}
-          {!embedded && (
-            <div>
-              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-orange-100 dark:bg-orange-950/60 text-orange-600 dark:text-orange-400 text-xs font-bold tracking-wide shadow-xs">
-                <Sparkles className="w-3.5 h-3.5 text-orange-500 shrink-0" aria-hidden="true" />
-                <span>PETOSORY — Nền tảng chăm sóc thú cưng One For All</span>
-              </div>
-            </div>
-          )}
+            {/* Top Header */}
+            <div className="p-4 sm:p-5 border-b border-slate-200 dark:border-slate-800 space-y-3 shrink-0 bg-white/95 dark:bg-[#0d1526]/95 backdrop-blur-md">
+              {/* Brand Tagline Badge */}
+              {!embedded && (
+                <div>
+                  <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-orange-100 dark:bg-orange-950/60 text-orange-600 dark:text-orange-400 text-xs font-bold tracking-wide shadow-xs">
+                    <Sparkles className="w-3.5 h-3.5 text-orange-500 shrink-0" aria-hidden="true" />
+                    <span>PETOSORY — Nền tảng chăm sóc thú cưng One For All</span>
+                  </div>
+                </div>
+              )}
 
-          {/* Title */}
-          <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-xl bg-orange-500/15 text-orange-600 dark:text-orange-400 flex items-center justify-center shrink-0">
-              <MapPin className="w-4 h-4" aria-hidden="true" />
-            </div>
-            {embedded ? (
-              <h3 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white tracking-tight">
-                Tìm kiếm Spa & Grooming quanh bạn
-              </h3>
-            ) : (
-              <h1 className="text-base sm:text-lg font-black text-slate-900 dark:text-white tracking-wide uppercase">
-                TÌM PET SPA & GROOMING GẦN BẠN NHẤT
-              </h1>
-            )}
-          </div>
-
-          {/* Dedicated Exact Spa & Address Search Bar */}
-          <div ref={searchContainerRef} className="relative">
-            <form onSubmit={handleSearchSubmit} className="relative flex items-center gap-1.5">
-              <div className="relative flex-1 flex items-center">
-                <Search className="w-4 h-4 text-slate-400 dark:text-slate-500 absolute left-3 pointer-events-none" />
-                <input
-                  type="text"
-                  data-testid="map-search-input"
-                  value={searchQuery}
-                  onChange={(e) => {
-                    setSearchQuery(e.target.value);
-                    setIsSearchOpen(true);
-                  }}
-                  onFocus={() => setIsSearchOpen(true)}
-                  placeholder="Tìm tên tiệm, dịch vụ (tắm vệ sinh, tiêm phòng, cạo lông)..."
-                  className="w-full bg-slate-100 hover:bg-slate-200/80 focus:bg-white dark:bg-[#162136] dark:hover:bg-[#1a2742] dark:focus:bg-[#111927] text-slate-900 dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-500 text-xs font-medium py-2.5 pl-9 pr-8 rounded-xl border border-slate-300 dark:border-slate-700/60 focus:outline-none focus:border-orange-500 focus:ring-1 focus:ring-orange-500 transition-all shadow-xs"
-                />
-                {searchQuery && (
-                  <button
-                    type="button"
-                    onClick={handleClearSearch}
-                    className="absolute right-2.5 p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded-full hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors cursor-pointer"
-                    title="Xóa từ khóa"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                )}
-              </div>
-              <button
-                type="submit"
-                disabled={isSearchingAddress}
-                className="px-3.5 py-2.5 bg-orange-500 hover:bg-orange-600 active:scale-95 text-white rounded-xl text-xs font-bold shadow-md shadow-orange-500/20 transition-all flex items-center gap-1.5 shrink-0 disabled:opacity-75 disabled:cursor-wait cursor-pointer"
-                title="Tìm kiếm"
-              >
-                {isSearchingAddress ? (
-                  <>
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    <span>Tìm...</span>
-                  </>
+              {/* Title */}
+              <div className="flex items-center gap-2">
+                <div className="w-8 h-8 rounded-xl bg-orange-500/15 text-orange-600 dark:text-orange-400 flex items-center justify-center shrink-0">
+                  <MapPin className="w-4 h-4" aria-hidden="true" />
+                </div>
+                {embedded ? (
+                  <h3 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white tracking-tight">
+                    Tìm kiếm Spa & Grooming quanh bạn
+                  </h3>
                 ) : (
-                  <span>Tìm</span>
+                  <h1 className="text-base sm:text-lg font-black text-slate-900 dark:text-white tracking-wide uppercase">
+                    TÌM PET SPA & GROOMING GẦN BẠN NHẤT
+                  </h1>
                 )}
-              </button>
-            </form>
+              </div>
 
-            {/* Autocomplete Suggestions Dropdown */}
-            {isSearchOpen && searchQuery.trim().length > 0 && (
-              <div className="absolute top-full left-0 right-0 mt-1.5 bg-white dark:bg-[#111928] rounded-xl border border-slate-200 dark:border-slate-700 shadow-2xl z-50 overflow-hidden max-h-72 overflow-y-auto animate-scale-up">
-                {/* Matched Spas */}
-                {matchedSpas.length > 0 && (
-                  <div className="p-1">
-                    <div className="px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
-                      Gợi ý tiệm Spa ({matchedSpas.length})
-                    </div>
-                    {matchedSpas.map((spa) => (
+              {/* Dedicated Exact Spa & Address Search Bar */}
+              <div ref={searchContainerRef} className="relative">
+                <form onSubmit={handleSearchSubmit} className="relative flex items-center gap-1.5">
+                  <div className="relative flex-1 flex items-center">
+                    <Search className="w-4 h-4 text-slate-400 dark:text-slate-500 absolute left-3 pointer-events-none" />
+                    <input
+                      type="text"
+                      data-testid="map-search-input"
+                      value={searchQuery}
+                      onChange={(e) => {
+                        setSearchQuery(e.target.value);
+                        setIsSearchOpen(true);
+                      }}
+                      onFocus={() => setIsSearchOpen(true)}
+                      placeholder="Tìm tên tiệm, dịch vụ (tắm vệ sinh, tiêm phòng, cạo lông)..."
+                      className="w-full bg-slate-100 hover:bg-slate-200/80 focus:bg-white dark:bg-[#162136] dark:hover:bg-[#1a2742] dark:focus:bg-[#111927] text-slate-900 dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-500 text-xs font-medium py-2.5 pl-9 pr-8 rounded-xl border border-slate-300 dark:border-slate-700/60 focus:outline-none focus:border-orange-500 focus:ring-1 focus:ring-orange-500 transition-all shadow-xs"
+                    />
+                    {searchQuery && (
                       <button
-                        key={spa.id}
                         type="button"
-                        onClick={() => handleSelectExactSpa(spa)}
-                        className="w-full text-left px-3 py-2 rounded-lg hover:bg-orange-50 dark:hover:bg-[#1c283f] flex items-center gap-2.5 transition-colors group cursor-pointer"
+                        onClick={handleClearSearch}
+                        className="absolute right-2.5 p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded-full hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors cursor-pointer"
+                        title="Xóa từ khóa"
                       >
-                        <div className="w-8 h-8 rounded-lg bg-orange-100 dark:bg-orange-950/60 text-orange-600 dark:text-orange-400 flex items-center justify-center font-bold text-xs shrink-0 group-hover:bg-orange-500 group-hover:text-white transition-colors">
-                          🐾
-                        </div>
-                        <div className="flex-1 min-w-0">
-                          <div className="flex items-center justify-between gap-1">
-                            <p className="text-xs font-bold text-slate-900 dark:text-white truncate group-hover:text-orange-600 dark:group-hover:text-orange-400">
-                              {spa.name}
-                            </p>
-                            {Number(spa.rating) > 0 ? (
-                              <span className="text-[10px] text-amber-500 font-bold shrink-0">
-                                ★ {spa.rating}
-                              </span>
-                            ) : (
-                              <span className="text-[10px] text-slate-400 shrink-0">Mới</span>
-                            )}
-                          </div>
-                          <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                            {spa.address}
-                          </p>
-                        </div>
+                        <X className="w-3.5 h-3.5" />
                       </button>
-                    ))}
+                    )}
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={isSearchingAddress}
+                    className="px-3.5 py-2.5 bg-orange-500 hover:bg-orange-600 active:scale-95 text-white rounded-xl text-xs font-bold shadow-md shadow-orange-500/20 transition-all flex items-center gap-1.5 shrink-0 disabled:opacity-75 disabled:cursor-wait cursor-pointer"
+                    title="Tìm kiếm"
+                  >
+                    {isSearchingAddress ? (
+                      <>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        <span>Tìm...</span>
+                      </>
+                    ) : (
+                      <span>Tìm</span>
+                    )}
+                  </button>
+                </form>
+
+                {/* Autocomplete Suggestions Dropdown */}
+                {isSearchOpen && searchQuery.trim().length > 0 && (
+                  <div className="absolute top-full left-0 right-0 mt-1.5 bg-white dark:bg-[#111928] rounded-xl border border-slate-200 dark:border-slate-700 shadow-2xl z-50 overflow-hidden max-h-72 overflow-y-auto animate-scale-up">
+                    {/* Matched Spas */}
+                    {matchedSpas.length > 0 && (
+                      <div className="p-1">
+                        <div className="px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                          Gợi ý tiệm Spa ({matchedSpas.length})
+                        </div>
+                        {matchedSpas.map((spa) => (
+                          <button
+                            key={spa.id}
+                            type="button"
+                            onClick={() => handleSelectExactSpa(spa)}
+                            className="w-full text-left px-3 py-2 rounded-lg hover:bg-orange-50 dark:hover:bg-[#1c283f] flex items-center gap-2.5 transition-colors group cursor-pointer"
+                          >
+                            <div className="w-8 h-8 rounded-lg bg-orange-100 dark:bg-orange-950/60 text-orange-600 dark:text-orange-400 flex items-center justify-center font-bold text-xs shrink-0 group-hover:bg-orange-500 group-hover:text-white transition-colors">
+                              🐾
+                            </div>
+                            <div className="flex-1 min-w-0">
+                              <div className="flex items-center justify-between gap-1">
+                                <p className="text-xs font-bold text-slate-900 dark:text-white truncate group-hover:text-orange-600 dark:group-hover:text-orange-400">
+                                  {spa.name}
+                                </p>
+                                {Number(spa.rating) > 0 ? (
+                                  <span className="text-[10px] text-amber-500 font-bold shrink-0">
+                                    ★ {spa.rating}
+                                  </span>
+                                ) : (
+                                  <span className="text-[10px] text-slate-400 shrink-0">Mới</span>
+                                )}
+                              </div>
+                              <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                                {spa.address}
+                              </p>
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    {/* Geocode Address Option */}
+                    <div className="border-t border-slate-100 dark:border-slate-800 p-1">
+                      <button
+                        type="button"
+                        onClick={() => handleSearchAddress(searchQuery)}
+                        className="w-full text-left px-3 py-2 rounded-lg hover:bg-slate-100 dark:hover:bg-[#1a2333] flex items-center gap-2 text-xs text-orange-600 dark:text-orange-400 font-semibold transition-colors cursor-pointer"
+                      >
+                        <MapPin className="w-4 h-4 shrink-0 text-orange-500" />
+                        <span className="truncate">
+                          Tìm vị trí: "<strong className="text-slate-900 dark:text-white">{searchQuery}</strong>" trên bản đồ
+                        </span>
+                      </button>
+                    </div>
                   </div>
                 )}
+              </div>
 
-                {/* Geocode Address Option */}
-                <div className="border-t border-slate-100 dark:border-slate-800 p-1">
-                  <button
-                    type="button"
-                    onClick={() => handleSearchAddress(searchQuery)}
-                    className="w-full text-left px-3 py-2 rounded-lg hover:bg-slate-100 dark:hover:bg-[#1a2333] flex items-center gap-2 text-xs text-orange-600 dark:text-orange-400 font-semibold transition-colors cursor-pointer"
+              {/* Three Filter Dropdowns */}
+              <div className="grid grid-cols-1 min-[380px]:grid-cols-3 gap-1.5 sm:gap-2 text-xs">
+                {/* Dropdown 1: Vị trí */}
+                <div className="relative">
+                  <select
+                    data-testid="district-select"
+                    value={selectedDistrict}
+                    onChange={(e) => handleDistrictChange(e.target.value)}
+                    className="w-full appearance-none bg-slate-100 hover:bg-slate-200/80 text-slate-800 border-slate-300 dark:bg-[#162136] dark:hover:bg-[#1a2742] dark:text-slate-200 dark:border-slate-700/60 text-[11px] font-semibold py-2 pl-2.5 pr-6 rounded-xl border focus:outline-none focus:border-orange-500 cursor-pointer truncate transition-colors"
                   >
-                    <MapPin className="w-4 h-4 shrink-0 text-orange-500" />
-                    <span className="truncate">
-                      Tìm vị trí: "<strong className="text-slate-900 dark:text-white">{searchQuery}</strong>" trên bản đồ
-                    </span>
-                  </button>
+                    <option value="Đống Đa, Hà Nội">Vị trí: Đống Đa, Hà Nội</option>
+                    <option value="Ba Đình, Hà Nội">Vị trí: Ba Đình, Hà Nội</option>
+                    <option value="Cầu Giấy, Hà Nội">Vị trí: Cầu Giấy, Hà Nội</option>
+                    <option value="Tây Hồ, Hà Nội">Vị trí: Tây Hồ, Hà Nội</option>
+                    <option value="Hai Bà Trưng, Hà Nội">Vị trí: Hai Bà Trưng, Hà Nội</option>
+                    <option value="Sóc Sơn, Hà Nội">Vị trí: Sóc Sơn, Hà Nội</option>
+                  </select>
+                  <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+                </div>
+
+                {/* Dropdown 2: Bán kính cho phép (FL01) */}
+                <div className="relative">
+                  <select
+                    data-testid="radius-select"
+                    value={selectedRadius}
+                    onChange={(e) => handleRadiusChange(Number(e.target.value))}
+                    className="w-full appearance-none bg-slate-100 hover:bg-slate-200/80 text-slate-800 border-slate-300 dark:bg-[#162136] dark:hover:bg-[#1a2742] dark:text-slate-200 dark:border-slate-700/60 text-[11px] font-semibold py-2 pl-2.5 pr-6 rounded-xl border focus:outline-none focus:border-orange-500 cursor-pointer truncate transition-colors"
+                  >
+                    <option value={0.65}>Phạm vi: 650m</option>
+                    <option value={1}>Phạm vi: 1km</option>
+                    <option value={2}>Phạm vi: 2km</option>
+                    <option value={3}>Phạm vi: 3km</option>
+                    <option value={5}>Phạm vi: 5km</option>
+                    <option value={10}>Phạm vi: 10km</option>
+                    <option value={20}>Phạm vi: 20km</option>
+                  </select>
+                  <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+                </div>
+
+                {/* Dropdown 3: Sắp xếp (FL04) */}
+                <div className="relative">
+                  <select
+                    data-testid="sort-select"
+                    value={sortBy}
+                    onChange={(e) => setSortBy(e.target.value)}
+                    className="w-full appearance-none bg-slate-100 hover:bg-slate-200/80 text-slate-800 border-slate-300 dark:bg-[#162136] dark:hover:bg-[#1a2742] dark:text-slate-200 dark:border-slate-700/60 text-[11px] font-semibold py-2 pl-2.5 pr-6 rounded-xl border focus:outline-none focus:border-orange-500 cursor-pointer truncate transition-colors"
+                  >
+                    <option value="distance">Sắp xếp: Gần nhất</option>
+                    <option value="rating">Sắp xếp: Đánh giá cao</option>
+                  </select>
+                  <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" />
                 </div>
               </div>
-            )}
-          </div>
 
-          {/* Three Filter Dropdowns */}
-          <div className="grid grid-cols-1 min-[380px]:grid-cols-3 gap-1.5 sm:gap-2 text-xs">
-            {/* Dropdown 1: Vị trí */}
-            <div className="relative">
-              <select
-                data-testid="district-select"
-                value={selectedDistrict}
-                onChange={(e) => handleDistrictChange(e.target.value)}
-                className="w-full appearance-none bg-slate-100 hover:bg-slate-200/80 text-slate-800 border-slate-300 dark:bg-[#162136] dark:hover:bg-[#1a2742] dark:text-slate-200 dark:border-slate-700/60 text-[11px] font-semibold py-2 pl-2.5 pr-6 rounded-xl border focus:outline-none focus:border-orange-500 cursor-pointer truncate transition-colors"
-              >
-                <option value="Đống Đa, Hà Nội">Vị trí: Đống Đa, Hà Nội</option>
-                <option value="Ba Đình, Hà Nội">Vị trí: Ba Đình, Hà Nội</option>
-                <option value="Cầu Giấy, Hà Nội">Vị trí: Cầu Giấy, Hà Nội</option>
-                <option value="Tây Hồ, Hà Nội">Vị trí: Tây Hồ, Hà Nội</option>
-                <option value="Hai Bà Trưng, Hà Nội">Vị trí: Hai Bà Trưng, Hà Nội</option>
-                <option value="Sóc Sơn, Hà Nội">Vị trí: Sóc Sơn, Hà Nội</option>
-              </select>
-              <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" />
-            </div>
+              {/* Quick Category Pills: All / Pet Spa / Vet Clinics (FL02) */}
+              <div className="flex items-center gap-1.5 pt-0.5">
+                <button
+                  type="button"
+                  data-testid="filter-type-all"
+                  onClick={() => setTypeFilter('all')}
+                  className={`flex-1 py-1.5 px-2 rounded-xl text-[11px] font-bold transition-all cursor-pointer border ${typeFilter === 'all'
+                      ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 border-slate-900 dark:border-white shadow-xs'
+                      : 'bg-slate-100/80 dark:bg-[#162136] text-slate-600 dark:text-slate-300 border-transparent hover:border-slate-300 dark:hover:border-slate-700'
+                    }`}
+                >
+                  Tất cả ({countsInRadius.all})
+                </button>
+                <button
+                  type="button"
+                  data-testid="filter-type-spa"
+                  onClick={() => setTypeFilter('spa')}
+                  className={`flex-1 py-1.5 px-2 rounded-xl text-[11px] font-bold transition-all cursor-pointer border flex items-center justify-center gap-1 ${typeFilter === 'spa'
+                      ? 'bg-orange-500 text-white border-orange-500 shadow-xs shadow-orange-500/25'
+                      : 'bg-orange-50/70 dark:bg-orange-950/30 text-orange-700 dark:text-orange-300 border-orange-200/70 dark:border-orange-500/20 hover:border-orange-400'
+                    }`}
+                >
+                  <PawPrint className="w-3 h-3 shrink-0" />
+                  <span>Spa ({countsInRadius.spa})</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="filter-type-vet"
+                  onClick={() => setTypeFilter('vet')}
+                  className={`flex-1 py-1.5 px-2 rounded-xl text-[11px] font-bold transition-all cursor-pointer border flex items-center justify-center gap-1 ${typeFilter === 'vet'
+                      ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs shadow-emerald-600/25'
+                      : 'bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 border-emerald-200/70 dark:border-emerald-500/20 hover:border-emerald-400'
+                    }`}
+                >
+                  <Stethoscope className="w-3 h-3 shrink-0" />
+                  <span>Thú y ({countsInRadius.vet})</span>
+                </button>
+              </div>
 
-            {/* Dropdown 2: Bán kính cho phép (FL01) */}
-            <div className="relative">
-              <select
-                data-testid="radius-select"
-                value={selectedRadius}
-                onChange={(e) => handleRadiusChange(Number(e.target.value))}
-                className="w-full appearance-none bg-slate-100 hover:bg-slate-200/80 text-slate-800 border-slate-300 dark:bg-[#162136] dark:hover:bg-[#1a2742] dark:text-slate-200 dark:border-slate-700/60 text-[11px] font-semibold py-2 pl-2.5 pr-6 rounded-xl border focus:outline-none focus:border-orange-500 cursor-pointer truncate transition-colors"
-              >
-                <option value={0.65}>Phạm vi: 650m</option>
-                <option value={1}>Phạm vi: 1km</option>
-                <option value={2}>Phạm vi: 2km</option>
-                <option value={3}>Phạm vi: 3km</option>
-                <option value={5}>Phạm vi: 5km</option>
-                <option value={10}>Phạm vi: 10km</option>
-                <option value={20}>Phạm vi: 20km</option>
-              </select>
-              <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" />
-            </div>
-
-            {/* Dropdown 3: Sắp xếp (FL04) */}
-            <div className="relative">
-              <select
-                data-testid="sort-select"
-                value={sortBy}
-                onChange={(e) => setSortBy(e.target.value)}
-                className="w-full appearance-none bg-slate-100 hover:bg-slate-200/80 text-slate-800 border-slate-300 dark:bg-[#162136] dark:hover:bg-[#1a2742] dark:text-slate-200 dark:border-slate-700/60 text-[11px] font-semibold py-2 pl-2.5 pr-6 rounded-xl border focus:outline-none focus:border-orange-500 cursor-pointer truncate transition-colors"
-              >
-                <option value="distance">Sắp xếp: Gần nhất</option>
-                <option value="rating">Sắp xếp: Đánh giá cao</option>
-              </select>
-              <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" />
-            </div>
-          </div>
-
-          {/* Quick Category Pills: All / Pet Spa / Vet Clinics (FL02) */}
-          <div className="flex items-center gap-1.5 pt-0.5">
-            <button
-              type="button"
-              data-testid="filter-type-all"
-              onClick={() => setTypeFilter('all')}
-              className={`flex-1 py-1.5 px-2 rounded-xl text-[11px] font-bold transition-all cursor-pointer border ${
-                typeFilter === 'all'
-                  ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 border-slate-900 dark:border-white shadow-xs'
-                  : 'bg-slate-100/80 dark:bg-[#162136] text-slate-600 dark:text-slate-300 border-transparent hover:border-slate-300 dark:hover:border-slate-700'
-              }`}
-            >
-              Tất cả ({countsInRadius.all})
-            </button>
-            <button
-              type="button"
-              data-testid="filter-type-spa"
-              onClick={() => setTypeFilter('spa')}
-              className={`flex-1 py-1.5 px-2 rounded-xl text-[11px] font-bold transition-all cursor-pointer border flex items-center justify-center gap-1 ${
-                typeFilter === 'spa'
-                  ? 'bg-orange-500 text-white border-orange-500 shadow-xs shadow-orange-500/25'
-                  : 'bg-orange-50/70 dark:bg-orange-950/30 text-orange-700 dark:text-orange-300 border-orange-200/70 dark:border-orange-500/20 hover:border-orange-400'
-              }`}
-            >
-              <PawPrint className="w-3 h-3 shrink-0" />
-              <span>Spa ({countsInRadius.spa})</span>
-            </button>
-            <button
-              type="button"
-              data-testid="filter-type-vet"
-              onClick={() => setTypeFilter('vet')}
-              className={`flex-1 py-1.5 px-2 rounded-xl text-[11px] font-bold transition-all cursor-pointer border flex items-center justify-center gap-1 ${
-                typeFilter === 'vet'
-                  ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs shadow-emerald-600/25'
-                  : 'bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 border-emerald-200/70 dark:border-emerald-500/20 hover:border-emerald-400'
-              }`}
-            >
-              <Stethoscope className="w-3 h-3 shrink-0" />
-              <span>Thú y ({countsInRadius.vet})</span>
-            </button>
-          </div>
-
-          {/* Advanced Status & Rating Filter Chips (FL03 & FL05) */}
-          <div className="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              data-testid="filter-open-now"
-              onClick={() => setOpenOnly((prev) => !prev)}
-              className={`px-2.5 py-1 rounded-full text-[10.5px] font-bold border transition-all cursor-pointer ${
-                openOnly
-                  ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
-                  : 'bg-slate-100 dark:bg-[#162136] text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-emerald-400'
-              }`}
-            >
-              ● Đang mở cửa
-            </button>
-            <button
-              type="button"
-              data-testid="filter-slots-today"
-              onClick={() => setHasSlotsTodayOnly((prev) => !prev)}
-              className={`px-2.5 py-1 rounded-full text-[10.5px] font-bold border transition-all cursor-pointer ${
-                hasSlotsTodayOnly
-                  ? 'bg-sky-600 text-white border-sky-600 shadow-xs'
-                  : 'bg-slate-100 dark:bg-[#162136] text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-sky-400'
-              }`}
-            >
-              🕒 Có slot trống hôm nay
-            </button>
-            <button
-              type="button"
-              data-testid="filter-min-rating"
-              onClick={() => setMinRating((prev) => (prev >= 4.0 ? 0 : 4.0))}
-              className={`px-2.5 py-1 rounded-full text-[10.5px] font-bold border transition-all cursor-pointer ${
-                minRating >= 4.0
-                  ? 'bg-amber-500 text-white border-amber-500 shadow-xs'
-                  : 'bg-slate-100 dark:bg-[#162136] text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-amber-400'
-              }`}
-            >
-              ★ ≥ 4.0 sao
-            </button>
-            {hasActiveFilters && (
-              <button
-                type="button"
-                data-testid="reset-filters-btn"
-                onClick={handleResetFilters}
-                className="px-2.5 py-1 rounded-full text-[10.5px] font-bold text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 hover:bg-rose-100 transition-all cursor-pointer"
-              >
-                ✕ Xóa bộ lọc
-              </button>
-            )}
-          </div>
-        </div>
-
-        {/* List of Spa Cards (Scrollable) */}
-        <div className="flex-1 overflow-y-auto p-4 space-y-3 scrollbar-thin">
-          {filteredSpas.length === 0 ? (
-            <div
-              data-testid="map-empty-state"
-              className="text-center py-10 px-4 text-slate-500 dark:text-slate-400 text-xs space-y-3 bg-slate-50 dark:bg-[#111827]/60 rounded-2xl border border-slate-200 dark:border-slate-800"
-            >
-              <span className="text-3xl block">🔍</span>
-              <p className="font-bold text-slate-700 dark:text-slate-200">
-                Chưa có tiệm spa hoặc thú y nào trong phạm vi này
-              </p>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                {searchQuery.trim()
-                  ? `Không có cơ sở nào khớp "${searchQuery}" trong bán kính ${selectedRadius}km.`
-                  : `Thử mở rộng bán kính tìm kiếm hoặc chuyển sang khu vực trung tâm Hà Nội.`}
-              </p>
-              <div className="flex flex-col gap-2 pt-1">
+              {/* Advanced Status & Rating Filter Chips (FL03 & FL05) */}
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  data-testid="filter-open-now"
+                  onClick={() => setOpenOnly((prev) => !prev)}
+                  className={`px-2.5 py-1 rounded-full text-[10.5px] font-bold border transition-all cursor-pointer ${openOnly
+                      ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
+                      : 'bg-slate-100 dark:bg-[#162136] text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-emerald-400'
+                    }`}
+                >
+                  ● Đang mở cửa
+                </button>
+                <button
+                  type="button"
+                  data-testid="filter-slots-today"
+                  onClick={() => setHasSlotsTodayOnly((prev) => !prev)}
+                  className={`px-2.5 py-1 rounded-full text-[10.5px] font-bold border transition-all cursor-pointer ${hasSlotsTodayOnly
+                      ? 'bg-sky-600 text-white border-sky-600 shadow-xs'
+                      : 'bg-slate-100 dark:bg-[#162136] text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-sky-400'
+                    }`}
+                >
+                  🕒 Có slot trống hôm nay
+                </button>
+                <button
+                  type="button"
+                  data-testid="filter-min-rating"
+                  onClick={() => setMinRating((prev) => (prev >= 4.0 ? 0 : 4.0))}
+                  className={`px-2.5 py-1 rounded-full text-[10.5px] font-bold border transition-all cursor-pointer ${minRating >= 4.0
+                      ? 'bg-amber-500 text-white border-amber-500 shadow-xs'
+                      : 'bg-slate-100 dark:bg-[#162136] text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-amber-400'
+                    }`}
+                >
+                  ★ ≥ 4.0 sao
+                </button>
                 {hasActiveFilters && (
                   <button
                     type="button"
+                    data-testid="reset-filters-btn"
                     onClick={handleResetFilters}
-                    className="px-3.5 py-1.5 rounded-xl bg-orange-500 text-white hover:bg-orange-600 text-[11px] font-bold transition-all cursor-pointer shadow-xs"
+                    className="px-2.5 py-1 rounded-full text-[10.5px] font-bold text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 hover:bg-rose-100 transition-all cursor-pointer"
                   >
-                    Xóa bộ lọc hiện tại
+                    ✕ Xóa bộ lọc
                   </button>
                 )}
                 <button
                   type="button"
-                  data-testid="expand-radius-btn"
-                  onClick={() => handleRadiusChange(20)}
-                  className="px-3.5 py-1.5 rounded-xl bg-orange-500/10 hover:bg-orange-500/20 text-orange-600 dark:bg-orange-500/20 dark:hover:bg-orange-500/30 dark:text-orange-400 border border-orange-500/30 text-[11px] font-bold transition-all cursor-pointer"
-                >
-                  Mở rộng bán kính lên 20km
-                </button>
-                <button
-                  type="button"
-                  data-testid="switch-area-btn"
+                  data-testid="customer-open-hygiene-compare-btn"
                   onClick={() => {
-                    stopRealtimeTracking();
-                    stopSimulation();
-                    handleResetFilters();
-                    setUserCoords({ lat: 21.0182, lng: 105.8245 });
-                    setMapTargetCoords([21.0182, 105.8245]);
-                    setMapZoom(getZoomForRadius(3));
-                    setSelectedDistrict('Đống Đa, Hà Nội');
-                    setSelectedSpa(spas[0] || INITIAL_SPAS[0]);
+                    setCompareInitialBranchId(null);
+                    setCompareModalOpen(true);
                   }}
-                  className="px-3.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-300 border border-slate-300 dark:border-slate-700 text-[11px] font-medium transition-all cursor-pointer"
+                  className="px-2.5 py-1 rounded-full text-[10.5px] font-extrabold text-purple-700 dark:text-purple-200 bg-purple-100 dark:bg-purple-950/60 border border-purple-300 dark:border-purple-700 hover:bg-purple-200 dark:hover:bg-purple-900 transition-all cursor-pointer"
                 >
-                  Chuyển sang khu vực Đống Đa, Hà Nội
+                  ⚖ So sánh vệ sinh chi nhánh
                 </button>
               </div>
             </div>
-          ) : (
-            filteredSpas.map((spa) => {
-              const isSelected = selectedSpa?.id === spa.id;
-              const isVet = isVetLocation(spa);
-              const isOpenNow = spa.isOpen !== false && spa.acceptingBookings !== false;
 
-              return (
+            {/* List of Spa Cards (Scrollable) */}
+            <div className="flex-1 overflow-y-auto p-4 space-y-3 scrollbar-thin">
+              {filteredSpas.length === 0 ? (
                 <div
-                  key={spa.id}
-                  data-testid={`spa-card-${spa.id}`}
-                  data-spa-category={isVet ? 'vet' : 'spa'}
-                  data-spa-rating={spa.rating}
-                  data-spa-distance={spa.distanceNum?.toFixed(2) || '0'}
-                  onClick={() => handleSelectSpaCard(spa)}
-                  className={`relative p-3 rounded-2xl cursor-pointer transition-all duration-200 flex gap-3 ${
-                    isSelected
-                      ? isVet
-                        ? 'bg-emerald-50/90 dark:bg-[#112627] border-2 border-emerald-500 shadow-md dark:shadow-xl dark:shadow-emerald-950/30'
-                        : 'bg-orange-50/90 dark:bg-[#162136] border-2 border-orange-500 shadow-md dark:shadow-xl dark:shadow-orange-950/30'
-                      : 'bg-white hover:bg-slate-50 border border-slate-200 hover:border-slate-300 shadow-xs dark:bg-[#111928] dark:hover:bg-[#162136] dark:border-slate-800/80 dark:hover:border-slate-700'
-                  }`}
+                  data-testid="map-empty-state"
+                  className="text-center py-10 px-4 text-slate-500 dark:text-slate-400 text-xs space-y-3 bg-slate-50 dark:bg-[#111827]/60 rounded-2xl border border-slate-200 dark:border-slate-800"
                 >
-                  {/* Thumbnail Image */}
-                  <div className="w-24 sm:w-28 h-22 sm:h-24 rounded-xl overflow-hidden bg-slate-100 dark:bg-slate-800 shrink-0 relative">
-                    <img
-                      src={spa.image}
-                      alt={spa.name}
-                      className="w-full h-full object-cover"
-                    />
-                    <span
-                      className={`absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded-md text-[9px] font-extrabold uppercase tracking-wide text-white shadow-xs ${
-                        isVet ? 'bg-emerald-600/95' : 'bg-orange-500/95'
-                      }`}
+                  <span className="text-3xl block">🔍</span>
+                  <p className="font-bold text-slate-700 dark:text-slate-200">
+                    Chưa có tiệm spa hoặc thú y nào trong phạm vi này
+                  </p>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    {searchQuery.trim()
+                      ? `Không có cơ sở nào khớp "${searchQuery}" trong bán kính ${selectedRadius}km.`
+                      : `Thử mở rộng bán kính tìm kiếm hoặc chuyển sang khu vực trung tâm Hà Nội.`}
+                  </p>
+                  <div className="flex flex-col gap-2 pt-1">
+                    {hasActiveFilters && (
+                      <button
+                        type="button"
+                        onClick={handleResetFilters}
+                        className="px-3.5 py-1.5 rounded-xl bg-orange-500 text-white hover:bg-orange-600 text-[11px] font-bold transition-all cursor-pointer shadow-xs"
+                      >
+                        Xóa bộ lọc hiện tại
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      data-testid="expand-radius-btn"
+                      onClick={() => handleRadiusChange(20)}
+                      className="px-3.5 py-1.5 rounded-xl bg-orange-500/10 hover:bg-orange-500/20 text-orange-600 dark:bg-orange-500/20 dark:hover:bg-orange-500/30 dark:text-orange-400 border border-orange-500/30 text-[11px] font-bold transition-all cursor-pointer"
                     >
-                      {isVet ? 'Thú y' : 'Spa'}
-                    </span>
-                  </div>
-
-                  {/* Info Column */}
-                  <div className="flex-1 min-w-0 flex flex-col justify-between">
-                    <div>
-                      {/* Name */}
-                      <h3
-                        className={`text-xs sm:text-sm font-bold truncate ${
-                          isSelected
-                            ? isVet
-                              ? 'text-emerald-950 dark:text-white'
-                              : 'text-orange-950 dark:text-white'
-                            : 'text-slate-900 dark:text-slate-200'
-                        }`}
-                      >
-                        {spa.name}
-                      </h3>
-
-                      {/* Distance & Rating */}
-                      <div className="flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-300 mt-0.5">
-                        <span className="font-semibold text-sky-600 dark:text-sky-400">
-                          {spa.distanceText || 'Cách 500m'}
-                        </span>
-                        {Number(spa.rating) > 0 ? (
-                          <div className="flex items-center gap-0.5 text-amber-500 dark:text-amber-400 font-bold">
-                            <span>★</span>
-                            <span>{spa.rating}</span>
-                          </div>
-                        ) : (
-                          <span className="text-[10.5px] text-slate-400 dark:text-slate-500">
-                            Chưa có đánh giá
-                          </span>
-                        )}
-                      </div>
-
-                      {/* Open status & Hours */}
-                      <p
-                        className={`text-[11px] font-medium mt-0.5 ${
-                          isOpenNow
-                            ? 'text-emerald-600 dark:text-emerald-400'
-                            : 'text-rose-500 dark:text-rose-400'
-                        }`}
-                      >
-                        {isOpenNow ? `Đang mở cửa • ${spa.openTime || '08:00 - 20:30'}` : 'Đang đóng cửa'}
-                        {isOpenNow && spa.hasSlotsToday === false ? ' • Hết slot hôm nay' : ''}
-                      </p>
-                    </div>
-
-                    {/* Tag line + Compact 3-button Action Row (Chi tiết / Chỉ đường / Đặt lịch) */}
-                    <div className="mt-2 space-y-1.5">
-                      {spa.tag && (
-                        <p className="text-[10px] text-rose-600 dark:text-rose-300 font-medium truncate">
-                          {spa.tag}
-                        </p>
-                      )}
-
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        <button
-                          type="button"
-                          data-testid={`detail-btn-${spa.id}`}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setDetailSpa(spa);
-                          }}
-                          title="Xem chi tiết cơ sở, ảnh, dịch vụ nổi bật và đánh giá khách hàng"
-                          className="px-2.5 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-[11px] font-bold transition-all active:scale-95 shrink-0 cursor-pointer inline-flex items-center gap-1 focus:outline-none focus:ring-2 focus:ring-orange-500"
-                        >
-                          <Info className="w-3 h-3 text-orange-500" />
-                          <span>Chi tiết</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleGetDirections(spa);
-                          }}
-                          title="Xem hướng dẫn chỉ đường tới cơ sở này"
-                          className="px-2.5 py-1.5 rounded-xl bg-sky-50 dark:bg-sky-500/15 hover:bg-sky-600 text-sky-700 dark:text-sky-300 hover:text-white border border-sky-200 dark:border-sky-500/30 text-[11px] font-bold transition-all active:scale-95 shrink-0 cursor-pointer inline-flex items-center gap-1"
-                        >
-                          <Route className="w-3 h-3" />
-                          <span>Chỉ đường</span>
-                        </button>
-                        <button
-                          type="button"
-                          data-testid={`book-btn-${spa.id}`}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setBookingSpa(spa);
-                          }}
-                          className={`px-3 py-1.5 rounded-xl text-white text-[11px] font-bold shadow-md transition-all hover:scale-105 active:scale-95 shrink-0 cursor-pointer ${
-                            isVet
-                              ? 'bg-emerald-600 hover:bg-emerald-700 shadow-emerald-600/25'
-                              : 'bg-orange-500 hover:bg-orange-600 shadow-orange-500/25'
-                          }`}
-                        >
-                          Đặt lịch
-                        </button>
-                      </div>
-                    </div>
+                      Mở rộng bán kính lên 20km
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="switch-area-btn"
+                      onClick={() => {
+                        stopRealtimeTracking();
+                        stopSimulation();
+                        handleResetFilters();
+                        setUserCoords({ lat: 21.0182, lng: 105.8245 });
+                        setMapTargetCoords([21.0182, 105.8245]);
+                        setMapZoom(getZoomForRadius(3));
+                        setSelectedDistrict('Đống Đa, Hà Nội');
+                        setSelectedSpa(spas[0] || INITIAL_SPAS[0]);
+                      }}
+                      className="px-3.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-300 border border-slate-300 dark:border-slate-700 text-[11px] font-medium transition-all cursor-pointer"
+                    >
+                      Chuyển sang khu vực Đống Đa, Hà Nội
+                    </button>
                   </div>
                 </div>
-              );
-            })
-          )}
-        </div>
+              ) : (
+                filteredSpas.map((spa) => {
+                  const isSelected = selectedSpa?.id === spa.id;
+                  const isVet = isVetLocation(spa);
+                  const isOpenNow = spa.isOpen !== false && spa.acceptingBookings !== false;
+                  const sponsoredAd = (growthState?.rankedAds || []).find((a) => a.spaId === spa.id) || null;
+                  const happyHour = (growthState?.happyHourDeals || []).find(
+                    (d) => d.isActive && (d.spaId === spa.id || d.spaId === 'ALL')
+                  ) || null;
+                  const badgeMeta = safetyState?.spaBadges?.[spa.id] || null;
+                  const safetyLock = safetyState?.lockedSpas?.[spa.id] || null;
 
-        {/* Bottom Banner on Left Panel */}
-        {showShopBanner && (
-          <div className="p-3 bg-white dark:bg-[#111928] border-t border-slate-200 dark:border-slate-800 shrink-0 transition-colors duration-200">
-            <div className="relative p-2.5 rounded-xl bg-orange-50/80 dark:bg-[#1a2333] border border-orange-200 dark:border-orange-500/30 flex items-center justify-between gap-2 text-xs">
-              <div className="flex items-center gap-2 min-w-0">
-                <span className="text-base shrink-0">🏪</span>
-                <p className="text-[11px] text-slate-700 dark:text-slate-300 leading-tight">
-                  <span className="text-orange-600 dark:text-orange-400 font-bold">🎁 Cần mua sắm cho Boss?</span>{' '}
-                  Ghé ngay Pet Shop online hàng chính hãng{' '}
-                  <Link
-                    to="/shop"
-                    className="text-orange-600 dark:text-orange-400 hover:text-orange-500 dark:hover:text-orange-300 font-bold underline"
-                  >
-                    [Xem shop →]
-                  </Link>
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowShopBanner(false)}
-                className="text-slate-400 hover:text-slate-700 dark:hover:text-white p-1 shrink-0 cursor-pointer"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
+                  return (
+                    <div
+                      key={spa.id}
+                      data-testid={`spa-card-${spa.id}`}
+                      data-spa-category={isVet ? 'vet' : 'spa'}
+                      data-spa-rating={spa.rating}
+                      data-spa-distance={spa.distanceNum?.toFixed(2) || '0'}
+                      onClick={() => {
+                        if (sponsoredAd) {
+                          spaGrowthService
+                            .trackAdClick(sponsoredAd.id, {
+                              lat: userCoords?.lat,
+                              lng: userCoords?.lng,
+                              distanceKm: spa.distanceNum,
+                            })
+                            .catch(() => { });
+                        }
+                        handleSelectSpaCard(spa);
+                      }}
+                      className={`relative p-3 rounded-2xl cursor-pointer transition-all duration-200 flex gap-3 ${isSelected
+                          ? isVet
+                            ? 'bg-emerald-50/90 dark:bg-[#112627] border-2 border-emerald-500 shadow-md dark:shadow-xl dark:shadow-emerald-950/30'
+                            : 'bg-orange-50/90 dark:bg-[#162136] border-2 border-orange-500 shadow-md dark:shadow-xl dark:shadow-orange-950/30'
+                          : 'bg-white hover:bg-slate-50 border border-slate-200 hover:border-slate-300 shadow-xs dark:bg-[#111928] dark:hover:bg-[#162136] dark:border-slate-800/80 dark:hover:border-slate-700'
+                        }`}
+                    >
+                      {/* Thumbnail Image */}
+                      <div className="w-24 sm:w-28 h-22 sm:h-24 rounded-xl overflow-hidden bg-slate-100 dark:bg-slate-800 shrink-0 relative">
+                        <img
+                          src={spa.image}
+                          alt={spa.name}
+                          className="w-full h-full object-cover"
+                        />
+                        <span
+                          className={`absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded-md text-[9px] font-extrabold uppercase tracking-wide text-white shadow-xs ${isVet ? 'bg-emerald-600/95' : 'bg-orange-500/95'
+                            }`}
+                        >
+                          {isVet ? 'Thú y' : 'Spa'}
+                        </span>
+                      </div>
+
+                      {/* Info Column */}
+                      <div className="flex-1 min-w-0 flex flex-col justify-between">
+                        <div>
+                          {/* Name */}
+                          <h3
+                            className={`text-xs sm:text-sm font-bold truncate ${isSelected
+                                ? isVet
+                                  ? 'text-emerald-950 dark:text-white'
+                                  : 'text-orange-950 dark:text-white'
+                                : 'text-slate-900 dark:text-slate-200'
+                              }`}
+                          >
+                            {spa.name}
+                          </h3>
+
+                          {/* Distance & Rating */}
+                          <div className="flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-300 mt-0.5">
+                            <span className="font-semibold text-sky-600 dark:text-sky-400">
+                              {spa.distanceText || 'Cách 500m'}
+                            </span>
+                            {Number(spa.rating) > 0 ? (
+                              <div className="flex items-center gap-0.5 text-amber-500 dark:text-amber-400 font-bold">
+                                <span>★</span>
+                                <span>{spa.rating}</span>
+                              </div>
+                            ) : (
+                              <span className="text-[10.5px] text-slate-400 dark:text-slate-500">
+                                Chưa có đánh giá
+                              </span>
+                            )}
+                          </div>
+
+                          {/* Open status & Hours */}
+                          <p
+                            className={`text-[11px] font-medium mt-0.5 ${isOpenNow
+                                ? 'text-emerald-600 dark:text-emerald-400'
+                                : 'text-rose-500 dark:text-rose-400'
+                              }`}
+                          >
+                            {isOpenNow ? `Đang mở cửa • ${spa.openTime || '08:00 - 20:30'}` : 'Đang đóng cửa'}
+                            {isOpenNow && spa.hasSlotsToday === false ? ' • Hết slot hôm nay' : ''}
+                          </p>
+                        </div>
+
+                        {/* Tag line + Compact 3-button Action Row (Chi tiết / Chỉ đường / Đặt lịch) */}
+                        <div className="mt-2 space-y-1.5">
+                          {(sponsoredAd || happyHour || badgeMeta?.topRatedBadge || safetyLock) && (
+                            <div className="flex flex-wrap items-center gap-1">
+                              {safetyLock && (
+                                <span
+                                  data-testid={`map-safety-lock-badge-${spa.id}`}
+                                  className="px-1.5 py-0.5 rounded-md bg-rose-600 text-white text-[9.5px] font-black inline-flex items-center gap-0.5"
+                                >
+                                  🔒 Tạm khóa lịch (Xác minh an toàn)
+                                </span>
+                              )}
+                              {!safetyLock && badgeMeta?.topRatedBadge && (
+                                <span
+                                  data-testid={`map-top-rated-badge-${spa.id}`}
+                                  className="px-1.5 py-0.5 rounded-md bg-emerald-600 text-white text-[9.5px] font-black inline-flex items-center gap-0.5"
+                                >
+                                  🏆 Top Rated Spa ({badgeMeta.healthScore}đ)
+                                </span>
+                              )}
+                              {sponsoredAd && (
+                                <span
+                                  data-testid={`map-sponsored-badge-${spa.id}`}
+                                  className="px-1.5 py-0.5 rounded-md bg-purple-600 text-white text-[9.5px] font-black inline-flex items-center gap-0.5"
+                                >
+                                  ⚡ Tài trợ nổi bật ({sponsoredAd.radiusKm}km)
+                                </span>
+                              )}
+                              {happyHour && (
+                                <span
+                                  data-testid={`map-happy-hour-badge-${spa.id}`}
+                                  className="px-1.5 py-0.5 rounded-md bg-amber-500 text-white text-[9.5px] font-black inline-flex items-center gap-0.5"
+                                >
+                                  🏷️ Giờ Vàng -{happyHour.discountType === 'percent' ? `${happyHour.discountValue}%` : `${Math.round(happyHour.discountValue / 1000)}k`} ({formatDaysVi(happyHour.daysOfWeek)} {happyHour.startHour}h–{happyHour.endHour}h)
+                                </span>
+                              )}
+                            </div>
+                          )}
+                          {spa.tag && (
+                            <p className="text-[10px] text-rose-600 dark:text-rose-300 font-medium truncate">
+                              {spa.tag}
+                            </p>
+                          )}
+
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <button
+                              type="button"
+                              data-testid={`detail-btn-${spa.id}`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setDetailSpa(spa);
+                              }}
+                              title="Xem chi tiết cơ sở, ảnh, dịch vụ nổi bật và đánh giá khách hàng"
+                              className="px-2.5 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-[11px] font-bold transition-all active:scale-95 shrink-0 cursor-pointer inline-flex items-center gap-1 focus:outline-none focus:ring-2 focus:ring-orange-500"
+                            >
+                              <Info className="w-3 h-3 text-orange-500" />
+                              <span>Chi tiết</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleGetDirections(spa);
+                              }}
+                              title="Xem hướng dẫn chỉ đường tới cơ sở này"
+                              className="px-2.5 py-1.5 rounded-xl bg-sky-50 dark:bg-sky-500/15 hover:bg-sky-600 text-sky-700 dark:text-sky-300 hover:text-white border border-sky-200 dark:border-sky-500/30 text-[11px] font-bold transition-all active:scale-95 shrink-0 cursor-pointer inline-flex items-center gap-1"
+                            >
+                              <Route className="w-3 h-3" />
+                              <span>Chỉ đường</span>
+                            </button>
+                            <button
+                              type="button"
+                              data-testid={`book-btn-${spa.id}`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setBookingSpa(spa);
+                              }}
+                              className={`px-3 py-1.5 rounded-xl text-white text-[11px] font-bold shadow-md transition-all hover:scale-105 active:scale-95 shrink-0 cursor-pointer ${isVet
+                                  ? 'bg-emerald-600 hover:bg-emerald-700 shadow-emerald-600/25'
+                                  : 'bg-orange-500 hover:bg-orange-600 shadow-orange-500/25'
+                                }`}
+                            >
+                              Đặt lịch
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
             </div>
-          </div>
-        )}
+
+            {/* Bottom Banner on Left Panel */}
+            {showShopBanner && (
+              <div className="p-3 bg-white dark:bg-[#111928] border-t border-slate-200 dark:border-slate-800 shrink-0 transition-colors duration-200">
+                <div className="relative p-2.5 rounded-xl bg-orange-50/80 dark:bg-[#1a2333] border border-orange-200 dark:border-orange-500/30 flex items-center justify-between gap-2 text-xs">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="text-base shrink-0">🏪</span>
+                    <p className="text-[11px] text-slate-700 dark:text-slate-300 leading-tight">
+                      <span className="text-orange-600 dark:text-orange-400 font-bold">🎁 Cần mua sắm cho Boss?</span>{' '}
+                      Ghé ngay Pet Shop online hàng chính hãng{' '}
+                      <Link
+                        to="/shop"
+                        className="text-orange-600 dark:text-orange-400 hover:text-orange-500 dark:hover:text-orange-300 font-bold underline"
+                      >
+                        [Xem shop →]
+                      </Link>
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowShopBanner(false)}
+                    className="text-slate-400 hover:text-slate-700 dark:hover:text-white p-1 shrink-0 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            )}
           </>
         )}
       </div>
 
       {/* RIGHT MAP (Matches dark interactive map of screenshot) */}
       <div
-        className={`flex-1 h-full min-h-[420px] md:min-h-[550px] w-full relative ${
-          mobileView === 'map' ? 'block' : 'hidden md:block'
-        }`}
+        className={`flex-1 h-full min-h-[420px] md:min-h-[550px] w-full relative ${mobileView === 'map' ? 'block' : 'hidden md:block'
+          }`}
       >
         <Map
           center={mapTargetCoords}
@@ -2041,18 +2144,16 @@ export const PetMapHeroView = ({ embedded = false }) => {
         {locationNotice && !bookingSpa && !outOfHanoiAlert && (
           <div
             data-testid={locationNotice.testId || 'location-notice'}
-            className={`absolute ${
-              isNavigating ? 'top-28' : 'top-16'
-            } left-4 z-[1006] max-w-sm animate-scale-up pointer-events-auto`}
+            className={`absolute ${isNavigating ? 'top-28' : 'top-16'
+              } left-4 z-[1006] max-w-sm animate-scale-up pointer-events-auto`}
           >
             <div
-              className={`px-3.5 py-2.5 rounded-2xl text-xs font-semibold backdrop-blur-md shadow-2xl border flex items-center justify-between gap-2.5 ${
-                locationNotice.type === 'success'
+              className={`px-3.5 py-2.5 rounded-2xl text-xs font-semibold backdrop-blur-md shadow-2xl border flex items-center justify-between gap-2.5 ${locationNotice.type === 'success'
                   ? 'bg-emerald-950/90 border-emerald-500/60 text-emerald-200 shadow-emerald-950/50'
                   : locationNotice.type === 'error'
-                  ? 'bg-rose-950/90 border-rose-500/60 text-rose-200 shadow-rose-950/50'
-                  : 'bg-sky-950/90 border-sky-500/60 text-sky-200 shadow-sky-950/50'
-              }`}
+                    ? 'bg-rose-950/90 border-rose-500/60 text-rose-200 shadow-rose-950/50'
+                    : 'bg-sky-950/90 border-sky-500/60 text-sky-200 shadow-sky-950/50'
+                }`}
             >
               <div className="flex items-center gap-2">
                 {locationNotice.type === 'info' && (
@@ -2096,6 +2197,10 @@ export const PetMapHeroView = ({ embedded = false }) => {
           spa={detailSpa}
           onBook={(target) => setBookingSpa(target)}
           onGetDirections={handleGetDirections}
+          onOpenCompare={(branchId) => {
+            setCompareInitialBranchId(branchId || null);
+            setCompareModalOpen(true);
+          }}
           onRatingUpdated={(spaId, stats) => {
             setSpas((prev) =>
               prev.map((item) =>
@@ -2112,6 +2217,18 @@ export const PetMapHeroView = ({ embedded = false }) => {
           }}
         />
       )}
+
+      {/* Side-by-Side Spa Branch Hygiene & Space Comparison Modal */}
+      <SpaHygieneCompareModal
+        isOpen={compareModalOpen}
+        onClose={() => setCompareModalOpen(false)}
+        initialBranchId={compareInitialBranchId}
+        onBookBranch={(branch) => {
+          const matchedSpa =
+            spas.find((s) => s.id === branch.linkedSpaId) || spas[0] || null;
+          if (matchedSpa) setBookingSpa(matchedSpa);
+        }}
+      />
     </div>
   );
 };

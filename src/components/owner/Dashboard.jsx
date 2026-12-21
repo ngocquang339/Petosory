@@ -20,9 +20,17 @@ import {
   ChevronRight,
   Play,
   Home,
+  Scissors,
+  UserCheck,
 } from 'lucide-react';
 import { assignSpaBookingCodes, formatBookingCode } from '../../utils/helpers';
 import { spaService } from '../../services/spaService';
+import {
+  spaProfileService,
+  GROOMING_STAGES,
+  SPA_SUB_ACCOUNT_ROLES,
+} from '../../services/spaProfileService';
+import { spaSchedulingService } from '../../services/spaSchedulingService';
 import { petStatusService } from '../../services/petStatusService';
 import Modal from '../common/Modal';
 import Button from '../common/Button';
@@ -85,19 +93,49 @@ const VISIT_STATUS_META = {
 
 export const Dashboard = ({
   bookings = [],
+  activeSubAccount = null,
+  subAccounts = [],
+  bookingAssignments = {},
   onConfirmBooking,
   onRejectBooking,
   onUpdateVisitStatus,
+  onAssignmentUpdated,
 }) => {
   const [localBookings, setLocalBookings] = useState(bookings);
   const [processingId, setProcessingId] = useState(null);
   const [successToast, setSuccessToast] = useState(null);
+  const [groomerDrafts, setGroomerDrafts] = useState({});
+  const [progressBusyId, setProgressBusyId] = useState(null);
+
+  const isGroomerSession = activeSubAccount?.staffRole === 'GROOMER';
+  const canConfirmOrReject = !activeSubAccount || activeSubAccount.staffRole === 'RECEPTIONIST';
+  const canAssignGroomer = !activeSubAccount || activeSubAccount.staffRole === 'RECEPTIONIST';
+  const groomerOptions = useMemo(
+    () => subAccounts.filter((s) => s.staffRole === 'GROOMER' && s.status !== 'DISABLED'),
+    [subAccounts]
+  );
 
   // Reject Modal State
   const [rejectModalBooking, setRejectModalBooking] = useState(null);
   const [rejectReason, setRejectReason] = useState('Quán có việc bận nên đóng cửa');
   const [customReason, setCustomReason] = useState('');
   const [isRejecting, setIsRejecting] = useState(false);
+
+  // Propose Change (Reschedule / Groomer Swap due to sudden leave) Modal State
+  const [proposeModalBooking, setProposeModalBooking] = useState(null);
+  const [proposeType, setProposeType] = useState('GROOMER_SWAP');
+  const [proposeDate, setProposeDate] = useState('');
+  const [proposeTime, setProposeTime] = useState('15:00');
+  const [proposeGroomerId, setProposeGroomerId] = useState('grm-2');
+  const [proposeReason, setProposeReason] = useState('Thợ phụ trách nghỉ ốm đột xuất — đề xuất đổi sang thợ tương đương');
+  const [proposing, setProposing] = useState(false);
+  const [groomerProfiles, setGroomerProfiles] = useState(() => spaSchedulingService.getStateSync()?.groomers || []);
+
+  useEffect(() => {
+    spaSchedulingService.getState().then((st) => {
+      if (st?.groomers) setGroomerProfiles(st.groomers);
+    });
+  }, []);
 
   // Pet post-visit health status & real-time Spa notifications
   const [petNotifications, setPetNotifications] = useState(() =>
@@ -114,7 +152,13 @@ export const Dashboard = ({
     setLocalBookings(bookings);
   }, [bookings]);
 
-  const codedBookings = useMemo(() => assignSpaBookingCodes(localBookings), [localBookings]);
+  const allCodedBookings = useMemo(() => assignSpaBookingCodes(localBookings), [localBookings]);
+  const codedBookings = useMemo(() => {
+    if (!isGroomerSession) return allCodedBookings;
+    return allCodedBookings.filter(
+      (b) => bookingAssignments?.[b.id]?.assignedGroomerId === activeSubAccount.id
+    );
+  }, [allCodedBookings, isGroomerSession, bookingAssignments, activeSubAccount]);
   const totalBookings = codedBookings.length;
   const totalPages = Math.max(1, Math.ceil(totalBookings / pageSize));
   const safePage = Math.min(currentPage, totalPages);
@@ -220,10 +264,87 @@ export const Dashboard = ({
     }
   };
 
+  const handleAssignGroomer = async (booking) => {
+    const existingId = bookingAssignments?.[booking.id]?.assignedGroomerId || '';
+    const chosenId = groomerDrafts[booking.id] ?? existingId ?? groomerOptions[0]?.id ?? '';
+    if (!chosenId) return;
+    setProgressBusyId(booking.id);
+    try {
+      const assignment = await spaProfileService.updateBookingAssignmentOrProgress(booking.id, {
+        assignedGroomerId: chosenId,
+      });
+      await onAssignmentUpdated?.();
+      setSuccessToast(
+        `Đã phân công thợ ${assignment.assignedGroomerName || chosenId} phụ trách ca ${formatBookingCode(booking, allCodedBookings)}!`
+      );
+      setTimeout(() => setSuccessToast(null), 3500);
+    } catch (err) {
+      alert(err?.message || 'Không thể phân công thợ Groomer');
+    } finally {
+      setProgressBusyId(null);
+    }
+  };
+
+  const handleUpdateGroomingStage = async (booking, stageId) => {
+    setProgressBusyId(booking.id);
+    try {
+      await spaProfileService.updateBookingAssignmentOrProgress(booking.id, {
+        groomingStage: stageId,
+      });
+      await onAssignmentUpdated?.();
+      const stageMeta = GROOMING_STAGES.find((s) => s.id === stageId);
+      setSuccessToast(
+        `Đã cập nhật tiến độ bé ${booking.petName} (${formatBookingCode(booking, allCodedBookings)}): ${stageMeta?.label || stageId}`
+      );
+      setTimeout(() => setSuccessToast(null), 3500);
+    } catch (err) {
+      alert(err?.message || 'Không thể cập nhật tiến độ làm bé');
+    } finally {
+      setProgressBusyId(null);
+    }
+  };
+
   const handleOpenRejectModal = (booking) => {
     setRejectModalBooking(booking);
     setRejectReason('Quán có việc bận nên đóng cửa');
     setCustomReason('');
+  };
+
+  const handleOpenProposeModal = (booking) => {
+    setProposeModalBooking(booking);
+    setProposeType('GROOMER_SWAP');
+    setProposeDate(booking.bookingDate || '');
+    setProposeTime('15:00');
+    const altGrm = groomerProfiles.find((g) => g.id !== booking.preferredGroomerId && g.status !== 'SUSPENDED');
+    setProposeGroomerId(altGrm?.id || groomerProfiles[0]?.id || 'grm-2');
+    setProposeReason('Thợ phụ trách nghỉ đột xuất — đề xuất đổi sang thợ có kinh nghiệm tương đương');
+  };
+
+  const handleSubmitProposal = async (e) => {
+    e.preventDefault();
+    if (!proposeModalBooking) return;
+    setProposing(true);
+    try {
+      await spaSchedulingService.proposeBookingChange(proposeModalBooking.id, {
+        changeType: proposeType,
+        proposedDate: proposeDate,
+        proposedTime: proposeTime,
+        proposedGroomerId: proposeGroomerId,
+        reason: proposeReason,
+      });
+      setProposeModalBooking(null);
+      await onAssignmentUpdated?.();
+      setSuccessToast(
+        proposeType === 'GROOMER_SWAP'
+          ? `Đã gửi thông báo đề xuất đổi thợ cho khách ca ${formatBookingCode(proposeModalBooking, allCodedBookings)}!`
+          : `Đã gửi đề xuất dời giờ sang ${proposeTime} ${proposeDate} cho khách xác nhận!`
+      );
+      setTimeout(() => setSuccessToast(null), 4000);
+    } catch (err) {
+      alert(err?.message || 'Không thể gửi đề xuất thay đổi.');
+    } finally {
+      setProposing(false);
+    }
   };
 
   const handleConfirmReject = async () => {
@@ -477,21 +598,38 @@ export const Dashboard = ({
             </p>
           </div>
           <div className="flex items-center gap-2">
-            {localBookings.filter((b) => b.status === 'PENDING').length > 0 && (
+            {codedBookings.filter((b) => b.status === 'PENDING').length > 0 && (
               <span className="text-xs font-bold text-amber-700 dark:text-amber-300 bg-amber-100 dark:bg-amber-950/60 px-3 py-1 rounded-full animate-pulse flex items-center gap-1.5 border border-amber-300 dark:border-amber-800">
                 <Clock className="w-3.5 h-3.5" />
-                {localBookings.filter((b) => b.status === 'PENDING').length} lịch chờ duyệt
+                {codedBookings.filter((b) => b.status === 'PENDING').length} lịch chờ duyệt
               </span>
             )}
             <span className="text-xs font-bold text-orange-600 bg-orange-50 dark:bg-slate-700 px-3 py-1 rounded-full">
-              Tổng cộng: {localBookings.length} lịch
+              Tổng cộng: {codedBookings.length} lịch
             </span>
           </div>
         </div>
 
-        {localBookings.length === 0 ? (
-          <div className="text-center py-8 text-slate-400 text-xs">
-            Chưa có lịch hẹn mới nào được đặt trực tuyến. Hãy thử đặt 1 lịch từ bản đồ Pet Map nhé!
+        {isGroomerSession && (
+          <div
+            data-testid="spa-groomer-filtered-banner"
+            className="mb-4 p-3.5 rounded-2xl bg-purple-50 dark:bg-purple-950/40 border border-purple-200 dark:border-purple-800 text-xs text-purple-900 dark:text-purple-200 flex flex-wrap items-center justify-between gap-2"
+          >
+            <div className="flex items-center gap-2 font-bold">
+              <Scissors className="w-4 h-4 text-purple-600 shrink-0" />
+              <span>
+                Chế độ {SPA_SUB_ACCOUNT_ROLES.GROOMER.shortLabel} (<strong>{activeSubAccount.fullName}</strong>): chỉ hiển thị{' '}
+                <strong>{codedBookings.length}</strong> lịch hẹn được Lễ tân / Chủ Spa phân công riêng cho bạn. Bạn có thể cập nhật tiến độ làm bé theo từng công đoạn.
+              </span>
+            </div>
+          </div>
+        )}
+
+        {codedBookings.length === 0 ? (
+          <div className="text-center py-8 text-slate-400 text-xs" data-testid="spa-bookings-empty">
+            {isGroomerSession
+              ? 'Hiện chưa có lịch hẹn nào được phân công cho bạn. Vui lòng chờ Lễ tân / Chủ Spa gán lịch!'
+              : 'Chưa có lịch hẹn mới nào được đặt trực tuyến. Hãy thử đặt 1 lịch từ bản đồ Pet Map nhé!'}
           </div>
         ) : (
           <>
@@ -570,7 +708,7 @@ export const Dashboard = ({
                     )}
                   </div>
 
-                  {b.status === 'PENDING' && (
+                  {canConfirmOrReject && b.status === 'PENDING' && (
                     <div className="grid grid-cols-2 gap-2 pt-1">
                       <button
                         type="button"
@@ -592,7 +730,7 @@ export const Dashboard = ({
                     </div>
                   )}
 
-                  {b.status === 'CONFIRMED' && (b.visitStatus || 'NOT_ARRIVED') === 'NOT_ARRIVED' && (
+                  {canConfirmOrReject && b.status === 'CONFIRMED' && (b.visitStatus || 'NOT_ARRIVED') === 'NOT_ARRIVED' && (
                     <button
                       type="button"
                       onClick={() => handleAdvanceVisitStatus(b, 'IN_PROGRESS')}
@@ -604,7 +742,7 @@ export const Dashboard = ({
                     </button>
                   )}
 
-                  {b.status === 'CONFIRMED' && b.visitStatus === 'IN_PROGRESS' && (
+                  {canConfirmOrReject && b.status === 'CONFIRMED' && b.visitStatus === 'IN_PROGRESS' && (
                     <button
                       type="button"
                       onClick={() => handleAdvanceVisitStatus(b, 'RETURNED')}
@@ -615,6 +753,68 @@ export const Dashboard = ({
                       <span>{processingId === b.id ? 'Đang cập nhật...' : 'Đã trả bé về chủ'}</span>
                     </button>
                   )}
+
+                  {/* Mobile Groomer Assignment & Grooming Progress */}
+                  {b.status !== 'CANCELLED' && (() => {
+                    const asgn = bookingAssignments?.[b.id] || null;
+                    const stageObj = GROOMING_STAGES.find((st) => st.id === (asgn?.groomingStage || 'WAITING'));
+                    return (
+                      <div className="pt-2 border-t border-slate-200/70 dark:border-slate-700/70 space-y-2 text-[11px]">
+                        <div className="flex flex-wrap items-center justify-between gap-1.5">
+                          <span className="font-bold text-slate-600 dark:text-slate-300">
+                            Thợ: <strong className="text-purple-700 dark:text-purple-300">{asgn?.assignedGroomerName || 'Chưa gán'}</strong>
+                          </span>
+                          {stageObj && (
+                            <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${stageObj.badgeCls}`}>
+                              {stageObj.label}
+                            </span>
+                          )}
+                        </div>
+                        {canAssignGroomer && groomerOptions.length > 0 && (
+                          <div className="flex items-center gap-1.5">
+                            <select
+                              value={groomerDrafts[b.id] ?? asgn?.assignedGroomerId ?? groomerOptions[0]?.id ?? ''}
+                              onChange={(e) => setGroomerDrafts((prev) => ({ ...prev, [b.id]: e.target.value }))}
+                              className="flex-1 px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] font-semibold"
+                            >
+                              {groomerOptions.map((g) => (
+                                <option key={g.id} value={g.id}>
+                                  {g.fullName}
+                                </option>
+                              ))}
+                            </select>
+                            <button
+                              type="button"
+                              disabled={progressBusyId === b.id}
+                              onClick={() => handleAssignGroomer(b)}
+                              className="px-2.5 py-1.5 rounded-lg bg-purple-600 text-white font-bold cursor-pointer disabled:opacity-50"
+                            >
+                              Gán
+                            </button>
+                          </div>
+                        )}
+                        {b.status === 'CONFIRMED' && (
+                          <div className="flex flex-wrap gap-1">
+                            {GROOMING_STAGES.filter((st) => st.id !== 'WAITING').map((st) => (
+                              <button
+                                key={st.id}
+                                type="button"
+                                disabled={progressBusyId === b.id}
+                                onClick={() => handleUpdateGroomingStage(b, st.id)}
+                                className={`px-2 py-1 rounded-lg text-[10px] font-bold border cursor-pointer disabled:opacity-50 ${
+                                  asgn?.groomingStage === st.id
+                                    ? 'bg-purple-600 text-white border-purple-600'
+                                    : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
+                                }`}
+                              >
+                                {st.label}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
                 </div>
               ))}
             </div>
@@ -630,6 +830,7 @@ export const Dashboard = ({
                   <th className="pb-3 font-semibold">Dịch vụ</th>
                   <th className="pb-3 font-semibold">Thời gian</th>
                   <th className="pb-3 font-semibold">Tiến trình ca</th>
+                  <th className="pb-3 font-semibold">Thợ &amp; Tiến độ làm bé</th>
                   <th className="pb-3 font-semibold">Tình trạng hậu khám</th>
                   <th className="pb-3 font-semibold">Trạng thái</th>
                   <th className="pb-3 font-semibold text-right pr-2">Thao tác</th>
@@ -658,7 +859,20 @@ export const Dashboard = ({
                     className="hover:bg-slate-50 dark:hover:bg-slate-700/50"
                   >
                     <td className="py-3 font-mono font-bold text-orange-600">
-                      {formatBookingCode(b)}
+                      <div>{formatBookingCode(b)}</div>
+                      {(b.bookingSource === 'WALK_IN' || b.bookingSource === 'PHONE') && (
+                        <span
+                          data-testid={`spa-walkin-badge-${b.id}`}
+                          className="inline-block mt-0.5 px-1.5 py-0.5 rounded bg-sky-100 text-sky-800 dark:bg-sky-950/60 dark:text-sky-300 font-sans text-[9px] font-black"
+                        >
+                          {b.bookingSource === 'PHONE' ? 'Điện thoại · 0%' : 'Vãng lai · 0%'}
+                        </span>
+                      )}
+                      {b.pendingProposal && (
+                        <span className="inline-block mt-0.5 px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-sans text-[9px] font-black">
+                          Chờ khách duyệt đổi
+                        </span>
+                      )}
                     </td>
                     <td className="py-3">
                       <div className="font-bold text-slate-800 dark:text-white">{b.contactName}</div>
@@ -696,6 +910,105 @@ export const Dashboard = ({
                           {b.status === 'PENDING' ? 'Chờ duyệt lịch' : '—'}
                         </span>
                       )}
+                    </td>
+                    <td className="py-3 pr-2 min-w-[205px]" data-testid={`spa-groomer-cell-${b.id}`}>
+                      {(() => {
+                        const asgn = bookingAssignments?.[b.id] || null;
+                        const stageObj = GROOMING_STAGES.find(
+                          (st) => st.id === (asgn?.groomingStage || 'WAITING')
+                        );
+                        if (b.status === 'CANCELLED') {
+                          return <span className="text-[11px] text-slate-400">—</span>;
+                        }
+                        return (
+                          <div className="space-y-1.5">
+                            <div className="flex flex-wrap items-center gap-1">
+                              <span
+                                data-testid={`spa-assigned-groomer-badge-${b.id}`}
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                  asgn?.assignedGroomerName
+                                    ? 'bg-purple-100 text-purple-800 dark:bg-purple-950/60 dark:text-purple-300'
+                                    : 'bg-slate-100 text-slate-500 dark:bg-slate-700 dark:text-slate-300'
+                                }`}
+                              >
+                                <UserCheck className="w-3 h-3 shrink-0" />
+                                <span>{asgn?.assignedGroomerName || 'Chưa gán thợ'}</span>
+                              </span>
+                              {stageObj && (
+                                <span
+                                  data-testid={`spa-groom-stage-badge-${b.id}`}
+                                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${stageObj.badgeCls}`}
+                                >
+                                  {stageObj.label}
+                                </span>
+                              )}
+                            </div>
+
+                            {canAssignGroomer && groomerOptions.length > 0 && (
+                              <div className="flex items-center gap-1">
+                                <select
+                                  data-testid={`spa-assign-groomer-${b.id}`}
+                                  value={
+                                    groomerDrafts[b.id] ??
+                                    asgn?.assignedGroomerId ??
+                                    groomerOptions[0]?.id ??
+                                    ''
+                                  }
+                                  onChange={(e) =>
+                                    setGroomerDrafts((prev) => ({
+                                      ...prev,
+                                      [b.id]: e.target.value,
+                                    }))
+                                  }
+                                  className="px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[10.5px] font-semibold max-w-[130px]"
+                                >
+                                  {groomerOptions.map((g) => (
+                                    <option key={g.id} value={g.id}>
+                                      {g.fullName}
+                                    </option>
+                                  ))}
+                                </select>
+                                <button
+                                  type="button"
+                                  data-testid={`spa-assign-btn-${b.id}`}
+                                  disabled={progressBusyId === b.id}
+                                  onClick={() => handleAssignGroomer(b)}
+                                  className="px-2 py-1 rounded-lg bg-purple-600 hover:bg-purple-700 text-white text-[10.5px] font-bold cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                                >
+                                  Gán thợ
+                                </button>
+                              </div>
+                            )}
+
+                            {b.status === 'CONFIRMED' && (
+                              <div className="flex flex-wrap gap-1">
+                                {GROOMING_STAGES.filter((st) => st.id !== 'WAITING').map((st) => (
+                                  <button
+                                    key={st.id}
+                                    type="button"
+                                    data-testid={`spa-groom-stage-${b.id}-${st.id}`}
+                                    disabled={progressBusyId === b.id}
+                                    onClick={() => handleUpdateGroomingStage(b, st.id)}
+                                    className={`px-1.5 py-0.5 rounded-md text-[9.5px] font-bold border transition-colors cursor-pointer disabled:opacity-50 ${
+                                      asgn?.groomingStage === st.id
+                                        ? 'bg-purple-600 text-white border-purple-600'
+                                        : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-purple-400'
+                                    }`}
+                                  >
+                                    {st.id === 'BATHING'
+                                      ? 'Tắm'
+                                      : st.id === 'DRYING'
+                                      ? 'Sấy'
+                                      : st.id === 'STYLING'
+                                      ? 'Cắt tỉa'
+                                      : 'Sẵn sàng đón'}
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })()}
                     </td>
                     <td className="py-3" data-testid={`spa-postvisit-cell-${b.id}`}>
                       {!isReturnedToOwner ? (
@@ -763,10 +1076,18 @@ export const Dashboard = ({
                       )}
                     </td>
                     <td className="py-3 text-right pr-2">
-                      {b.status === 'PENDING' ? (
+                      {!canConfirmOrReject ? (
+                        <span
+                          data-testid={`spa-groomer-readonly-action-${b.id}`}
+                          className="text-[10.5px] font-bold text-purple-600 dark:text-purple-400"
+                        >
+                          Chỉ cập nhật tiến độ
+                        </span>
+                      ) : b.status === 'PENDING' ? (
                         <div className="flex items-center justify-end gap-1.5">
                           <button
                             type="button"
+                            data-testid={`spa-confirm-btn-${b.id}`}
                             onClick={() => handleConfirm(b.id)}
                             disabled={processingId === b.id}
                             className="inline-flex items-center gap-1 px-3 py-1.5 text-[11px] font-bold rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm hover:shadow transition disabled:opacity-50 cursor-pointer active:scale-95"
@@ -777,6 +1098,7 @@ export const Dashboard = ({
                           </button>
                           <button
                             type="button"
+                            data-testid={`spa-reject-btn-${b.id}`}
                             onClick={() => handleOpenRejectModal(b)}
                             disabled={processingId === b.id}
                             className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold rounded-xl text-rose-600 hover:text-rose-700 hover:bg-rose-50 dark:hover:bg-rose-950/40 border border-rose-200 dark:border-rose-800 transition disabled:opacity-50 cursor-pointer active:scale-95"
@@ -786,17 +1108,27 @@ export const Dashboard = ({
                           </button>
                         </div>
                       ) : b.status === 'CONFIRMED' && effectiveVisitStatus === 'NOT_ARRIVED' ? (
-                        <button
-                          type="button"
-                          data-testid={`spa-start-visit-${b.id}`}
-                          onClick={() => handleAdvanceVisitStatus(b, 'IN_PROGRESS')}
-                          disabled={processingId === b.id}
-                          className="inline-flex items-center gap-1 px-3 py-1.5 text-[11px] font-bold rounded-xl bg-purple-600 hover:bg-purple-700 text-white shadow-sm transition disabled:opacity-50 cursor-pointer active:scale-95 whitespace-nowrap"
-                          title="Xác nhận khách đã đưa bé tới và bắt đầu khám"
-                        >
-                          <Play className="w-3 h-3" />
-                          {processingId === b.id ? 'Đang cập nhật...' : 'Bắt đầu khám'}
-                        </button>
+                        <div className="flex items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            data-testid={`spa-propose-btn-${b.id}`}
+                            onClick={() => handleOpenProposeModal(b)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[10.5px] font-bold rounded-xl border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-200 hover:bg-amber-100 cursor-pointer whitespace-nowrap"
+                          >
+                            Đề xuất đổi
+                          </button>
+                          <button
+                            type="button"
+                            data-testid={`spa-start-visit-${b.id}`}
+                            onClick={() => handleAdvanceVisitStatus(b, 'IN_PROGRESS')}
+                            disabled={processingId === b.id}
+                            className="inline-flex items-center gap-1 px-3 py-1.5 text-[11px] font-bold rounded-xl bg-purple-600 hover:bg-purple-700 text-white shadow-sm transition disabled:opacity-50 cursor-pointer active:scale-95 whitespace-nowrap"
+                            title="Xác nhận khách đã đưa bé tới và bắt đầu khám"
+                          >
+                            <Play className="w-3 h-3" />
+                            {processingId === b.id ? 'Đang cập nhật...' : 'Bắt đầu khám'}
+                          </button>
+                        </div>
                       ) : b.status === 'CONFIRMED' && effectiveVisitStatus === 'IN_PROGRESS' ? (
                         <button
                           type="button"
@@ -900,6 +1232,122 @@ export const Dashboard = ({
           </>
         )}
       </div>
+
+      {/* PROPOSE CHANGE (GROOMER SWAP / RESCHEDULE) MODAL */}
+      {proposeModalBooking && (
+        <Modal
+          isOpen={Boolean(proposeModalBooking)}
+          onClose={() => setProposeModalBooking(null)}
+          title={`Đề xuất đổi thợ / dời giờ — ${formatBookingCode(proposeModalBooking, allCodedBookings)}`}
+          maxWidth="max-w-lg"
+        >
+          <form onSubmit={handleSubmitProposal} className="space-y-4 text-xs">
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                data-testid="propose-type-swap"
+                onClick={() => {
+                  setProposeType('GROOMER_SWAP');
+                  setProposeReason('Thợ phụ trách nghỉ đột xuất — đề xuất đổi sang thợ có kinh nghiệm tương đương');
+                }}
+                className={`p-2.5 rounded-xl border font-extrabold cursor-pointer ${
+                  proposeType === 'GROOMER_SWAP'
+                    ? 'bg-purple-600 text-white border-purple-600'
+                    : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700'
+                }`}
+              >
+                Đổi thợ (Nghỉ đột xuất)
+              </button>
+              <button
+                type="button"
+                data-testid="propose-type-reschedule"
+                onClick={() => {
+                  setProposeType('RESCHEDULE_TIME');
+                  setProposeReason('Khung giờ cũ kín bàn cắt tỉa — đề xuất chuyển sang khung giờ trống kế tiếp');
+                }}
+                className={`p-2.5 rounded-xl border font-extrabold cursor-pointer ${
+                  proposeType === 'RESCHEDULE_TIME'
+                    ? 'bg-purple-600 text-white border-purple-600'
+                    : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700'
+                }`}
+              >
+                Đề xuất dời khung giờ
+              </button>
+            </div>
+
+            {proposeType === 'GROOMER_SWAP' ? (
+              <div>
+                <label className="block font-bold text-slate-700 dark:text-slate-200 mb-1">
+                  Chọn thợ thay thế đề xuất cho khách xác nhận:
+                </label>
+                <select
+                  data-testid="propose-groomer-select"
+                  value={proposeGroomerId}
+                  onChange={(e) => setProposeGroomerId(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-bold"
+                >
+                  {groomerProfiles
+                    .filter((g) => g.status !== 'SUSPENDED')
+                    .map((g) => (
+                      <option key={g.id} value={g.id}>
+                        {g.fullName} ({g.yearsExperience} năm KN · {Number(g.rating).toFixed(1)}⭐)
+                      </option>
+                    ))}
+                </select>
+              </div>
+            ) : (
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block font-bold text-slate-700 dark:text-slate-200 mb-1">Ngày mới</label>
+                  <input
+                    type="date"
+                    data-testid="propose-date-input"
+                    value={proposeDate}
+                    onChange={(e) => setProposeDate(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 dark:text-slate-200 mb-1">Giờ mới</label>
+                  <select
+                    data-testid="propose-time-select"
+                    value={proposeTime}
+                    onChange={(e) => setProposeTime(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-bold"
+                  >
+                    {['09:00', '10:00', '11:00', '14:00', '15:00', '16:00', '17:00'].map((t) => (
+                      <option key={t} value={t}>
+                        {t}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            )}
+
+            <div>
+              <label className="block font-bold text-slate-700 dark:text-slate-200 mb-1">Lý do gửi tới khách hàng:</label>
+              <textarea
+                rows={2}
+                required
+                data-testid="propose-reason-input"
+                value={proposeReason}
+                onChange={(e) => setProposeReason(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <Button variant="outline" size="sm" onClick={() => setProposeModalBooking(null)}>
+                Hủy
+              </Button>
+              <Button type="submit" variant="primary" size="sm" loading={proposing} data-testid="propose-submit-btn">
+                Gửi đề xuất cho khách xác nhận
+              </Button>
+            </div>
+          </form>
+        </Modal>
+      )}
 
       {/* REJECT BOOKING MODAL */}
       {rejectModalBooking && (

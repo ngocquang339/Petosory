@@ -24,6 +24,7 @@ import { useCart } from '../../hooks/useCart';
 import { useLocation as useAppLocation } from '../../hooks/useLocation';
 import { useThemeContext } from '../../context/ThemeContext';
 import { ROLES, isManagementRole, getRoleHomePath } from '../../utils/constants';
+import { cmsService } from '../../services/cmsService';
 import UserAvatar from '../common/UserAvatar';
 
 export const Header = () => {
@@ -41,7 +42,19 @@ export const Header = () => {
   const [userDropdownOpen, setUserDropdownOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const [siteContact, setSiteContact] = useState(() => cmsService.getCachedSiteMeta().siteContact);
   const searchInputRef = useRef(null);
+
+  useEffect(() => {
+    const syncContact = () => {
+      cmsService.getPublicSiteMeta().then((m) => {
+        if (m?.siteContact) setSiteContact(m.siteContact);
+      });
+    };
+    syncContact();
+    window.addEventListener('petosory:cms-updated', syncContact);
+    return () => window.removeEventListener('petosory:cms-updated', syncContact);
+  }, []);
 
   useEffect(() => {
     if (searchOpen && !isManager) {
@@ -81,21 +94,21 @@ export const Header = () => {
   const navLinks = isManager
     ? []
     : [
-        { label: 'Trang chủ', path: '/' },
-        { label: 'Cửa hàng', path: '/shop' },
-        { label: 'Lịch hẹn', path: '/bookings' },
-        { label: 'Tình trạng Pet', path: '/pet-status' },
-        { label: 'Cẩm nang Pet', path: '/blogs' },
-      ];
+      { label: 'Trang chủ', path: '/' },
+      { label: 'Cửa hàng', path: '/shop' },
+      { label: 'Lịch hẹn', path: '/bookings' },
+      { label: 'Tình trạng Pet', path: '/pet-status' },
+      { label: 'Cẩm nang Pet', path: '/blogs' },
+    ];
 
   const portalSubtitle =
     role === ROLES.SPA_OWNER
       ? 'Cổng Chủ Spa'
       : role === ROLES.SHOP_OWNER
-      ? 'Cổng Chủ Shop'
-      : role === ROLES.ADMIN
-      ? 'Cổng Quản trị sàn'
-      : 'Pet Spa & Store';
+        ? 'Cổng Chủ Shop'
+        : role === ROLES.ADMIN
+          ? 'Cổng Quản trị sàn'
+          : 'Pet Spa & Store';
 
   const handleLogout = async () => {
     await logout();
@@ -111,24 +124,31 @@ export const Header = () => {
         <div className="flex items-center gap-2 sm:gap-3 min-w-0">
           <span className="flex items-center gap-1.5 text-orange-400 font-medium min-w-0">
             <Sparkles className="w-3.5 h-3.5 shrink-0" />
-            <span className="truncate">PETOSORY-Nền tảng chăm sóc thú cưng One For All</span>
+            <span className="truncate" data-testid="header-brand-tagline">
+              {siteContact?.brandTagline || 'PETOSORY-Nền tảng chăm sóc thú cưng One For All'}
+            </span>
           </span>
           <span className="hidden sm:inline text-slate-500">|</span>
           <div className="hidden sm:flex items-center gap-1.5">
             <MapPin className="w-3 h-3 text-sky-400" />
             <span>Khu vực:</span>
-            <span className="text-white font-semibold">Hà Nội</span>
+            <span className="text-white font-semibold">{siteContact?.areaLabel || 'Hà Nội'}</span>
           </div>
         </div>
 
         {/* Contact info & Perks */}
         <div className="hidden sm:flex items-center gap-4 text-slate-400">
-          <span>Hotline CSKH: <strong className="text-orange-400">1900 6868</strong></span>
-          <span className="text-slate-600">•</span>
           <span>
+            Hotline CSKH:{' '}
+            <strong className="text-orange-400" data-testid="header-hotline">
+              {siteContact?.hotline || '1900 6868'}
+            </strong>
+          </span>
+          <span className="text-slate-600">•</span>
+          <span data-testid="header-perk-text">
             {isManager
               ? 'Hệ thống quản lý & vận hành đối tác Petosory'
-              : 'Giao nhanh 2H • Miễn phí vận chuyển từ 500k'}
+              : siteContact?.headerPerkText || 'Giao nhanh 2H • Miễn phí vận chuyển từ 500k'}
           </span>
         </div>
       </div>
@@ -219,11 +239,10 @@ export const Header = () => {
             {isManager && (
               <Link
                 to="/profile"
-                className={`px-2.5 xl:px-3 py-2 rounded-xl text-[13px] font-semibold whitespace-nowrap shrink-0 transition-colors inline-flex items-center gap-1.5 ${
-                  location.pathname === '/profile'
+                className={`px-2.5 xl:px-3 py-2 rounded-xl text-[13px] font-semibold whitespace-nowrap shrink-0 transition-colors inline-flex items-center gap-1.5 ${location.pathname === '/profile'
                     ? 'bg-orange-50 text-orange-600 dark:bg-orange-950/40 dark:text-orange-400'
                     : 'text-slate-600 dark:text-slate-300 hover:text-orange-600 hover:bg-slate-50 dark:hover:bg-slate-800'
-                }`}
+                  }`}
               >
                 <User className="w-3.5 h-3.5 shrink-0" />
                 <span>Tài khoản</span>

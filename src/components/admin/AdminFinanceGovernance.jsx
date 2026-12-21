@@ -15,6 +15,10 @@ import {
   RefreshCw,
   Award,
   RotateCcw,
+  ArrowLeftRight,
+  TrendingUp,
+  Coins,
+  Landmark,
 } from 'lucide-react';
 import {
   financeService,
@@ -22,13 +26,20 @@ import {
 } from '../../services/financeService';
 import { formatCurrency } from '../../utils/helpers';
 import VatInvoiceModal from '../shop/VatInvoiceModal';
+import AdminGatewayReconciliationPanel from './AdminGatewayReconciliationPanel';
+import AdminPlatformPnlPanel from './AdminPlatformPnlPanel';
+import AdminLoyaltyLiabilityPanel from './AdminLoyaltyLiabilityPanel';
+import AdminTaxAccountingPanel from './AdminTaxAccountingPanel';
+import { platformFinanceService } from '../../services/platformFinanceService';
 
 export const AdminFinanceGovernance = ({
   shopProfiles = [],
   onNotify,
   onFinanceUpdated,
 }) => {
-  const [subTab, setSubTab] = useState('escrow'); // 'escrow' | 'payouts' | 'fees' | 'claims'
+  const [subTab, setSubTab] = useState('escrow'); // 'escrow' | 'payouts' | 'fees' | 'claims' | 'reconcile' | 'pnl' | 'loyalty' | 'tax'
+  const [openDiscrepancies, setOpenDiscrepancies] = useState(0);
+  const [overdueLoyaltyLots, setOverdueLoyaltyLots] = useState(0);
   const [state, setState] = useState(() => financeService.getStateSync());
   const [busyId, setBusyId] = useState(null);
   const [releasingEscrow, setReleasingEscrow] = useState(false);
@@ -63,6 +74,14 @@ export const AdminFinanceGovernance = ({
 
   useEffect(() => {
     refreshFinance();
+    platformFinanceService
+      .getOverview()
+      .then((ov) => setOpenDiscrepancies(Number(ov?.reconciliation?.summary?.openDiscrepancyCount) || 0))
+      .catch(() => {});
+    platformFinanceService
+      .getLoyaltyAndTaxOverview('2026-12')
+      .then((lt) => setOverdueLoyaltyLots(Number(lt?.loyalty?.coins?.overdueLotsCount) || 0))
+      .catch(() => {});
     const onFin = () => refreshFinance();
     window.addEventListener('petosory:finance-updated', onFin);
     return () => window.removeEventListener('petosory:finance-updated', onFin);
@@ -225,13 +244,17 @@ export const AdminFinanceGovernance = ({
 
   return (
     <div className="space-y-5" data-testid="admin-finance-governance">
-      {/* 4 Sub-tabs */}
+      {/* 6 Sub-tabs (Partner Finance 1-4 + Platform-Level Finance 5-6) */}
       <div className="bg-white dark:bg-slate-800 p-2 rounded-2xl border border-slate-100 dark:border-slate-700 shadow-xs flex flex-wrap items-center gap-1.5">
         {[
           { id: 'escrow', label: '1. Ví Shop, Escrow & Đóng băng', icon: Wallet, badge: counts.maturedEscrow },
           { id: 'payouts', label: '2. Kế toán Duyệt Rút tiền & Xử lý lỗi', icon: ArrowDownToLine, badge: counts.pendingPayouts },
           { id: 'fees', label: '3. Biểu phí Hoa hồng & Hóa đơn VAT', icon: Percent, badge: vatInvoices.length },
           { id: 'claims', label: '4. Đền bù Vận chuyển (Mất/Hỏng)', icon: PackageX, badge: counts.openClaims },
+          { id: 'reconcile', label: '5. Đối soát Cổng TT & Ngân hàng', icon: ArrowLeftRight, badge: openDiscrepancies },
+          { id: 'pnl', label: '6. P&L Cấp Sàn & Unit Economics', icon: TrendingUp, badge: 0 },
+          { id: 'loyalty', label: '7. Quỹ Điểm thưởng & Công nợ KM', icon: Coins, badge: overdueLoyaltyLots },
+          { id: 'tax', label: '8. Chính sách Thuế & Chứng từ Kế toán', icon: Landmark, badge: 0 },
         ].map((t) => {
           const Icon = t.icon;
           const active = subTab === t.id;
@@ -955,6 +978,30 @@ export const AdminFinanceGovernance = ({
           </div>
         </div>
       )}
+
+      {/* ==================== TAB 5: GATEWAY & BANK RECONCILIATION ==================== */}
+      {subTab === 'reconcile' && (
+        <AdminGatewayReconciliationPanel
+          onNotify={onNotify}
+          onOverviewLoaded={(ov) =>
+            setOpenDiscrepancies(Number(ov?.reconciliation?.summary?.openDiscrepancyCount) || 0)
+          }
+        />
+      )}
+
+      {/* ==================== TAB 6: PLATFORM P&L & UNIT ECONOMICS ==================== */}
+      {subTab === 'pnl' && <AdminPlatformPnlPanel onNotify={onNotify} />}
+
+      {/* ==================== TAB 7: LOYALTY POOL & PROMO LIABILITY ==================== */}
+      {subTab === 'loyalty' && (
+        <AdminLoyaltyLiabilityPanel
+          onNotify={onNotify}
+          onOverdueCountChange={(cnt) => setOverdueLoyaltyLots(cnt)}
+        />
+      )}
+
+      {/* ==================== TAB 8: TAX POLICY & ACCOUNTING ERP EXPORT ==================== */}
+      {subTab === 'tax' && <AdminTaxAccountingPanel onNotify={onNotify} />}
 
       <VatInvoiceModal
         isOpen={Boolean(selectedInvoice)}

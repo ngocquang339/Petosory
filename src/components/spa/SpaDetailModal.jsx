@@ -18,9 +18,18 @@ import {
   CheckCircle2,
   AlertCircle,
   Loader2,
+  Award,
+  Camera,
+  Scale,
 } from 'lucide-react';
 import { useAuth } from '../../hooks/useAuth';
 import { spaService } from '../../services/spaService';
+import {
+  spaProfileService,
+  BRANCH_MEDIA_CATEGORIES,
+} from '../../services/spaProfileService';
+import { spaPricingService } from '../../services/spaPricingService';
+import { spaGrowthService } from '../../services/spaGrowthService';
 import { formatCurrency } from '../../utils/helpers';
 import { isVetLocation } from '../../utils/maps';
 
@@ -44,12 +53,17 @@ export const SpaDetailModal = ({
   onBook,
   onGetDirections,
   onRatingUpdated,
+  onOpenCompare,
 }) => {
   const navigate = useNavigate();
   const { user } = useAuth();
 
   const [liveSpa, setLiveSpa] = useState(spa);
   const [activePhotoIndex, setActivePhotoIndex] = useState(0);
+  const [branchProfile, setBranchProfile] = useState(null);
+  const [spaceCatFilter, setSpaceCatFilter] = useState('ALL');
+  const [pricingData, setPricingData] = useState(null);
+  const [pinnedPortfolioReviews, setPinnedPortfolioReviews] = useState([]);
 
   // Reviews state
   const [reviews, setReviews] = useState([]);
@@ -94,11 +108,29 @@ export const SpaDetailModal = ({
     const loadDetailAndReviews = async () => {
       setReviewsLoading(true);
       try {
-        const [spaRes, revData] = await Promise.all([
+        const [spaRes, revData, profState, priceState, growthData] = await Promise.all([
           fetch(`/api/spas/${encodeURIComponent(spa.id)}`).then((r) => (r.ok ? r.json() : null)),
           spaService.getSpaReviews(spa.id).catch(() => null),
+          spaProfileService.getState().catch(() => null),
+          spaPricingService.getState().catch(() => null),
+          spaGrowthService.getState().catch(() => null),
         ]);
         if (cancelled) return;
+        if (priceState) setPricingData(priceState);
+        if (growthData?.verifiedReviews) {
+          setPinnedPortfolioReviews(
+            growthData.verifiedReviews.filter(
+              (r) => r.spaId === spa.id && r.isPinnedPortfolio && r.reportStatus !== 'REMOVED'
+            )
+          );
+        }
+        if (profState?.publicBranches) {
+          const matched =
+            profState.publicBranches.find((b) => b.linkedSpaId === spa.id) ||
+            profState.publicBranches[0] ||
+            null;
+          setBranchProfile(matched);
+        }
         if (spaRes) {
           setLiveSpa((prev) => ({
             ...prev,
@@ -236,9 +268,12 @@ export const SpaDetailModal = ({
             >
               {liveSpa.name}
             </h2>
-            {liveSpa.verified !== false && (
-              <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-sky-100 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 text-[10px] font-bold shrink-0">
-                <ShieldCheck className="w-3 h-3" /> Đã xác thực
+            {(branchProfile?.verifiedBadge || liveSpa.verified === true) && (
+              <span
+                data-testid="spa-detail-verified-badge"
+                className="hidden sm:inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-sky-600 text-white text-[10px] font-black shrink-0"
+              >
+                <Award className="w-3 h-3" /> Spa Xác Thực
               </span>
             )}
           </div>
@@ -361,6 +396,172 @@ export const SpaDetailModal = ({
               )}
             </div>
 
+            {/* Real Space Gallery & Hygiene Standards (Admin-Moderated) */}
+            {branchProfile && (
+              <div
+                data-testid="customer-spa-space-gallery"
+                className="p-4 rounded-2xl bg-purple-50/60 dark:bg-purple-950/20 border border-purple-200/80 dark:border-purple-800/50 space-y-3 text-xs"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 font-black text-purple-900 dark:text-purple-100">
+                    <Camera className="w-4 h-4 text-purple-600" />
+                    <span>Không gian Thực tế &amp; Tiêu chuẩn Vệ sinh ({branchProfile.hygieneScore}/100)</span>
+                  </div>
+                  {onOpenCompare && (
+                    <button
+                      type="button"
+                      data-testid="spa-detail-compare-btn"
+                      onClick={() => {
+                        onClose();
+                        onOpenCompare(branchProfile.id);
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-purple-600 hover:bg-purple-700 text-white text-[10.5px] font-extrabold inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Scale className="w-3 h-3" />
+                      <span>So sánh vệ sinh các chi nhánh</span>
+                    </button>
+                  )}
+                </div>
+
+                <div className="text-[11px] text-slate-700 dark:text-slate-200 space-y-1">
+                  <div>
+                    <strong>Quy trình khử trùng:</strong> {branchProfile.sterilizationProtocol}
+                  </div>
+                  <div className="flex flex-wrap gap-1.5 pt-0.5">
+                    {branchProfile.hasCatSeparation && (
+                      <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold">
+                        ✓ Khu tách riêng cho Mèo
+                      </span>
+                    )}
+                    {branchProfile.hasCamera247 && (
+                      <span className="px-2 py-0.5 rounded-full bg-sky-100 text-sky-800 text-[10px] font-bold">
+                        ✓ Camera giám sát 24/7
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                {/* Category Filter Pills */}
+                <div className="flex flex-wrap gap-1">
+                  <button
+                    type="button"
+                    data-testid="customer-space-cat-ALL"
+                    onClick={() => setSpaceCatFilter('ALL')}
+                    className={`px-2 py-1 rounded-lg text-[10.5px] font-bold cursor-pointer ${
+                      spaceCatFilter === 'ALL'
+                        ? 'bg-purple-600 text-white'
+                        : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700'
+                    }`}
+                  >
+                    Tất cả ({(branchProfile.approvedMedia || []).length})
+                  </button>
+                  {BRANCH_MEDIA_CATEGORIES.map((c) => (
+                    <button
+                      key={c.id}
+                      type="button"
+                      data-testid={`customer-space-cat-${c.id}`}
+                      onClick={() => setSpaceCatFilter(c.id)}
+                      className={`px-2 py-1 rounded-lg text-[10.5px] font-bold cursor-pointer ${
+                        spaceCatFilter === c.id
+                          ? 'bg-purple-600 text-white'
+                          : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700'
+                      }`}
+                    >
+                      {c.shortLabel}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="grid grid-cols-2 gap-2" data-testid="customer-spa-approved-media-grid">
+                  {(branchProfile.approvedMedia || [])
+                    .filter((m) => spaceCatFilter === 'ALL' || m.category === spaceCatFilter)
+                    .map((m) => (
+                      <div
+                        key={m.id}
+                        data-testid={`customer-space-media-${m.id}`}
+                        className="rounded-xl overflow-hidden bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700"
+                      >
+                        <img src={m.imageUrl} alt={m.title} className="w-full h-24 object-cover" />
+                        <div className="p-2">
+                          <div className="text-[11px] font-extrabold text-slate-900 dark:text-white truncate">
+                            {m.title}
+                          </div>
+                          {m.caption && (
+                            <p className="text-[10px] text-slate-500 line-clamp-1">{m.caption}</p>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                </div>
+              </div>
+            )}
+
+            {/* Dynamic Pricing Matrix & Transparent Surcharge Preview (Section 2) */}
+            {pricingData?.publicPackages?.length > 0 && (() => {
+              const directPkgs = pricingData.publicPackages.filter((p) => p.linkedSpaId === liveSpa.id);
+              const showPkgs =
+                directPkgs.length > 0
+                  ? directPkgs
+                  : pricingData.publicPackages.filter((p) => p.spaAccountId === 'spa-acct-1');
+              const showSurcharges = (pricingData.addons || []).filter(
+                (a) => a.isActive !== false && a.isPublicDisclosed !== false
+              );
+              return (
+                <div
+                  data-testid="spa-detail-dynamic-pricing"
+                  className="p-3.5 rounded-2xl bg-emerald-50/50 dark:bg-emerald-950/20 border border-emerald-200/80 dark:border-emerald-800/60 space-y-2.5"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="text-xs font-black text-emerald-900 dark:text-emerald-200 flex items-center gap-1.5">
+                      <ShieldCheck className="w-4 h-4 text-emerald-600" />
+                      <span>Gói giá động theo Loài/Cân nặng/Lông &amp; Phụ phí minh bạch ({showPkgs.length} gói)</span>
+                    </h3>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {showPkgs.slice(0, 4).map((pkg) => {
+                      const minP = Math.min(...(pkg.pricingMatrix || []).map((r) => Number(r.shortCoatPrice) || 0));
+                      const maxP = Math.max(...(pkg.pricingMatrix || []).map((r) => Number(r.longCoatPrice) || 0));
+                      return (
+                        <div
+                          key={pkg.id}
+                          className="p-2.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px] space-y-0.5"
+                        >
+                          <div className="font-extrabold text-slate-900 dark:text-white leading-snug">
+                            {pkg.name}
+                          </div>
+                          <div className="font-black text-orange-600 dark:text-orange-400 tabular-nums">
+                            {formatCurrency(minP)} – {formatCurrency(maxP)}
+                          </div>
+                          <div className="text-[10px] text-slate-500">
+                            Bao gồm +{pkg.defaultBufferMinutes}p đệm dọn lông &amp; khử khuẩn bàn
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                  {showSurcharges.length > 0 && (
+                    <div className="flex flex-wrap gap-1 pt-1 border-t border-emerald-200/60 dark:border-emerald-800/50 text-[10px]">
+                      {showSurcharges.slice(0, 5).map((s) => (
+                        <span
+                          key={s.code}
+                          className="px-2 py-0.5 rounded-md bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-semibold"
+                        >
+                          {s.name}:{' '}
+                          <strong className="text-purple-700 dark:text-purple-300">
+                            {s.pricingUnit === 'PERCENT'
+                              ? `+${s.priceValue}%`
+                              : s.pricingUnit === 'PER_KM'
+                              ? `${formatCurrency(s.priceValue)}/km`
+                              : formatCurrency(s.priceValue)}
+                          </strong>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+
             {/* Notable Services */}
             <div className="space-y-2.5">
               <div className="flex items-center justify-between">
@@ -421,6 +622,39 @@ export const SpaDetailModal = ({
 
           {/* RIGHT COLUMN (5 cols): Star Rating Summary, Customer Reviews & Write Review Form */}
           <div className="lg:col-span-5 p-5 sm:p-6 bg-slate-50/60 dark:bg-[#0b1320]/60 flex flex-col gap-4 lg:h-full lg:overflow-y-auto">
+            {pinnedPortfolioReviews.length > 0 && (
+              <div
+                data-testid="spa-detail-pinned-portfolio"
+                className="p-3.5 rounded-2xl bg-amber-50/90 dark:bg-amber-950/30 border-2 border-amber-300 dark:border-amber-700 space-y-2 text-xs"
+              >
+                <p className="font-black text-amber-900 dark:text-amber-200 flex items-center gap-1.5">
+                  <Award className="w-4 h-4 text-amber-600" />
+                  📌 Tác phẩm &amp; Đánh giá Đẹp được Spa ghim đầu trang ({pinnedPortfolioReviews.length})
+                </p>
+                {pinnedPortfolioReviews.map((pr) => (
+                  <div
+                    key={pr.id}
+                    className="p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-amber-200 dark:border-amber-800 flex items-start gap-2.5"
+                  >
+                    {pr.photoUrl && (
+                      <img src={pr.photoUrl} alt={pr.petName} className="w-14 h-14 rounded-lg object-cover shrink-0" />
+                    )}
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <p className="font-black text-slate-900 dark:text-white text-[11.5px]">
+                        {pr.customerName} • Bé {pr.petName} ({'★'.repeat(pr.rating)})
+                      </p>
+                      <p className="text-[11px] text-slate-600 dark:text-slate-300">"{pr.comment}"</p>
+                      {pr.spaReply && (
+                        <p className="text-[10.5px] font-semibold text-purple-700 dark:text-purple-300">
+                          Spa phản hồi: {pr.spaReply}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
             {/* Rating Breakdown Card */}
             <div className="p-4 rounded-2xl bg-white dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 shadow-xs space-y-3">
               <div className="flex items-center justify-between">

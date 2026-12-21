@@ -1,6 +1,7 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useSearchParams, Link, useNavigate } from 'react-router-dom';
 import { productService } from '../services/productService';
+import { executiveBiService } from '../services/executiveBiService';
 import { shopProfileService, SHOP_BADGE_META } from '../services/shopProfileService';
 import { marketingService } from '../services/marketingService';
 import {
@@ -77,9 +78,35 @@ export const ShopPage = () => {
     }
   }, [selectedCategory, selectedPetType, selectedLifeStage, selectedHealthTag, clearanceOnly, sortBy, searchQuery, maxPrice]);
 
+  const lastTrackedShopSearchRef = useRef('');
+
+  useEffect(() => {
+    executiveBiService.trackEvent({ eventType: 'VISIT', channel: 'SHOP', district: 'Đống Đa' });
+  }, []);
+
   useEffect(() => {
     fetchProducts();
   }, [fetchProducts]);
+
+  // Anonymous search telemetry for Executive BI Funnel & Search Gap Analysis
+  useEffect(() => {
+    if (loading) return;
+    const q = searchQuery.trim();
+    if (q.length < 2) return;
+    const sig = `${q.toLowerCase()}|${products.length}`;
+    if (lastTrackedShopSearchRef.current === sig) return;
+    const timer = setTimeout(() => {
+      lastTrackedShopSearchRef.current = sig;
+      executiveBiService.trackEvent({
+        eventType: 'SEARCH',
+        channel: 'SHOP',
+        district: 'Cầu Giấy',
+        searchQuery: q,
+        resultCount: products.length,
+      });
+    }, 450);
+    return () => clearTimeout(timer);
+  }, [searchQuery, products.length, loading]);
 
   useEffect(() => {
     const syncCategories = () => setCategories(productService.getCategoriesSync());

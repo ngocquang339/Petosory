@@ -15,6 +15,7 @@ import {
   Megaphone,
   MessageSquare,
   Scissors,
+  Handshake,
 } from 'lucide-react';
 import OrderManagement from '../components/owner/OrderManagement';
 import ProductManagement from '../components/owner/ProductManagement';
@@ -24,6 +25,7 @@ import ShopFinancePanel from '../components/shop/ShopFinancePanel';
 import ShopMarketingPanel from '../components/shop/ShopMarketingPanel';
 import ShopCrmPanel from '../components/shop/ShopCrmPanel';
 import ShopServicesPanel from '../components/shop/ShopServicesPanel';
+import ShopEcosystemPanel from '../components/shop/ShopEcosystemPanel';
 import ReturnManagementPanel from '../components/order/ReturnManagementPanel';
 import { orderService } from '../services/orderService';
 import { productService } from '../services/productService';
@@ -172,6 +174,7 @@ export const ShopDashboardPage = () => {
     { id: 'returns', label: 'Yêu cầu Trả hàng', icon: RotateCcw, badge: 0 },
     { id: 'products', label: 'Sản phẩm & Tồn kho', icon: Boxes, badge: lowStockCount, badgeColor: 'bg-amber-300 text-amber-950' },
     { id: 'services', label: 'Dịch vụ & Đặt lịch', icon: Scissors, badge: 0 },
+    { id: 'ecosystem', label: 'Liên kết Spa & B2B', icon: Handshake, badge: 0 },
     { id: 'marketing', label: 'Marketing & Ads', icon: Megaphone, badge: 0 },
     { id: 'crm', label: 'CSKH & CRM', icon: MessageSquare, badge: 0 },
     { id: 'finance', label: 'Ví & Tài chính', icon: Wallet, badge: 0 },
@@ -310,6 +313,8 @@ export const ShopDashboardPage = () => {
           shopId={shopProfile?.id || 'shop-flagship'}
           shopName={shopProfile?.shopName || user?.shopName || 'Petosory Flagship Store'}
         />
+      ) : activeTab === 'ecosystem' ? (
+        <ShopEcosystemPanel />
       ) : activeTab === 'marketing' ? (
         <ShopMarketingPanel
           products={products}

@@ -3,7 +3,9 @@ import { Link } from 'react-router-dom';
 import { BookOpen, Calendar, Clock, User, ChevronRight, Search, Radio, ShoppingBag, Store } from 'lucide-react';
 import { blogService } from '../services/blogService';
 import { marketingService } from '../services/marketingService';
+import { BLOG_CATEGORIES, applyDocumentSeo } from '../services/cmsService';
 import { formatCurrency } from '../utils/helpers';
+import PetCommunityHub from '../components/community/PetCommunityHub';
 
 export const BlogPage = () => {
   const [blogs, setBlogs] = useState([]);
@@ -21,6 +23,16 @@ export const BlogPage = () => {
       if (mkt) setMarketingState(mkt);
     };
     fetch();
+    applyDocumentSeo({
+      title: 'Cẩm nang & Cộng đồng Thú cưng | Petosory',
+      description:
+        'Kiến thức nuôi dưỡng, chọn thức ăn, chăm sóc sức khỏe thú cưng kèm sản phẩm và dịch vụ Spa gợi ý chính hãng từ Petosory.',
+    });
+    const onCmsUpdated = () => {
+      blogService.getBlogs().then((data) => setBlogs(data || []));
+    };
+    window.addEventListener('petosory:cms-updated', onCmsUpdated);
+    return () => window.removeEventListener('petosory:cms-updated', onCmsUpdated);
   }, []);
 
   const liveStreams = useMemo(
@@ -39,7 +51,7 @@ export const BlogPage = () => {
     [marketingState]
   );
 
-  const categories = ['all', 'Sức Khỏe', 'Dinh Dưỡng', 'Huấn Luyện'];
+  const categories = ['all', ...BLOG_CATEGORIES];
 
   const filteredBlogs = blogs.filter((b) => {
     const matchesCat = selectedCategory === 'all' || b.category === selectedCategory;
@@ -64,6 +76,9 @@ export const BlogPage = () => {
           Tổng hợp lời khuyên từ bác sĩ thú y hàng đầu về chế độ dinh dưỡng, phòng ngừa bệnh tật và huấn luyện tại nhà.
         </p>
       </div>
+
+      {/* Live Master Pet Taxonomy Reference + Community Q&A & Photo Sharing (UGC) */}
+      <PetCommunityHub />
 
       {/* Shop Livestreams (Admin-Permitted & Moderated) */}
       {liveStreams.length > 0 && (
@@ -187,11 +202,12 @@ export const BlogPage = () => {
       </div>
 
       {/* Blogs Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-8" data-testid="blogs-editorial-grid">
         {filteredBlogs.map((blog) => (
           <Link
             key={blog.id}
-            to={`/blogs/${blog.id}`}
+            data-testid={`blog-card-${blog.id}`}
+            to={`/blogs/${blog.slug || blog.id}`}
             className="group bg-white dark:bg-slate-800 rounded-2xl border border-slate-100 dark:border-slate-700/60 overflow-hidden shadow-xs hover:shadow-xl transition-all duration-300 flex flex-col"
           >
             <div className="aspect-video overflow-hidden bg-slate-100 relative">
@@ -224,6 +240,21 @@ export const BlogPage = () => {
                 <p className="text-xs text-slate-500 line-clamp-2 leading-relaxed">
                   {blog.excerpt}
                 </p>
+
+                {((blog.linkedProducts?.length || 0) > 0 || (blog.linkedSpas?.length || 0) > 0) && (
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    {(blog.linkedProducts?.length || 0) > 0 && (
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-orange-50 dark:bg-orange-950/40 text-orange-700 dark:text-orange-300">
+                        🛍️ {blog.linkedProducts.length} SP gợi ý
+                      </span>
+                    )}
+                    {(blog.linkedSpas?.length || 0) > 0 && (
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-purple-50 dark:bg-purple-950/40 text-purple-700 dark:text-purple-300">
+                        🐾 {blog.linkedSpas.length} Dịch vụ Spa
+                      </span>
+                    )}
+                  </div>
+                )}
               </div>
 
               <div className="flex items-center justify-between text-xs pt-3 border-t border-slate-100 dark:border-slate-700 text-slate-400">

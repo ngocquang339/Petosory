@@ -19,6 +19,14 @@ import { spaService } from '../../services/spaService';
 import { formatCurrency } from '../../utils/helpers';
 import Button from '../common/Button';
 import Modal from '../common/Modal';
+import AdminSpaKycMediaPanel from './AdminSpaKycMediaPanel';
+import AdminSpaPricingPanel from './AdminSpaPricingPanel';
+import AdminSpaSchedulingPanel from './AdminSpaSchedulingPanel';
+import AdminSpaCareOpsPanel from './AdminSpaCareOpsPanel';
+import AdminSpaPetCrmPanel from './AdminSpaPetCrmPanel';
+import AdminEcosystemPanel from './AdminEcosystemPanel';
+import AdminSpaGrowthPanel from './AdminSpaGrowthPanel';
+import AdminSpaSafetyHealthPanel from './AdminSpaSafetyHealthPanel';
 
 const REJECT_PRESETS = [
   'Thiếu giấy phép kinh doanh / chứng chỉ hành nghề thú y hợp lệ',
@@ -48,6 +56,7 @@ const getSpaStatusBadge = (status) => {
 };
 
 export const AdminSpaModeration = ({ spas = [], onSpasChanged, onNotify }) => {
+  const [spaAdminView, setSpaAdminView] = useState('kyc_review'); // 'kyc_review' | 'media_content' | 'map_spas'
   const [statusFilter, setStatusFilter] = useState('ALL'); // 'ALL' | 'PENDING' | 'APPROVED' | 'REJECTED'
   const [searchQuery, setSearchQuery] = useState('');
   const [busyId, setBusyId] = useState(null);
@@ -136,6 +145,56 @@ export const AdminSpaModeration = ({ spas = [], onSpasChanged, onNotify }) => {
 
   return (
     <div className="space-y-5">
+      {/* 6 Sub-Tabs for Complete Spa Governance */}
+      <div className="bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700 p-2.5 flex flex-wrap items-center gap-2">
+        {[
+          { id: 'kyc_review', label: '1. Thẩm định KYC & Nhãn Spa Xác Thực', testId: 'admin-spa-sub-kyc' },
+          { id: 'media_content', label: '2. Hậu kiểm Chi nhánh & Thư viện Ảnh', testId: 'admin-spa-sub-media' },
+          { id: 'map_spas', label: `3. Duyệt cơ sở lên Bản đồ (${counts.PENDING} chờ)`, testId: 'admin-spa-sub-map' },
+          { id: 'capacity_gov', label: '4. Năng lực & Tự động khóa Slot', testId: 'admin-spa-sub-capacity' },
+          { id: 'audit_logs', label: '5. Audit Log Nhân viên Spa', testId: 'admin-spa-sub-audit' },
+          { id: 'pricing_gov', label: '6. Danh mục, Duyệt gói Y tế & Trần phụ phí', testId: 'admin-spa-sub-pricing' },
+          { id: 'scheduling_gov', label: '7. Nhân sự, SLA, Khiếu nại & Walk-in', testId: 'admin-spa-sub-scheduling' },
+          { id: 'care_ops_gov', label: '8. Đón-Trả, Bằng chứng & Camera', testId: 'admin-spa-sub-care-ops' },
+          { id: 'pet_crm_gov', label: '9. Pet Passport, Combo Escrow & CRM', testId: 'admin-spa-sub-pet-crm' },
+          { id: 'ecosystem_gov', label: '10. Hệ sinh thái Shop ↔ Spa', testId: 'admin-spa-sub-ecosystem' },
+          { id: 'growth_reviews_gov', label: '11. Giờ Vàng, Ads Map, Chat & Review', testId: 'admin-spa-sub-growth' },
+          { id: 'safety_health_gov', label: '12. Sự cố Khẩn, Sức khỏe & Kháng nghị', testId: 'admin-spa-sub-safety' },
+        ].map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            data-testid={t.testId}
+            onClick={() => setSpaAdminView(t.id)}
+            className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+              spaAdminView === t.id
+                ? 'bg-slate-900 dark:bg-rose-600 text-white shadow-xs'
+                : 'bg-slate-100 dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+            }`}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      {spaAdminView === 'pricing_gov' ? (
+        <AdminSpaPricingPanel onNotify={onNotify} />
+      ) : spaAdminView === 'scheduling_gov' ? (
+        <AdminSpaSchedulingPanel onNotify={onNotify} />
+      ) : spaAdminView === 'care_ops_gov' ? (
+        <AdminSpaCareOpsPanel onNotify={onNotify} />
+      ) : spaAdminView === 'pet_crm_gov' ? (
+        <AdminSpaPetCrmPanel onNotify={onNotify} />
+      ) : spaAdminView === 'ecosystem_gov' ? (
+        <AdminEcosystemPanel onNotify={onNotify} />
+      ) : spaAdminView === 'growth_reviews_gov' ? (
+        <AdminSpaGrowthPanel onNotify={onNotify} />
+      ) : spaAdminView === 'safety_health_gov' ? (
+        <AdminSpaSafetyHealthPanel onNotify={onNotify} />
+      ) : spaAdminView !== 'map_spas' ? (
+        <AdminSpaKycMediaPanel mode={spaAdminView} onNotify={onNotify} />
+      ) : (
+      <>
       {/* KPI Summary */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-white dark:bg-slate-800 p-4 rounded-2xl border border-slate-100 dark:border-slate-700 shadow-xs">
@@ -448,6 +507,8 @@ export const AdminSpaModeration = ({ spas = [], onSpasChanged, onNotify }) => {
           </form>
         )}
       </Modal>
+      </>
+      )}
     </div>
   );
 };

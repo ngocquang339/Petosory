@@ -92,6 +92,117 @@ import {
   calculateServiceBookingFinance,
   buildShopServiceSettlementSummary,
 } from '../src/services/shopServicesBookingService.js';
+import {
+  SEED_SPA_KYC_PROFILES,
+  SEED_SPA_BRANCHES,
+  SEED_SPA_BRANCH_MEDIA,
+  SEED_SPA_CAPACITIES,
+  SEED_SPA_SUB_ACCOUNTS,
+  SEED_SPA_AUDIT_LOGS,
+  scanSpaOffPlatformContent,
+  computeBranchEffectiveSlotCap,
+} from '../src/services/spaProfileService.js';
+import {
+  SEED_MASTER_SERVICE_CATEGORIES,
+  SEED_SPA_SERVICE_PACKAGES,
+  SEED_SPA_ADDONS_SURCHARGES,
+  SEED_ADMIN_SURCHARGE_CAPS,
+  scanMedicalInterventionRisk,
+  calculateDynamicPackageEstimate,
+} from '../src/services/spaPricingService.js';
+import {
+  SEED_GROOMER_PROFILES,
+  SEED_SCHEDULING_CONFIG,
+  SEED_GROOMER_COMPLAINTS,
+  isGroomerAvailableOnDate,
+  computeSpaOperationalScore,
+} from '../src/services/spaSchedulingService.js';
+import {
+  SEED_CARE_OPS_CONFIG,
+  buildWaiverClauses,
+} from '../src/services/spaCareOpsService.js';
+import {
+  SEED_SPA_CRM_CONFIG,
+  SEED_PET_PASSPORTS,
+  SEED_PREPAID_COMBOS,
+  SEED_REMINDER_RULES,
+  maskRealPhone,
+} from '../src/services/spaPetCrmService.js';
+import {
+  SEED_ECO_CONFIG,
+  SEED_B2B_VERIFICATIONS,
+  SEED_B2B_CATALOG,
+  SEED_COMARKETING_CAMPAIGNS,
+  resolveB2BUnitPrice,
+} from '../src/services/ecosystemService.js';
+import {
+  SEED_SPA_GROWTH_CONFIG,
+  SEED_HAPPY_HOUR_DEALS,
+  SEED_HYPERLOCAL_ADS,
+} from '../src/services/spaGrowthService.js';
+import {
+  INCIDENT_TYPES,
+  SEED_SAFETY_HEALTH_CONFIG,
+} from '../src/services/spaSafetyHealthService.js';
+import {
+  SEED_MASTER_PET_TAXONOMY,
+  SEED_COMMUNITY_UGC_POSTS,
+  SEED_COMMUNITY_UGC_COMMENTS,
+  SEED_COMMUNITY_UGC_REPORTS,
+  COMMUNITY_REPORT_REASONS,
+} from '../src/services/customerGovernanceService.js';
+import {
+  DEFAULT_CMS_HOMEPAGE_CONFIG,
+  DEFAULT_CMS_LAYOUT_BLOCKS,
+  SEED_SCHEDULED_CAMPAIGNS,
+  SEED_CMS_BLOGS,
+  DEFAULT_SITE_CONTACT,
+  SEED_PAGE_SEO_RULES,
+  SEED_SEO_REDIRECTS,
+  SEED_STATIC_PAGES,
+  SEED_FAQ_ITEMS,
+  slugifyVi,
+} from '../src/services/cmsService.js';
+import {
+  DEFAULT_PNL_CONFIG,
+  SEED_GATEWAY_STATEMENTS,
+  SEED_SAAS_SUBSCRIPTIONS,
+  DEFAULT_LOYALTY_CONFIG,
+  SEED_LOYALTY_POINT_LOTS,
+  DEFAULT_TAX_POLICY,
+  SEED_ACCOUNTING_EXPORT_LOGS,
+  normalizeGatewayId,
+  parseGatewayStatementCsv,
+  runReconciliationEngine,
+  computePlatformPnl,
+  computeLoyaltyLiability,
+  computeTaxAndAccountingLedger,
+  buildAccountingCsv,
+  buildAccountingExcelXml,
+} from '../src/services/platformFinanceService.js';
+import {
+  VALID_FUNNEL_EVENTS,
+  DEFAULT_BI_ASSUMPTIONS,
+  SEED_SEARCH_GAPS,
+  normalizeVietnameseKeyword,
+  matchHanoiDistrict,
+  computeFunnelAnalytics,
+  computeRetentionAndLtvCac,
+  computeSearchGapAnalysis,
+  computeDemandHeatmap,
+} from '../src/services/executiveBiService.js';
+import {
+  DEFAULT_FRAUD_RULES,
+  SEED_FRAUD_ALERTS,
+  LEGAL_POLICY_TYPES,
+  SEED_LEGAL_POLICIES,
+  SEED_LEGAL_CONSENT_LOGS,
+  HELPDESK_CATEGORY_MAP,
+  SEED_HELPDESK_TICKETS,
+  runFraudDetectionScan,
+  getPendingConsentsForUser,
+  computeHelpdeskMetrics,
+} from '../src/services/trustLegalHelpdeskService.js';
 
 // Load optional .env entries into process.env without external dependencies
 try {
@@ -855,42 +966,98 @@ const getTodayIso = () => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
 
-const getSpaSlotsForDate = (spa, dateStr) => {
-  const { openMin, closeMin } = parseWorkingHours(spa.openTime);
+const resolveLiveCapacityForSpa = (spa) => {
+  const linkedBranch = (state?.spaBranches || []).find((b) => b.linkedSpaId === spa.id);
+  const capRec = linkedBranch ? state?.spaCapacities?.get(linkedBranch.id) : null;
+  if (!capRec) {
+    return {
+      openTime: spa.openTime,
+      capacity: Number(spa.slotCapacity) || 1,
+      autoCloseFullSlots: true,
+      branchId: linkedBranch?.id || null,
+    };
+  }
+  return {
+    openTime: `${capRec.openHour || '08:00'} - ${capRec.closeHour || '20:30'}`,
+    capacity: computeBranchEffectiveSlotCap(capRec),
+    autoCloseFullSlots: capRec.autoCloseFullSlots !== false,
+    branchId: linkedBranch.id,
+  };
+};
+
+const computeMaxOverlapForWindow = (spaId, dateStr, candStart, candEnd) => {
+  const overlapping = [];
+  for (const b of state.bookings.values()) {
+    if (b.spaId !== spaId || b.bookingDate !== dateStr || b.status === 'CANCELLED') continue;
+    const bStart = timeToMinutes(b.bookingTime);
+    if (bStart === null) continue;
+    const bDur = Math.max(30, Number(b.totalBlockedMinutes || b.estimatedDurationMinutes) || 60);
+    const bEnd = bStart + bDur;
+    if (bStart < candEnd && candStart < bEnd) {
+      overlapping.push({ start: Math.max(candStart, bStart), end: Math.min(candEnd, bEnd) });
+    }
+  }
+  if (overlapping.length === 0) return 0;
+  // Exact sweep-line max concurrent bookings inside [candStart, candEnd)
+  const events = [];
+  for (const iv of overlapping) {
+    events.push({ t: iv.start, d: 1 });
+    events.push({ t: iv.end, d: -1 });
+  }
+  events.sort((a, b) => (a.t !== b.t ? a.t - b.t : a.d - b.d));
+  let cur = 0;
+  let peak = 0;
+  for (const ev of events) {
+    cur += ev.d;
+    if (cur > peak) peak = cur;
+  }
+  return peak;
+};
+
+const getSpaSlotsForDate = (spa, dateStr, opts = {}) => {
+  const liveCap = resolveLiveCapacityForSpa(spa);
+  const { openMin, closeMin } = parseWorkingHours(liveCap.openTime);
   const now = getNowDate();
   const todayStr = getTodayIso();
   const nowMinutes = now.getHours() * 60 + now.getMinutes();
-  const capacity = Number(spa.slotCapacity) || 1;
+  const capacity = liveCap.capacity;
   const forceFullToday = dateStr === todayStr && spa.hasSlotsToday === false;
+
+  const hasCustomTiming =
+    opts &&
+    ((opts.durationMinutes !== undefined && Number(opts.durationMinutes) > 0) ||
+      (opts.bufferMinutes !== undefined && Number(opts.bufferMinutes) >= 0));
+  const durationMinutes = hasCustomTiming ? Math.max(30, Number(opts.durationMinutes) || 60) : 60;
+  const bufferMinutes = hasCustomTiming ? Math.max(0, Number(opts.bufferMinutes) || 0) : 0;
+  const requiredTotalMinutes = durationMinutes + bufferMinutes;
 
   return STANDARD_SLOTS.map((time) => {
     const mins = timeToMinutes(time);
-    const inHours = mins !== null && mins >= openMin && mins + 60 <= closeMin;
+    const candEnd = mins !== null ? mins + requiredTotalMinutes : null;
+    const inHours = mins !== null && mins >= openMin && candEnd <= closeMin;
     const isPast =
       dateStr < todayStr || (dateStr === todayStr && mins !== null && mins <= nowMinutes);
-    let bookedCount = 0;
-    for (const b of state.bookings.values()) {
-      if (
-        b.spaId === spa.id &&
-        b.bookingDate === dateStr &&
-        b.bookingTime === time &&
-        b.status !== 'CANCELLED'
-      ) {
-        bookedCount += 1;
-      }
-    }
-    const isBooked = forceFullToday || bookedCount >= capacity;
-    const endHour = String(Math.floor((mins + 60) / 60)).padStart(2, '0');
-    const endMin = String((mins + 60) % 60).padStart(2, '0');
+    const bookedCount =
+      mins !== null ? computeMaxOverlapForWindow(spa.id, dateStr, mins, candEnd) : 0;
+    const autoClosedByCapacity = liveCap.autoCloseFullSlots && bookedCount >= capacity;
+    const isBooked = forceFullToday || autoClosedByCapacity;
+    const endHour = String(Math.floor(candEnd / 60)).padStart(2, '0');
+    const endMin = String(candEnd % 60).padStart(2, '0');
     const available =
       Boolean(spa.isOpen) && Boolean(spa.acceptingBookings) && inHours && !isPast && !isBooked;
 
     return {
       time,
+      endTime: `${endHour}:${endMin}`,
       label: `${time} - ${endHour}:${endMin}`,
       inWorkingHours: inHours,
       isPast,
       isBooked,
+      autoClosedByCapacity,
+      durationMinutes,
+      bufferMinutes,
+      totalBlockedMinutes: requiredTotalMinutes,
+      capacity,
       bookedCount,
       remainingCapacity: available ? Math.max(0, capacity - bookedCount) : 0,
       available,
@@ -2310,6 +2477,2728 @@ async function persistServiceBookingToSupabase(b) {
   }
 }
 
+// ---------- Spa Owner Section 1 (Part 1 & 2): KYC Legal/Certificates, Multi-Branch & Real Space Media Supabase Sync ----------
+async function persistSpaKycProfileToSupabase(p) {
+  if (!supabase || sandboxMode || !p?.id) return;
+  try {
+    await supabase.from('spa_kyc_profiles').upsert(
+      {
+        id: p.id,
+        owner_email: p.ownerEmail,
+        brand_name: p.brandName,
+        owner_full_name: p.ownerFullName,
+        cccd_number: p.cccdNumber,
+        cccd_doc_name: p.cccdDocName || null,
+        business_license_no: p.businessLicenseNo,
+        business_license_doc_name: p.businessLicenseDocName || null,
+        bank_name: p.bankName,
+        bank_account_no: p.bankAccountNo,
+        bank_account_holder: p.bankAccountHolder,
+        lead_groomer_name: p.leadGroomerName || null,
+        grooming_cert_no: p.groomingCertNo || null,
+        grooming_cert_doc_name: p.groomingCertDocName || null,
+        has_pet_hotel: Boolean(p.hasPetHotel),
+        hygiene_cert_no: p.hygieneCertNo || null,
+        vaccination_log_doc_name: p.vaccinationLogDocName || null,
+        kyc_status: p.kycStatus || 'PENDING_REVIEW',
+        inspection_method: p.inspectionMethod || 'DOCUMENT_ONLY',
+        verified_badge: Boolean(p.verifiedBadge),
+        admin_note: p.adminNote || null,
+        reviewed_by: p.reviewedBy || null,
+        reviewed_at: p.reviewedAt || null,
+        created_at: p.createdAt || formatNowVi(),
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+async function persistSpaBranchToSupabase(b) {
+  if (!supabase || sandboxMode || !b?.id) return;
+  try {
+    await supabase.from('spa_branches').upsert(
+      {
+        id: b.id,
+        spa_account_id: b.spaAccountId,
+        linked_spa_id: b.linkedSpaId || null,
+        branch_name: b.branchName,
+        address: b.address,
+        district: b.district,
+        open_time: b.openTime || '08:00 - 20:30',
+        description: b.description || '',
+        sterilization_protocol: b.sterilizationProtocol || '',
+        sanitization_frequency: b.sanitizationFrequency || '',
+        has_cat_separation: Boolean(b.hasCatSeparation),
+        has_camera_247: Boolean(b.hasCamera247),
+        hotel_cage_tiers: Array.isArray(b.hotelCageTiers) ? b.hotelCageTiers : [],
+        equipment_summary: b.equipmentSummary || '',
+        hygiene_score: Number(b.hygieneScore) || 90,
+        content_moderation_status: b.contentModerationStatus || 'APPROVED',
+        detected_violations: Array.isArray(b.detectedViolations) ? b.detectedViolations : [],
+        admin_moderation_note: b.adminModerationNote || null,
+        is_active: b.isActive !== false,
+        created_at: b.createdAt || formatNowVi(),
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+async function persistSpaBranchMediaToSupabase(m) {
+  if (!supabase || sandboxMode || !m?.id) return;
+  try {
+    await supabase.from('spa_branch_media').upsert(
+      {
+        id: m.id,
+        branch_id: m.branchId,
+        spa_account_id: m.spaAccountId,
+        category: m.category || 'BATH_DRY',
+        title: m.title,
+        caption: m.caption || '',
+        image_url: m.imageUrl,
+        moderation_status: m.moderationStatus || 'PENDING',
+        violation_flags: Array.isArray(m.violationFlags) ? m.violationFlags : [],
+        admin_note: m.adminNote || null,
+        reviewed_by: m.reviewedBy || null,
+        reviewed_at: m.reviewedAt || null,
+        created_at: m.createdAt || formatNowVi(),
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+// ---------- Spa Owner Section 1 (Part 3 & 4): Capacity Setup, Sub-Accounts & Audit Log Supabase Sync ----------
+async function persistSpaCapacityToSupabase(c) {
+  if (!supabase || sandboxMode || !c?.branchId) return;
+  try {
+    await supabase.from('spa_branch_capacities').upsert(
+      {
+        branch_id: c.branchId,
+        spa_account_id: c.spaAccountId,
+        grooming_tables: Number(c.groomingTables) || 2,
+        bath_tubs: Number(c.bathTubs) || 2,
+        standard_cages: Number(c.standardCages) || 0,
+        vip_glass_rooms: Number(c.vipGlassRooms) || 0,
+        cat_zone_cages: Number(c.catZoneCages) || 0,
+        open_hour: c.openHour || '08:00',
+        close_hour: c.closeHour || '20:30',
+        auto_close_full_slots: c.autoCloseFullSlots !== false,
+        admin_max_slot_cap: c.adminMaxSlotCap ?? null,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'branch_id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+async function persistSpaSubAccountToSupabase(s) {
+  if (!supabase || sandboxMode || !s?.id) return;
+  try {
+    await supabase.from('spa_sub_accounts').upsert(
+      {
+        id: s.id,
+        spa_account_id: s.spaAccountId,
+        full_name: s.fullName,
+        email: s.email,
+        staff_role: s.staffRole,
+        assigned_branch_id: s.assignedBranchId || null,
+        permissions_note: s.permissionsNote || '',
+        status: s.status || 'ACTIVE',
+        created_at: s.createdAt || formatNowVi(),
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+async function persistSpaBookingAssignmentToSupabase(a) {
+  if (!supabase || sandboxMode || !a?.bookingId) return;
+  try {
+    await supabase.from('spa_booking_assignments').upsert(
+      {
+        booking_id: a.bookingId,
+        spa_account_id: a.spaAccountId || 'spa-acct-1',
+        assigned_groomer_id: a.assignedGroomerId || null,
+        assigned_groomer_name: a.assignedGroomerName || null,
+        grooming_stage: a.groomingStage || 'WAITING',
+        progress_note: a.progressNote || '',
+        updated_by: a.updatedBy || '',
+        updated_at: a.updatedAt || formatNowVi(),
+      },
+      { onConflict: 'booking_id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+async function persistSpaAuditLogToSupabase(log) {
+  if (!supabase || sandboxMode || !log?.id) return;
+  try {
+    await supabase.from('spa_audit_logs').upsert(
+      {
+        id: log.id,
+        spa_account_id: log.spaAccountId || 'spa-acct-1',
+        branch_id: log.branchId || null,
+        actor_type: log.actorType || 'OWNER',
+        sub_account_id: log.subAccountId || null,
+        actor_name: log.actorName,
+        staff_role: log.staffRole,
+        action: log.action,
+        target_id: log.targetId || null,
+        detail: log.detail,
+        created_at: log.createdAt || formatNowVi(),
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+async function persistSpaCategoryToSupabase(cat) {
+  if (!supabase || sandboxMode || !cat?.id) return;
+  try {
+    await supabase.from('spa_master_service_categories').upsert(
+      {
+        id: cat.id,
+        name: cat.name,
+        description: cat.description || '',
+        requires_vet_license: Boolean(cat.requiresVetLicense),
+        is_active: cat.isActive !== false,
+        sort_order: Number(cat.sortOrder) || 1,
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+async function persistSpaPackageToSupabase(pkg) {
+  if (!supabase || sandboxMode || !pkg?.id) return;
+  try {
+    await supabase.from('spa_service_packages').upsert(
+      {
+        id: pkg.id,
+        spa_account_id: pkg.spaAccountId || 'spa-acct-1',
+        linked_spa_id: pkg.linkedSpaId || 'real-pethealth-tqd',
+        category_id: pkg.categoryId || 'HYGIENE_BATH',
+        name: pkg.name,
+        description: pkg.description || '',
+        applicable_species: pkg.applicableSpecies || 'both',
+        pricing_matrix: Array.isArray(pkg.pricingMatrix) ? pkg.pricingMatrix : [],
+        default_buffer_minutes: Number(pkg.defaultBufferMinutes) || 15,
+        approval_status: pkg.approvalStatus || 'APPROVED',
+        medical_risk_flags: Array.isArray(pkg.medicalRiskFlags) ? pkg.medicalRiskFlags : [],
+        admin_note: pkg.adminNote || null,
+        reviewed_by: pkg.reviewedBy || null,
+        reviewed_at: pkg.reviewedAt || null,
+        is_active: pkg.isActive !== false,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+async function persistSpaAddonToSupabase(item) {
+  if (!supabase || sandboxMode || !item?.id) return;
+  try {
+    await supabase.from('spa_addons_surcharges').upsert(
+      {
+        id: item.id,
+        spa_account_id: item.spaAccountId || 'spa-acct-1',
+        linked_spa_id: item.linkedSpaId || 'real-pethealth-tqd',
+        code: item.code,
+        name: item.name,
+        addon_type: item.addonType || 'ADDON',
+        pricing_unit: item.pricingUnit || 'FIXED',
+        price_value: Number(item.priceValue) || 0,
+        duration_minutes: Number(item.durationMinutes) || 0,
+        description: item.description || '',
+        is_public_disclosed: item.isPublicDisclosed !== false,
+        is_active: item.isActive !== false,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+async function persistSpaSurchargeCapToSupabase(cap) {
+  if (!supabase || sandboxMode || !cap?.code) return;
+  try {
+    await supabase.from('spa_surcharge_admin_caps').upsert(
+      {
+        code: cap.code,
+        label: cap.label,
+        pricing_unit: cap.pricingUnit || 'FIXED',
+        max_allowed_value: Number(cap.maxAllowedValue) || 0,
+        require_public_disclosure: cap.requirePublicDisclosure !== false,
+        updated_by: cap.updatedBy || 'Admin',
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'code' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+async function persistSpaGroomerToSupabase(g) {
+  if (!supabase || sandboxMode || !g?.id) return;
+  try {
+    await supabase.from('spa_groomer_profiles').upsert(
+      {
+        id: g.id,
+        spa_account_id: g.spaAccountId || 'spa-acct-1',
+        linked_spa_id: g.linkedSpaId || 'real-pethealth-tqd',
+        sub_account_id: g.subAccountId || null,
+        full_name: g.fullName,
+        avatar_url: g.avatarUrl || '',
+        years_experience: Number(g.yearsExperience) || 2,
+        specialties: Array.isArray(g.specialties) ? g.specialties : [],
+        bio: g.bio || '',
+        portfolio_images: Array.isArray(g.portfolioImages) ? g.portfolioImages : [],
+        weekly_schedule: g.weeklySchedule || {},
+        blocked_leaves: Array.isArray(g.blockedLeaves) ? g.blockedLeaves : [],
+        commission_rate_percent: Number(g.commissionRatePercent) || 25,
+        rating: Number(g.rating) || 4.9,
+        review_count: Number(g.reviewCount) || 0,
+        complaint_count: Number(g.complaintCount) || 0,
+        status: g.status || 'ACTIVE',
+        admin_warning_note: g.adminWarningNote || null,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+async function persistSpaSchedulingConfigToSupabase(cfg) {
+  if (!supabase || sandboxMode || !cfg?.spaAccountId) return;
+  try {
+    await supabase.from('spa_scheduling_config').upsert(
+      {
+        spa_account_id: cfg.spaAccountId,
+        auto_confirm_online_bookings: Boolean(cfg.autoConfirmOnlineBookings),
+        allow_customer_groomer_selection: cfg.allowCustomerGroomerSelection !== false,
+        response_sla_hours: Number(cfg.responseSlaHours) || 2,
+        max_complaints_before_alert: Number(cfg.maxComplaintsBeforeAlert) || 2,
+        late_reschedule_count: Number(cfg.lateRescheduleCount) || 0,
+        late_cancel_count: Number(cfg.lateCancelCount) || 0,
+        sla_breach_count: Number(cfg.slaBreachCount) || 0,
+        operational_score: Number(cfg.operationalScore) || 100,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'spa_account_id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+async function persistSpaComplaintToSupabase(c) {
+  if (!supabase || sandboxMode || !c?.id) return;
+  try {
+    await supabase.from('spa_groomer_complaints').upsert(
+      {
+        id: c.id,
+        spa_account_id: c.spaAccountId || 'spa-acct-1',
+        groomer_id: c.groomerId,
+        groomer_name: c.groomerName,
+        booking_id: c.bookingId || null,
+        customer_name: c.customerName,
+        customer_email: c.customerEmail || '',
+        severity: c.severity || 'HIGH',
+        category: c.category || 'ROUGH_HANDLING',
+        description: c.description,
+        status: c.status || 'OPEN',
+        admin_action_note: c.adminActionNote || null,
+        reviewed_by: c.reviewedBy || null,
+        created_at: c.createdAt || formatNowVi(),
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+async function persistSpaProposalToSupabase(p) {
+  if (!supabase || sandboxMode || !p?.id) return;
+  try {
+    await supabase.from('spa_booking_change_proposals').upsert(
+      {
+        id: p.id,
+        booking_id: p.bookingId,
+        spa_account_id: p.spaAccountId || 'spa-acct-1',
+        change_type: p.changeType,
+        proposed_date: p.proposedDate || null,
+        proposed_time: p.proposedTime || null,
+        proposed_groomer_id: p.proposedGroomerId || null,
+        proposed_groomer_name: p.proposedGroomerName || null,
+        reason: p.reason,
+        status: p.status || 'PENDING_CUSTOMER',
+        is_last_minute: Boolean(p.isLastMinute),
+        created_by: p.createdBy || '',
+        created_at: p.createdAt || formatNowVi(),
+        responded_at: p.respondedAt || null,
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+async function persistSpaCheckinToSupabase(c) {
+  if (!supabase || sandboxMode || !c?.id) return;
+  try {
+    await supabase.from('spa_digital_checkins').upsert(
+      {
+        id: c.id,
+        booking_id: c.bookingId,
+        spa_account_id: c.spaAccountId || 'spa-acct-1',
+        customer_user_id: String(c.customerUserId || ''),
+        pet_name: c.petName,
+        actual_weight_kg: c.actualWeightKg ?? null,
+        skin_condition: c.skinCondition || 'NORMAL',
+        coat_condition: c.coatCondition || 'NORMAL',
+        parasite_status: c.parasiteStatus || 'NONE',
+        vaccination_verified: Boolean(c.vaccinationVerified),
+        vaccination_note: c.vaccinationNote || '',
+        pre_existing_conditions: Array.isArray(c.preExistingConditions) ? c.preExistingConditions : [],
+        health_notes: c.healthNotes || '',
+        evidence_media: Array.isArray(c.evidenceMedia) ? c.evidenceMedia : [],
+        waiver_clauses: Array.isArray(c.waiverClauses) ? c.waiverClauses : [],
+        status: c.status || 'PENDING_SIGNATURE',
+        customer_signature_name: c.customerSignatureName || null,
+        customer_signed_at: c.customerSignedAt || null,
+        evidence_hash: c.evidenceHash,
+        is_immutable: Boolean(c.isImmutable),
+        created_by: c.createdBy || '',
+        created_at: c.createdAt || formatNowVi(),
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+async function persistSpaAdjustmentToSupabase(a) {
+  if (!supabase || sandboxMode || !a?.id) return;
+  try {
+    await supabase.from('spa_onsite_adjustments').upsert(
+      {
+        id: a.id,
+        booking_id: a.bookingId,
+        spa_account_id: a.spaAccountId || 'spa-acct-1',
+        customer_user_id: String(a.customerUserId || ''),
+        reason_type: a.reasonType || 'HEAVY_MATTING',
+        title: a.title,
+        description: a.description || '',
+        proof_image_url: a.proofImageUrl || '',
+        original_price: Number(a.originalPrice) || 0,
+        delta_amount: Number(a.deltaAmount) || 0,
+        proposed_total_price: Number(a.proposedTotalPrice) || 0,
+        status: a.status || 'PENDING_CUSTOMER',
+        customer_responded_at: a.customerRespondedAt || null,
+        customer_note: a.customerNote || null,
+        created_by: a.createdBy || '',
+        created_at: a.createdAt || formatNowVi(),
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+async function persistSpaDiaryLogToSupabase(d) {
+  if (!supabase || sandboxMode || !d?.id) return;
+  try {
+    await supabase.from('spa_pet_diary_logs').upsert(
+      {
+        id: d.id,
+        booking_id: d.bookingId,
+        spa_account_id: d.spaAccountId || 'spa-acct-1',
+        customer_user_id: String(d.customerUserId || ''),
+        log_date: d.logDate,
+        meal_time: d.mealTime || '',
+        food_intake: d.foodIntake || '',
+        hygiene_note: d.hygieneNote || '',
+        walk_note: d.walkNote || '',
+        caption: d.caption || '',
+        media_url: d.mediaUrl || '',
+        media_type: d.mediaType || 'image',
+        created_by: d.createdBy || '',
+        created_at: d.createdAt || formatNowVi(),
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+async function persistSpaCameraToSupabase(cam) {
+  if (!supabase || sandboxMode || !cam?.bookingId) return;
+  try {
+    await supabase.from('spa_boarding_cameras').upsert(
+      {
+        booking_id: cam.bookingId,
+        spa_account_id: cam.spaAccountId || 'spa-acct-1',
+        customer_user_id: String(cam.customerUserId || ''),
+        cage_label: cam.cageLabel,
+        stream_preview_url: cam.streamPreviewUrl,
+        is_live: Boolean(cam.isLive),
+        admin_revoked: Boolean(cam.adminRevoked),
+        admin_revoke_reason: cam.adminRevokeReason || null,
+        updated_by: cam.updatedBy || '',
+        updated_at: cam.updatedAt || formatNowVi(),
+      },
+      { onConflict: 'booking_id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+async function persistSpaCareOpsConfigToSupabase(cfg) {
+  if (!supabase || sandboxMode || !cfg?.id) return;
+  try {
+    await supabase.from('spa_care_ops_config').upsert(
+      {
+        id: cfg.id,
+        min_daily_diary_updates: Number(cfg.minDailyDiaryUpdates) || 2,
+        enforce_price_lock: cfg.enforcePriceLock !== false,
+        require_owner_only_camera: cfg.requireOwnerOnlyCamera !== false,
+        escrow_hold_hours: Number(cfg.escrowHoldHours) || 72,
+        updated_by: cfg.updatedBy || 'Admin',
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+async function persistSpaPetTaxiToSupabase(trip) {
+  if (!supabase || sandboxMode || !trip?.bookingId) return;
+  try {
+    await supabase.from('spa_pet_taxi_trips').upsert(
+      {
+        booking_id: trip.bookingId,
+        spa_account_id: trip.spaAccountId || 'spa-acct-1',
+        customer_user_id: String(trip.customerUserId || ''),
+        pet_name: trip.petName || '',
+        driver_name: trip.driverName || '',
+        driver_phone: trip.driverPhone || '',
+        vehicle_info: trip.vehicleInfo || '',
+        pickup_address: trip.pickupAddress || '',
+        status: trip.status || 'ASSIGNED',
+        pickup_photo_url: trip.pickupPhotoUrl || null,
+        pickup_note: trip.pickupNote || null,
+        picked_up_at: trip.pickedUpAt || null,
+        customer_confirmed_pickup: Boolean(trip.customerConfirmedPickup),
+        customer_pickup_confirmed_at: trip.customerPickupConfirmedAt || null,
+        dropoff_photo_url: trip.dropoffPhotoUrl || null,
+        dropoff_note: trip.dropoffNote || null,
+        dropped_off_at: trip.droppedOffAt || null,
+        customer_confirmed_dropoff: Boolean(trip.customerConfirmedDropoff),
+        customer_dropoff_confirmed_at: trip.customerDropoffConfirmedAt || null,
+        timeline: Array.isArray(trip.timeline) ? trip.timeline : [],
+        handover_hash: trip.handoverHash || '',
+        updated_by: trip.updatedBy || '',
+        updated_at: trip.updatedAt || formatNowVi(),
+      },
+      { onConflict: 'booking_id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+async function persistSpaCheckoutToSupabase(co) {
+  if (!supabase || sandboxMode || !co?.bookingId) return;
+  try {
+    await supabase.from('spa_checkout_handovers').upsert(
+      {
+        booking_id: co.bookingId,
+        spa_account_id: co.spaAccountId || 'spa-acct-1',
+        customer_user_id: String(co.customerUserId || ''),
+        pet_name: co.petName || '',
+        before_photo_url: co.beforePhotoUrl || '',
+        after_photo_url: co.afterPhotoUrl || '',
+        pet_condition_stable: co.petConditionStable !== false,
+        handover_notes: co.handoverNotes || '',
+        base_service_price: Number(co.baseServicePrice) || 0,
+        approved_upsells_total: Number(co.approvedUpsellsTotal) || 0,
+        pet_taxi_fee: Number(co.petTaxiFee) || 0,
+        final_invoice_total: Number(co.finalInvoiceTotal) || 0,
+        deposit_paid_amount: Number(co.depositPaidAmount) || 0,
+        remaining_due_amount: Number(co.remainingDueAmount) || 0,
+        remaining_paid: Boolean(co.remainingPaid),
+        remaining_payment_method: co.remainingPaymentMethod || null,
+        remaining_paid_at: co.remainingPaidAt || null,
+        spa_checked_out_by: co.spaCheckedOutBy || '',
+        spa_checked_out_at: co.spaCheckedOutAt || formatNowVi(),
+        customer_confirmed_safe: Boolean(co.customerConfirmedSafe),
+        customer_confirmed_at: co.customerConfirmedAt || null,
+        customer_review_rating: co.customerReviewRating || null,
+        customer_review_comment: co.customerReviewComment || null,
+        customer_reviewed_at: co.customerReviewedAt || null,
+        escrow_status: co.escrowStatus || 'AWAITING_CUSTOMER_CONFIRM',
+        escrow_hold_hours: Number(co.escrowHoldHours) || 72,
+        escrow_started_at: co.escrowStartedAt || null,
+        escrow_release_at: co.escrowReleaseAt || null,
+        platform_commission_amount: Number(co.platformCommissionAmount) || 0,
+        net_payout_to_spa: Number(co.netPayoutToSpa) || 0,
+        escrow_settled_at: co.escrowSettledAt || null,
+        escrow_admin_note: co.escrowAdminNote || null,
+        checkout_hash: co.checkoutHash || '',
+      },
+      { onConflict: 'booking_id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+const computePetTaxiIntegrityHash = (trip) =>
+  crypto
+    .createHash('sha256')
+    .update(
+      JSON.stringify({
+        bookingId: trip.bookingId,
+        driverName: trip.driverName,
+        status: trip.status,
+        pickupPhotoUrl: trip.pickupPhotoUrl || null,
+        pickedUpAt: trip.pickedUpAt || null,
+        customerConfirmedPickup: Boolean(trip.customerConfirmedPickup),
+        dropoffPhotoUrl: trip.dropoffPhotoUrl || null,
+        droppedOffAt: trip.droppedOffAt || null,
+        customerConfirmedDropoff: Boolean(trip.customerConfirmedDropoff),
+        timelineCount: Array.isArray(trip.timeline) ? trip.timeline.length : 0,
+      })
+    )
+    .digest('hex');
+
+const computeCheckoutIntegrityHash = (co) =>
+  crypto
+    .createHash('sha256')
+    .update(
+      JSON.stringify({
+        bookingId: co.bookingId,
+        beforePhotoUrl: co.beforePhotoUrl,
+        afterPhotoUrl: co.afterPhotoUrl,
+        finalInvoiceTotal: co.finalInvoiceTotal,
+        remainingDueAmount: co.remainingDueAmount,
+        remainingPaid: Boolean(co.remainingPaid),
+        customerConfirmedSafe: Boolean(co.customerConfirmedSafe),
+        customerConfirmedAt: co.customerConfirmedAt || null,
+        escrowStartedAt: co.escrowStartedAt || null,
+        escrowReleaseAt: co.escrowReleaseAt || null,
+      })
+    )
+    .digest('hex');
+
+// --- Spa Section 5: Pet Passport, Prepaid Combo Escrow & CRM Supabase Persistence ---
+async function persistSpaPetPassportToSupabase(pp) {
+  if (!supabase || sandboxMode || !pp?.id) return;
+  try {
+    await supabase.from('spa_pet_passports').upsert(
+      {
+        id: pp.id,
+        customer_user_id: String(pp.customerUserId || ''),
+        customer_email: pp.customerEmail || '',
+        owner_name: pp.ownerName || '',
+        owner_phone: pp.ownerPhone || '',
+        pet_name: pp.petName || '',
+        species: pp.species || 'dog',
+        breed: pp.breed || '',
+        weight_kg: Number(pp.weightKg) || 5,
+        allergies: Array.isArray(pp.allergies) ? pp.allergies : [],
+        vaccination_history: Array.isArray(pp.vaccinationHistory) ? pp.vaccinationHistory : [],
+        temperament_traits: Array.isArray(pp.temperamentTraits) ? pp.temperamentTraits : [],
+        sensitivity_level: pp.sensitivityLevel || 'LOW',
+        share_with_shops: Boolean(pp.shareWithShops),
+        style_reference_photos: Array.isArray(pp.styleReferencePhotos) ? pp.styleReferencePhotos : [],
+        spa_professional_notes: Array.isArray(pp.spaProfessionalNotes) ? pp.spaProfessionalNotes : [],
+        updated_at: pp.updatedAt || formatNowVi(),
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+async function persistSpaPrepaidComboToSupabase(cmb) {
+  if (!supabase || sandboxMode || !cmb?.id) return;
+  try {
+    await supabase.from('spa_prepaid_combos').upsert(
+      {
+        id: cmb.id,
+        spa_account_id: cmb.spaAccountId || 'spa-acct-1',
+        spa_name: cmb.spaName || '',
+        title: cmb.title || '',
+        description: cmb.description || '',
+        paid_sessions: Number(cmb.paidSessions) || 5,
+        bonus_sessions: Number(cmb.bonusSessions) || 0,
+        total_sessions: Number(cmb.totalSessions) || 5,
+        total_price: Number(cmb.totalPrice) || 0,
+        validity_days: Number(cmb.validityDays) || 90,
+        is_active: cmb.isActive !== false,
+        created_at: cmb.createdAt || formatNowVi(),
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+async function persistSpaCustomerPassToSupabase(pass) {
+  if (!supabase || sandboxMode || !pass?.id) return;
+  try {
+    await supabase.from('spa_customer_passes').upsert(
+      {
+        id: pass.id,
+        combo_id: pass.comboId,
+        combo_title: pass.comboTitle,
+        spa_account_id: pass.spaAccountId || 'spa-acct-1',
+        spa_name: pass.spaName || '',
+        customer_user_id: String(pass.customerUserId || ''),
+        customer_email: pass.customerEmail || '',
+        customer_name: pass.customerName || '',
+        pet_passport_id: pass.petPassportId || null,
+        pet_name: pass.petName || '',
+        total_sessions: Number(pass.totalSessions) || 1,
+        used_sessions: Number(pass.usedSessions) || 0,
+        remaining_sessions: Number(pass.remainingSessions) || 0,
+        total_paid: Number(pass.totalPaid) || 0,
+        per_session_value: Number(pass.perSessionValue) || 0,
+        escrow_held_amount: Number(pass.escrowHeldAmount) || 0,
+        escrow_released_amount: Number(pass.escrowReleasedAmount) || 0,
+        platform_commission_earned: Number(pass.platformCommissionEarned) || 0,
+        escrow_frozen: Boolean(pass.escrowFrozen),
+        escrow_freeze_reason: pass.escrowFreezeReason || null,
+        qr_token: pass.qrToken,
+        status: pass.status || 'ACTIVE',
+        expires_at: pass.expiresAt || '',
+        redemption_history: Array.isArray(pass.redemptionHistory) ? pass.redemptionHistory : [],
+        purchased_at: pass.purchasedAt || formatNowVi(),
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+async function persistSpaReminderRuleToSupabase(r) {
+  if (!supabase || sandboxMode || !r?.id) return;
+  try {
+    await supabase.from('spa_reminder_rules').upsert(
+      {
+        id: r.id,
+        spa_account_id: r.spaAccountId || 'spa-acct-1',
+        title: r.title,
+        cycle_days: Number(r.cycleDays) || 21,
+        promo_code: r.promoCode || null,
+        promo_offer: r.promoOffer || null,
+        message_template: r.messageTemplate || '',
+        is_active: r.isActive !== false,
+        created_at: r.createdAt || formatNowVi(),
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+async function persistSpaReminderLogToSupabase(l) {
+  if (!supabase || sandboxMode || !l?.id) return;
+  try {
+    await supabase.from('spa_reminder_logs').upsert(
+      {
+        id: l.id,
+        rule_id: l.ruleId,
+        spa_account_id: l.spaAccountId || 'spa-acct-1',
+        spa_name: l.spaName || '',
+        customer_user_id: String(l.customerUserId || ''),
+        customer_email: l.customerEmail || '',
+        pet_name: l.petName || '',
+        cycle_days: Number(l.cycleDays) || 21,
+        promo_code: l.promoCode || null,
+        promo_offer: l.promoOffer || null,
+        message: l.message || '',
+        sent_at: l.sentAt || formatNowVi(),
+        iso_sent_at: l.isoSentAt || new Date().toISOString(),
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+async function persistSpaInternalFlagToSupabase(f) {
+  if (!supabase || sandboxMode || !f?.id) return;
+  try {
+    await supabase.from('spa_internal_flags').upsert(
+      {
+        id: f.id,
+        spa_account_id: f.spaAccountId || 'spa-acct-1',
+        pet_passport_id: f.petPassportId || null,
+        customer_user_id: String(f.customerUserId || ''),
+        customer_name: f.customerName || '',
+        pet_name: f.petName || '',
+        flag_type: f.flagType || 'PET_CARE_NOTE',
+        note: f.note || '',
+        moderation_status: f.moderationStatus || 'ACTIVE',
+        admin_moderation_reason: f.adminModerationReason || null,
+        created_by: f.createdBy || '',
+        created_at: f.createdAt || formatNowVi(),
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+async function persistSpaTwoWayReviewToSupabase(rv) {
+  if (!supabase || sandboxMode || !rv?.id) return;
+  try {
+    await supabase.from('spa_twoway_reviews').upsert(
+      {
+        id: rv.id,
+        booking_id: rv.bookingId || null,
+        spa_account_id: rv.spaAccountId || 'spa-acct-1',
+        spa_name: rv.spaName || '',
+        groomer_name: rv.groomerName || '',
+        customer_user_id: String(rv.customerUserId || ''),
+        customer_name: rv.customerName || '',
+        pet_name: rv.petName || '',
+        spa_rating: Number(rv.spaRating) || 5,
+        groomer_rating: Number(rv.groomerRating) || 5,
+        comment: rv.comment || '',
+        created_at: rv.createdAt || formatNowVi(),
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+async function persistSpaCrmConfigToSupabase(cfg) {
+  if (!supabase || sandboxMode || !cfg?.id) return;
+  try {
+    await supabase.from('spa_crm_config').upsert(
+      {
+        id: cfg.id,
+        mask_phone_after_service: cfg.maskPhoneAfterService !== false,
+        max_auto_reminders_per_week: Number(cfg.maxAutoRemindersPerWeek) || 2,
+        combo_commission_rate: Number(cfg.comboCommissionRate) || 0.1,
+        updated_by: cfg.updatedBy || 'Admin',
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+// --- Section 6: Shop <-> Spa Cross-Ecosystem Supabase Persistence ---
+async function persistEcoAffiliateCartToSupabase(cart) {
+  if (!supabase || sandboxMode || !cart?.id) return;
+  try {
+    await supabase.from('eco_affiliate_carts').upsert(
+      {
+        id: cart.id,
+        tracking_code: cart.trackingCode,
+        spa_account_id: cart.spaAccountId || 'spa-acct-1',
+        spa_name: cart.spaName || '',
+        shop_id: cart.shopId || 'shop-flagship',
+        shop_name: cart.shopName || '',
+        customer_user_id: String(cart.customerUserId || ''),
+        customer_email: cart.customerEmail || '',
+        customer_name: cart.customerName || '',
+        pet_name: cart.petName || '',
+        clinical_reason: cart.clinicalReason || '',
+        items: Array.isArray(cart.items) ? cart.items : [],
+        subtotal: Number(cart.subtotal) || 0,
+        commission_rate: Number(cart.commissionRate) || 0.08,
+        commission_amount: Number(cart.commissionAmount) || 0,
+        status: cart.status || 'SENT',
+        linked_order_id: cart.linkedOrderId || null,
+        purchased_at: cart.purchasedAt || null,
+        created_by: cart.createdBy || '',
+        created_at: cart.createdAt || formatNowVi(),
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+async function persistEcoB2BCatalogToSupabase(item) {
+  if (!supabase || sandboxMode || !item?.id) return;
+  try {
+    await supabase.from('eco_b2b_catalog').upsert(
+      {
+        id: item.id,
+        shop_id: item.shopId || 'shop-flagship',
+        shop_name: item.shopName || '',
+        sku: item.sku || '',
+        name: item.name || '',
+        category: item.category || '',
+        unit_label: item.unitLabel || '',
+        image: item.image || null,
+        retail_price: Number(item.retailPrice) || 0,
+        wholesale_price: Number(item.wholesalePrice) || 0,
+        min_order_qty: Number(item.minOrderQty) || 1,
+        tier2_qty: Number(item.tier2Qty) || 5,
+        tier2_price: Number(item.tier2Price) || 0,
+        stock: Number(item.stock) || 0,
+        is_active: item.isActive !== false,
+        created_at: item.createdAt || formatNowVi(),
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+async function persistEcoB2BOrderToSupabase(ord) {
+  if (!supabase || sandboxMode || !ord?.id) return;
+  try {
+    await supabase.from('eco_b2b_orders').upsert(
+      {
+        id: ord.id,
+        spa_account_id: ord.spaAccountId || 'spa-acct-1',
+        spa_name: ord.spaName || '',
+        shop_id: ord.shopId || 'shop-flagship',
+        shop_name: ord.shopName || '',
+        items: Array.isArray(ord.items) ? ord.items : [],
+        subtotal: Number(ord.subtotal) || 0,
+        b2b_fee_rate: Number(ord.b2bFeeRate) || 0.025,
+        b2b_platform_fee: Number(ord.b2bPlatformFee) || 0,
+        vat_amount: Number(ord.vatAmount) || 0,
+        total_payable: Number(ord.totalPayable) || 0,
+        net_payout_to_shop: Number(ord.netPayoutToShop) || 0,
+        restock_cycle_days: Number(ord.restockCycleDays) || 0,
+        status: ord.status || 'PENDING_SHOP',
+        invoice_code: ord.invoiceCode || null,
+        invoice_issued_at: ord.invoiceIssuedAt || null,
+        note: ord.note || '',
+        created_at: ord.createdAt || formatNowVi(),
+        updated_at: ord.updatedAt || formatNowVi(),
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+async function persistEcoComarketingToSupabase(camp) {
+  if (!supabase || sandboxMode || !camp?.id) return;
+  try {
+    await supabase.from('eco_comarketing_campaigns').upsert(
+      {
+        id: camp.id,
+        title: camp.title || '',
+        direction: camp.direction || 'SPA_TO_SHOP',
+        initiator_role: camp.initiatorRole || 'spa_owner',
+        spa_account_id: camp.spaAccountId || 'spa-acct-1',
+        spa_name: camp.spaName || '',
+        shop_id: camp.shopId || 'shop-flagship',
+        shop_name: camp.shopName || '',
+        voucher_code: camp.voucherCode || '',
+        discount_type: camp.discountType || 'fixed',
+        discount_value: Number(camp.discountValue) || 0,
+        min_trigger_amount: Number(camp.minTriggerAmount) || 0,
+        min_redeem_amount: Number(camp.minRedeemAmount) || 0,
+        area_tag: camp.areaTag || '',
+        status: camp.status || 'PROPOSED',
+        accepted_by: camp.acceptedBy || null,
+        accepted_at: camp.acceptedAt || null,
+        claimed_by_users: Array.isArray(camp.claimedByUsers) ? camp.claimedByUsers : [],
+        redeemed_count: Number(camp.redeemedCount) || 0,
+        attributed_gmv: Number(camp.attributedGmv) || 0,
+        created_at: camp.createdAt || formatNowVi(),
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+async function persistEcoB2BVerificationToSupabase(ver) {
+  if (!supabase || sandboxMode || !ver?.accountId) return;
+  try {
+    await supabase.from('eco_b2b_verifications').upsert(
+      {
+        account_id: ver.accountId,
+        role: ver.role,
+        business_name: ver.businessName,
+        tax_code: ver.taxCode || '',
+        status: ver.status || 'PENDING',
+        admin_note: ver.adminNote || '',
+        verified_at: ver.verifiedAt || formatNowVi(),
+      },
+      { onConflict: 'account_id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+async function persistEcoConfigToSupabase(cfg) {
+  if (!supabase || sandboxMode || !cfg?.id) return;
+  try {
+    await supabase.from('eco_config').upsert(
+      {
+        id: cfg.id,
+        affiliate_commission_rate: Number(cfg.affiliateCommissionRate) || 0.08,
+        b2b_platform_fee_rate: Number(cfg.b2bPlatformFeeRate) || 0.025,
+        retail_platform_fee_rate: Number(cfg.retailPlatformFeeRate) || 0.08,
+        allow_comarketing_stacking: Boolean(cfg.allowComarketingStacking),
+        updated_by: cfg.updatedBy || 'Admin',
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+async function persistEcoClickCollectToSupabase(p) {
+  if (!supabase || sandboxMode || !p?.id) return;
+  try {
+    await supabase.from('eco_click_collect_parcels').upsert(
+      {
+        id: p.id,
+        parcel_code: p.parcelCode,
+        order_id: p.orderId,
+        booking_id: p.bookingId || null,
+        booking_code: p.bookingCode || null,
+        customer_user_id: String(p.customerUserId || ''),
+        customer_email: p.customerEmail || '',
+        customer_name: p.customerName || '',
+        pet_name: p.petName || '',
+        shop_id: p.shopId || 'shop-flagship',
+        shop_name: p.shopName || '',
+        spa_id: p.spaId || 'real-pethealth-tqd',
+        spa_name: p.spaName || '',
+        spa_branch_address: p.spaBranchAddress || '',
+        purpose: p.purpose || 'COLLECT_AT_SPA',
+        items: Array.isArray(p.items) ? p.items : [],
+        subtotal: Number(p.subtotal) || 0,
+        status: p.status || 'ORDER_PLACED',
+        current_custodian: p.currentCustodian || 'SHOP_OWNER',
+        shop_dispatch_note: p.shopDispatchNote || null,
+        shop_dispatch_photo_url: p.shopDispatchPhotoUrl || null,
+        shop_dispatched_at: p.shopDispatchedAt || null,
+        spa_receive_note: p.spaReceiveNote || null,
+        spa_receive_photo_url: p.spaReceivePhotoUrl || null,
+        spa_received_at: p.spaReceivedAt || null,
+        spa_usage_note: p.spaUsageNote || null,
+        spa_usage_photo_url: p.spaUsagePhotoUrl || null,
+        spa_used_at: p.spaUsedAt || null,
+        spa_handover_note: p.spaHandoverNote || null,
+        spa_handover_photo_url: p.spaHandoverPhotoUrl || null,
+        spa_handed_over_at: p.spaHandedOverAt || null,
+        customer_confirmed_handover: Boolean(p.customerConfirmedHandover),
+        customer_confirmed_at: p.customerConfirmedAt || null,
+        issue_type: p.issueType || null,
+        issue_note: p.issueNote || null,
+        admin_liability_party: p.adminLiabilityParty || null,
+        admin_resolution_note: p.adminResolutionNote || null,
+        admin_resolved_at: p.adminResolvedAt || null,
+        custody_timeline: Array.isArray(p.custodyTimeline) ? p.custodyTimeline : [],
+        custody_hash: p.custodyHash || '',
+        created_at: p.createdAt || formatNowVi(),
+        updated_at: p.updatedAt || formatNowVi(),
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+const computeCustodyHash = (p) =>
+  crypto
+    .createHash('sha256')
+    .update(
+      JSON.stringify({
+        parcelCode: p.parcelCode,
+        orderId: p.orderId,
+        bookingCode: p.bookingCode || null,
+        status: p.status,
+        currentCustodian: p.currentCustodian,
+        shopDispatchedAt: p.shopDispatchedAt || null,
+        spaReceivedAt: p.spaReceivedAt || null,
+        spaUsedAt: p.spaUsedAt || null,
+        spaHandedOverAt: p.spaHandedOverAt || null,
+        customerConfirmedHandover: Boolean(p.customerConfirmedHandover),
+        adminLiabilityParty: p.adminLiabilityParty || null,
+        timelineCount: Array.isArray(p.custodyTimeline) ? p.custodyTimeline.length : 0,
+      })
+    )
+    .digest('hex');
+
+const haversineKmServer = (lat1, lng1, lat2, lng2) => {
+  const toRad = (deg) => (deg * Math.PI) / 180;
+  const R = 6371;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+};
+
+// Admin Anti-Leak Chat Filter: automatically masks external URLs/social links FIRST, then VN phone numbers cleanly
+const filterOffPlatformChatText = (rawText) => {
+  let masked = sanitizeText(rawText, 600);
+  const blockedReasons = [];
+
+  const linkRegex = /(?:https?:\/\/|www\.)[^\s]+|(?:fb\.com|facebook\.com|zalo\.me|t\.me|instagram\.com|tiktok\.com)[^\s]*/gi;
+  if (linkRegex.test(masked)) {
+    blockedReasons.push('Chứa đường dẫn / mạng xã hội ngoài sàn');
+    masked = masked.replace(linkRegex, '[ĐÃ CHẶN LINK NGOÀI]');
+  }
+
+  const phoneRegex = /(?:\+?84|0)(?:[\s.\-_]*\d){8,10}/g;
+  if (phoneRegex.test(masked)) {
+    blockedReasons.push('Chứa số điện thoại liên hệ ngoài sàn');
+    masked = masked.replace(phoneRegex, '[ĐÃ ẨN SĐT]');
+  }
+
+  return {
+    maskedText: masked,
+    rawBlocked: blockedReasons.length > 0,
+    blockedReasons,
+  };
+};
+
+async function persistSpaHappyHourToSupabase(d) {
+  if (!supabase || sandboxMode || !d?.id) return;
+  try {
+    await supabase.from('spa_happy_hour_deals').upsert(
+      {
+        id: d.id,
+        spa_id: d.spaId,
+        spa_name: d.spaName,
+        title: d.title,
+        days_of_week: d.daysOfWeek || [1, 2, 3, 4],
+        start_hour: Number(d.startHour) || 9,
+        end_hour: Number(d.endHour) || 15,
+        discount_type: d.discountType || 'percent',
+        discount_value: Number(d.discountValue) || 10,
+        min_order_amount: Number(d.minOrderAmount) || 0,
+        is_active: d.isActive !== false,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip if table not migrated yet
+  }
+}
+
+async function persistSpaHyperlocalAdToSupabase(ad) {
+  if (!supabase || sandboxMode || !ad?.id) return;
+  try {
+    await supabase.from('spa_hyperlocal_ads').upsert(
+      {
+        id: ad.id,
+        spa_id: ad.spaId,
+        spa_name: ad.spaName,
+        headline: ad.headline,
+        lat: Number(ad.lat) || 21.0168,
+        lng: Number(ad.lng) || 105.8235,
+        radius_km: Number(ad.radiusKm) || 5,
+        cpc_bid: Number(ad.cpcBid) || 3500,
+        total_budget: Number(ad.totalBudget) || 0,
+        spent_budget: Number(ad.spentBudget) || 0,
+        daily_budget: Number(ad.dailyBudget) || 0,
+        impressions: Number(ad.impressions) || 0,
+        valid_clicks: Number(ad.validClicks) || 0,
+        blocked_fraud_clicks: Number(ad.blockedFraudClicks) || 0,
+        status: ad.status || 'ACTIVE',
+        admin_note: ad.adminNote || null,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+async function persistSpaAdClickLogToSupabase(log) {
+  if (!supabase || sandboxMode || !log?.id) return;
+  try {
+    await supabase.from('spa_ad_click_logs').upsert(
+      {
+        id: log.id,
+        ad_id: log.adId,
+        spa_id: log.spaId,
+        clicker_key: log.clickerKey,
+        distance_km: log.distanceKm ?? null,
+        cpc_charged: Number(log.cpcCharged) || 0,
+        is_fraud: Boolean(log.isFraud),
+        fraud_reason: log.fraudReason || null,
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+async function persistSpaConsultChatToSupabase(chat) {
+  if (!supabase || sandboxMode || !chat?.id) return;
+  try {
+    await supabase.from('spa_consult_chats').upsert(
+      {
+        id: chat.id,
+        spa_id: chat.spaId,
+        spa_name: chat.spaName,
+        customer_user_id: chat.customerUserId,
+        customer_name: chat.customerName,
+        pet_name: chat.petName || null,
+        coat_photo_url: chat.coatPhotoUrl || null,
+        estimated_detangle_fee: Number(chat.estimatedDetangleFee) || 0,
+        estimated_package_note: chat.estimatedPackageNote || null,
+        messages: chat.messages || [],
+        violations_count: Number(chat.violationsCount) || 0,
+        status: chat.status || 'OPEN',
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+async function persistSpaVerifiedReviewToSupabase(rev) {
+  if (!supabase || sandboxMode || !rev?.id) return;
+  try {
+    await supabase.from('spa_verified_reviews').upsert(
+      {
+        id: rev.id,
+        spa_id: rev.spaId,
+        spa_name: rev.spaName,
+        booking_id: rev.bookingId,
+        booking_code: rev.bookingCode || null,
+        customer_user_id: rev.customerUserId,
+        customer_name: rev.customerName,
+        pet_name: rev.petName || null,
+        rating: Number(rev.rating) || 5,
+        comment: rev.comment,
+        photo_url: rev.photoUrl || null,
+        spa_reply: rev.spaReply || null,
+        spa_replied_at: rev.spaRepliedAt || null,
+        is_pinned_portfolio: Boolean(rev.isPinnedPortfolio),
+        report_status: rev.reportStatus || 'NONE',
+        report_reason: rev.reportReason || null,
+        reported_at: rev.reportedAt || null,
+        admin_decision_note: rev.adminDecisionNote || null,
+        admin_resolved_at: rev.adminResolvedAt || null,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+async function persistSpaGrowthConfigToSupabase(cfg) {
+  if (!supabase || sandboxMode || !cfg) return;
+  try {
+    await supabase.from('spa_growth_config').upsert(
+      {
+        id: cfg.id || 'default',
+        min_ad_budget: Number(cfg.minAdBudget) || 100000,
+        min_cpc_bid: Number(cfg.minCpcBid) || 1500,
+        max_cpc_bid: Number(cfg.maxCpcBid) || 25000,
+        fraud_window_sec: Number(cfg.fraudWindowSec) || 300,
+        proximity_weight: Number(cfg.proximityWeight) || 0.6,
+        require_checkout_for_review: cfg.requireCheckoutForReview !== false,
+        block_offplatform_chat: cfg.blockOffplatformChat !== false,
+        updated_by: cfg.updatedBy || 'Admin',
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+async function persistSpaSafetyIncidentToSupabase(inc) {
+  if (!supabase || sandboxMode || !inc?.id) return;
+  try {
+    await supabase.from('spa_safety_incidents').upsert(
+      {
+        id: inc.id,
+        incident_code: inc.incidentCode,
+        spa_id: inc.spaId,
+        spa_name: inc.spaName,
+        booking_id: inc.bookingId || null,
+        booking_code: inc.bookingCode || null,
+        customer_user_id: inc.customerUserId,
+        customer_name: inc.customerName,
+        pet_name: inc.petName,
+        incident_type: inc.incidentType,
+        severity: inc.severity || 'CRITICAL',
+        description: inc.description,
+        first_aid_taken: inc.firstAidTaken,
+        nearest_vet_name: inc.nearestVetName,
+        nearest_vet_phone: inc.nearestVetPhone || null,
+        nearest_vet_address: inc.nearestVetAddress || null,
+        evidence_media_url: inc.evidenceMediaUrl || null,
+        status: inc.status || 'ALERT_TRIGGERED',
+        spa_booking_locked: Boolean(inc.spaBookingLocked),
+        insurance_partner: inc.insurancePartner || null,
+        insurance_claim_code: inc.insuranceClaimCode || null,
+        insurance_status: inc.insuranceStatus || 'NONE',
+        compensation_amount: Number(inc.compensationAmount) || 0,
+        customer_guidance: inc.customerGuidance || null,
+        customer_acknowledged: Boolean(inc.customerAcknowledged),
+        customer_ack_at: inc.customerAckAt || null,
+        admin_notes: inc.adminNotes || null,
+        timeline: inc.timeline || [],
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+async function persistSpaHealthPenaltyToSupabase(pen) {
+  if (!supabase || sandboxMode || !pen?.id) return;
+  try {
+    await supabase.from('spa_health_penalties').upsert(
+      {
+        id: pen.id,
+        spa_id: pen.spaId,
+        spa_name: pen.spaName,
+        category: pen.category,
+        points_deducted: Number(pen.pointsDeducted) || 0,
+        reason: pen.reason,
+        related_booking_id: pen.relatedBookingId || null,
+        related_review_id: pen.relatedReviewId || null,
+        status: pen.status || 'ACTIVE',
+        created_by: pen.createdBy || 'Admin',
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+async function persistSpaAppealTicketToSupabase(apl) {
+  if (!supabase || sandboxMode || !apl?.id) return;
+  try {
+    await supabase.from('spa_appeals_tickets').upsert(
+      {
+        id: apl.id,
+        ticket_code: apl.ticketCode,
+        spa_id: apl.spaId,
+        spa_name: apl.spaName,
+        request_type: apl.requestType,
+        target_penalty_id: apl.targetPenaltyId || null,
+        target_booking_id: apl.targetBookingId || null,
+        target_review_id: apl.targetReviewId || null,
+        subject: apl.subject,
+        description: apl.description,
+        evidence_url: apl.evidenceUrl || null,
+        linked_evidence_snapshot: apl.linkedEvidenceSnapshot || {},
+        status: apl.status || 'OPEN',
+        admin_decision_note: apl.adminDecisionNote || null,
+        resolved_by: apl.resolvedBy || null,
+        resolved_at: apl.resolvedAt || null,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+async function persistSpaSafetyConfigToSupabase(cfg) {
+  if (!supabase || sandboxMode || !cfg) return;
+  try {
+    await supabase.from('spa_safety_health_config').upsert(
+      {
+        id: cfg.id || 'default',
+        top_rated_min_score: Number(cfg.topRatedMinScore) || 90,
+        tier1_warn_threshold: Number(cfg.tier1WarnThreshold) || 80,
+        tier2_demote_threshold: Number(cfg.tier2DemoteThreshold) || 65,
+        tier3_suspend_threshold: Number(cfg.tier3SuspendThreshold) || 50,
+        insurance_partner_name: cfg.insurancePartnerName || 'Bảo Việt PetCare & PTI Thú Cưng',
+        auto_lock_on_critical_incident: cfg.autoLockOnCriticalIncident !== false,
+        updated_by: cfg.updatedBy || 'Admin',
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+async function persistCustomerGovToSupabase(u) {
+  if (!supabase || sandboxMode || !u?.id) return;
+  try {
+    await supabase.from('admin_customer_governance').upsert(
+      {
+        user_id: String(u.id),
+        email: u.email,
+        full_name: u.fullName || '',
+        phone: u.phone || '',
+        district: u.district || 'Đống Đa, Hà Nội',
+        account_status: u.anonymized
+          ? 'ANONYMIZED'
+          : u.banned
+          ? 'BANNED'
+          : u.suspendedUntil && Date.now() < new Date(u.suspendedUntil).getTime()
+          ? 'SUSPENDED'
+          : 'ACTIVE',
+        suspended_until: u.suspendedUntil || null,
+        abuse_flags: Array.isArray(u.abuseFlags) ? u.abuseFlags : [],
+        moderation_reason: u.moderationReason || null,
+        marketing_opt_out: Boolean(u.marketingOptOut),
+        anonymized_at: u.anonymizedAt || null,
+        updated_by: u.moderatedBy || 'Admin',
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'user_id' }
+    );
+  } catch {
+    // skip if table not migrated yet
+  }
+}
+
+async function persistPrivacyRequestToSupabase(reqObj) {
+  if (!supabase || sandboxMode || !reqObj?.id) return;
+  try {
+    await supabase.from('customer_privacy_requests').upsert(
+      {
+        id: reqObj.id,
+        request_code: reqObj.requestCode,
+        user_id: String(reqObj.userId),
+        user_email: reqObj.userEmail,
+        user_name: reqObj.userName || '',
+        request_type: reqObj.requestType,
+        reason: reqObj.reason || '',
+        status: reqObj.status || 'PENDING',
+        export_payload: reqObj.exportPayload || null,
+        accounting_vouchers_preserved: Number(reqObj.accountingVouchersPreserved) || 0,
+        admin_note: reqObj.adminNote || null,
+        resolved_by: reqObj.resolvedBy || null,
+        resolved_at: reqObj.resolvedAt || null,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+async function persistAdminUserAuditToSupabase(log) {
+  if (!supabase || sandboxMode || !log?.id) return;
+  try {
+    await supabase.from('admin_user_audit_logs').upsert(
+      {
+        id: log.id,
+        target_user_id: String(log.targetUserId),
+        target_email: log.targetEmail || '',
+        action: log.action,
+        details: log.details || '',
+        performed_by: log.performedBy || 'Admin',
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+async function persistPetTaxonomyToSupabase(tax) {
+  if (!supabase || sandboxMode || !tax?.id) return;
+  try {
+    await supabase.from('master_pet_taxonomy').upsert(
+      {
+        id: tax.id,
+        species_code: tax.speciesCode || 'other',
+        species: tax.species,
+        breeds: Array.isArray(tax.breeds) ? tax.breeds : [],
+        life_stages: Array.isArray(tax.lifeStages) ? tax.lifeStages : [],
+        weight_by_age_ranges: Array.isArray(tax.weightByAgeRanges) ? tax.weightByAgeRanges : [],
+        standard_allergies: Array.isArray(tax.standardAllergies) ? tax.standardAllergies : [],
+        vaccination_schedule: Array.isArray(tax.vaccinationSchedule) ? tax.vaccinationSchedule : [],
+        deworming_schedule: Array.isArray(tax.dewormingSchedule) ? tax.dewormingSchedule : [],
+        updated_by: tax.updatedBy || 'Admin',
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+async function persistUgcPostToSupabase(post) {
+  if (!supabase || sandboxMode || !post?.id) return;
+  try {
+    await supabase.from('community_ugc_posts').upsert(
+      {
+        id: post.id,
+        author_user_id: String(post.authorUserId),
+        author_name: post.authorName,
+        author_role: post.authorRole || 'customer',
+        species_code: post.speciesCode || 'dog',
+        title: post.title,
+        body: post.body,
+        image_url: post.imageUrl || null,
+        topic_tags: Array.isArray(post.topicTags) ? post.topicTags : [],
+        featured_topic_tag: post.featuredTopicTag || null,
+        is_pinned: Boolean(post.isPinned),
+        moderation_status: post.moderationStatus || 'PENDING',
+        moderation_reason: post.moderationReason || null,
+        moderated_by: post.moderatedBy || null,
+        likes_count: Number(post.likesCount) || 0,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+async function persistUgcCommentToSupabase(cmt) {
+  if (!supabase || sandboxMode || !cmt?.id) return;
+  try {
+    await supabase.from('community_ugc_comments').upsert(
+      {
+        id: cmt.id,
+        post_id: cmt.postId,
+        author_user_id: String(cmt.authorUserId),
+        author_name: cmt.authorName,
+        author_role: cmt.authorRole || 'customer',
+        body: cmt.body,
+        moderation_status: cmt.moderationStatus || 'APPROVED',
+        moderation_reason: cmt.moderationReason || null,
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+async function persistUgcReportToSupabase(rep) {
+  if (!supabase || sandboxMode || !rep?.id) return;
+  try {
+    await supabase.from('community_ugc_reports').upsert(
+      {
+        id: rep.id,
+        report_code: rep.reportCode,
+        target_type: rep.targetType,
+        target_id: rep.targetId,
+        post_id: rep.postId || null,
+        reporter_user_id: String(rep.reporterUserId),
+        reporter_name: rep.reporterName,
+        reason_category: rep.reasonCategory,
+        severity: rep.severity || 'NORMAL',
+        details: rep.details || null,
+        status: rep.status || 'OPEN',
+        resolution_note: rep.resolutionNote || null,
+        account_sanction: rep.accountSanction || 'NONE',
+        resolved_by: rep.resolvedBy || null,
+        resolved_at: rep.resolvedAt || null,
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+function isSafeMediaUrl(url) {
+  const s = String(url || '').trim();
+  if (!s) return true;
+  return /^(https?:\/\/|data:image\/(png|jpeg|jpg|webp|gif);base64,)/i.test(s);
+}
+
+function isSafeLinkUrl(url) {
+  const s = String(url || '').trim();
+  if (!s) return true;
+  return /^(\/[a-zA-Z0-9\-_/?=&.#%]*|#[a-zA-Z0-9\-_]+|https?:\/\/[^\s]+)$/.test(s);
+}
+
+function escapeXml(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+function normalizeRoutePath(p) {
+  const raw = String(p || '').trim();
+  if (!raw) return '';
+  const withSlash = raw.startsWith('/') ? raw : `/${raw}`;
+  return withSlash.length > 1 ? withSlash.replace(/\/+$/, '') : withSlash;
+}
+
+function hasRedirectCycle(fromPath, toPath, existingList = [], editingId = null) {
+  const targetPathOnly = String(toPath || '').split('?')[0].split('#')[0];
+  const normFrom = normalizeRoutePath(fromPath).toLowerCase();
+  const normTo = normalizeRoutePath(targetPathOnly).toLowerCase();
+  if (!normFrom || !normTo || normFrom === normTo) return true;
+  const nextMap = new Map();
+  for (const r of existingList) {
+    if (r.id === editingId || !r.isActive) continue;
+    nextMap.set(
+      normalizeRoutePath(r.fromPath).toLowerCase(),
+      normalizeRoutePath(String(r.toPath || '').split('?')[0].split('#')[0]).toLowerCase()
+    );
+  }
+  nextMap.set(normFrom, normTo);
+  const visited = new Set([normFrom]);
+  let cursor = normTo;
+  while (cursor && nextMap.has(cursor)) {
+    if (visited.has(cursor)) return true;
+    visited.add(cursor);
+    cursor = nextMap.get(cursor);
+  }
+  return visited.has(cursor);
+}
+
+async function persistSiteSettingsToSupabase() {
+  if (!supabase || sandboxMode) return;
+  try {
+    await supabase.from('cms_site_settings').upsert(
+      {
+        id: 'default',
+        site_contact: state.siteContact || DEFAULT_SITE_CONTACT,
+        page_seo_rules: state.pageSeoRules || [],
+        updated_by: 'Admin',
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+async function persistSeoRedirectToSupabase(redir) {
+  if (!supabase || sandboxMode || !redir?.id) return;
+  try {
+    await supabase.from('seo_redirects').upsert(
+      {
+        id: redir.id,
+        from_path: redir.fromPath,
+        to_path: redir.toPath,
+        status_code: Number(redir.statusCode) || 301,
+        note: redir.note || null,
+        hit_count: Number(redir.hitCount) || 0,
+        is_active: redir.isActive !== false,
+        updated_by: redir.updatedBy || 'Admin',
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+async function persistStaticPageToSupabase(pg) {
+  if (!supabase || sandboxMode || !pg?.id) return;
+  try {
+    await supabase.from('cms_static_pages').upsert(
+      {
+        id: pg.id,
+        slug: pg.slug,
+        title: pg.title,
+        section_group: pg.sectionGroup || 'COMPANY',
+        summary: pg.summary || '',
+        content: pg.content || '',
+        seo_title: pg.seoTitle || pg.title,
+        seo_description: pg.seoDescription || pg.summary || '',
+        og_image: pg.ogImage || null,
+        is_published: pg.isPublished !== false,
+        updated_by: pg.updatedBy || 'Admin',
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+async function persistFaqToSupabase(faq) {
+  if (!supabase || sandboxMode || !faq?.id) return;
+  try {
+    await supabase.from('cms_faq_items').upsert(
+      {
+        id: faq.id,
+        category: faq.category || 'Mua hàng & Giao nhận',
+        question: faq.question,
+        answer: faq.answer,
+        display_order: Number(faq.displayOrder) || 0,
+        is_published: faq.isPublished !== false,
+        updated_by: faq.updatedBy || 'Admin',
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+async function persistGatewayStatementToSupabase(st) {
+  if (!supabase || sandboxMode || !st?.id || st.isSyntheticSystemAlert) return;
+  try {
+    await supabase.from('gateway_statement_entries').upsert(
+      {
+        id: st.id,
+        batch_code: st.batchCode || 'BATCH-MANUAL',
+        gateway: normalizeGatewayId(st.gateway),
+        gateway_txn_id: st.gatewayTxnId,
+        order_ref: st.orderRef,
+        tx_type: st.txType === 'REFUND' ? 'REFUND' : 'COLLECTION',
+        statement_amount: Math.max(0, Math.round(Number(st.statementAmount) || 0)),
+        gateway_fee: Math.max(0, Math.round(Number(st.gatewayFee) || 0)),
+        gateway_status: ['SUCCESS', 'PENDING', 'FAILED'].includes(st.gatewayStatus) ? st.gatewayStatus : 'SUCCESS',
+        tx_time: st.txTime || new Date().toISOString(),
+        reconcile_status: st.reconcileStatus || 'MATCHED',
+        system_amount: Math.max(0, Math.round(Number(st.systemAmount) || 0)),
+        discrepancy_reason: st.discrepancyReason || '',
+        resolution_action: st.resolutionAction || '',
+        resolution_note: st.resolutionNote || '',
+        resolved_by: st.resolvedBy || '',
+        resolved_at: st.resolvedAt || null,
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip if table not created yet
+  }
+}
+
+async function persistSaasSubscriptionToSupabase(sub) {
+  if (!supabase || sandboxMode || !sub?.id) return;
+  try {
+    await supabase.from('platform_saas_subscriptions').upsert(
+      {
+        id: sub.id,
+        partner_id: sub.partnerId || 'partner-custom',
+        partner_name: sub.partnerName,
+        partner_type: sub.partnerType === 'SPA' ? 'SPA' : 'SHOP',
+        plan_name: sub.planName,
+        monthly_fee: Math.max(0, Math.round(Number(sub.monthlyFee) || 0)),
+        billing_period: sub.billingPeriod || '2026-12',
+        status: sub.status || 'PAID',
+        paid_at: sub.paidAt || new Date().toISOString(),
+        created_by: sub.createdBy || 'Admin',
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+async function persistPlatformPnlConfigToSupabase(cfg) {
+  if (!supabase || sandboxMode || !cfg) return;
+  try {
+    await supabase.from('platform_pnl_config').upsert(
+      {
+        id: 'default',
+        vnpay_mdr_pct: Number(cfg.vnpayMdrPct) || 1.8,
+        momo_mdr_pct: Number(cfg.momoMdrPct) || 2.0,
+        zalopay_mdr_pct: Number(cfg.zalopayMdrPct) || 1.9,
+        bank_mdr_pct: Number(cfg.bankMdrPct) || 0.3,
+        default_shop_commission_pct: Number(cfg.defaultShopCommissionPct) || 6.5,
+        default_spa_commission_pct: Number(cfg.defaultSpaCommissionPct) || 10.0,
+        freeship_subsidy_per_order: Math.max(0, Math.round(Number(cfg.freeshipSubsidyPerOrder) || 0)),
+        operating_fixed_cost: Math.max(0, Math.round(Number(cfg.operatingFixedCost) || 0)),
+        updated_by: cfg.updatedBy || 'Admin',
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+function buildPlatformFinanceOverviewSnapshot() {
+  const ordersList = Array.from(state.orders.values());
+  const bookingsList = Array.from(state.bookings.values());
+  const reconciliation = runReconciliationEngine({
+    statements: state.gatewayStatements || [],
+    orders: ordersList,
+    bookings: bookingsList,
+  });
+  const pnl = computePlatformPnl({
+    orders: ordersList,
+    bookings: bookingsList,
+    sponsoredAds: state.sponsoredAds || [],
+    spaHyperlocalAds: state.spaHyperlocalAds || [],
+    shippingClaims: state.shippingClaims || [],
+    subscriptions: state.platformSubscriptions || [],
+    pnlConfig: state.platformPnlConfig || DEFAULT_PNL_CONFIG,
+    statements: reconciliation.entries,
+  });
+  return {
+    reconciliation,
+    pnl,
+    subscriptions: state.platformSubscriptions || [],
+  };
+}
+
+function isSafeExternalHttpsUrl(rawUrl) {
+  if (!rawUrl || !String(rawUrl).trim()) return true; // optional blank field is valid
+  try {
+    const parsed = new URL(String(rawUrl).trim());
+    if (parsed.protocol !== 'https:') return false;
+    const host = parsed.hostname.toLowerCase();
+    if (
+      host === 'localhost' ||
+      host === '::1' ||
+      host.endsWith('.local') ||
+      host.endsWith('.internal') ||
+      /^127\./.test(host) ||
+      /^10\./.test(host) ||
+      /^192\.168\./.test(host) ||
+      /^169\.254\./.test(host) ||
+      /^172\.(1[6-9]|2\d|3[0-1])\./.test(host)
+    ) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function persistLoyaltyPointLotToSupabase(lot) {
+  if (!supabase || sandboxMode || !lot?.id) return;
+  try {
+    await supabase.from('loyalty_point_lots').upsert(
+      {
+        id: lot.id,
+        user_id: lot.userId || 'usr-custom',
+        user_email: lot.userEmail,
+        user_name: lot.userName,
+        source: lot.source || 'DAILY_STREAK',
+        issued_coins: Math.max(0, Math.round(Number(lot.issuedCoins) || 0)),
+        redeemed_coins: Math.max(0, Math.round(Number(lot.redeemedCoins) || 0)),
+        expired_coins: Math.max(0, Math.round(Number(lot.expiredCoins) || 0)),
+        issued_at: lot.issuedAt || new Date().toISOString(),
+        expires_at: lot.expiresAt || new Date(Date.now() + 180 * 86400000).toISOString(),
+        status: lot.status || 'ACTIVE',
+        note: lot.note || '',
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip if migration not applied yet
+  }
+}
+
+async function persistLoyaltyConfigToSupabase(cfg) {
+  if (!supabase || sandboxMode || !cfg) return;
+  try {
+    await supabase.from('loyalty_liability_config').upsert(
+      {
+        id: 'default',
+        coin_value_vnd: Math.max(1, Math.round(Number(cfg.coinValueVnd) || 10)),
+        point_expiry_days: Math.max(7, Math.round(Number(cfg.pointExpiryDays) || 180)),
+        voucher_expected_redemption_pct: Number(cfg.voucherExpectedRedemptionPct) || 35,
+        breakage_reserve_pct: Number(cfg.breakageReservePct) || 15,
+        max_redeem_pct_per_order: Number(cfg.maxRedeemPctPerOrder) || 20,
+        updated_by: cfg.updatedBy || 'Admin',
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+async function persistTaxPolicyToSupabase(pol) {
+  if (!supabase || sandboxMode || !pol) return;
+  try {
+    await supabase.from('platform_tax_policies').upsert(
+      {
+        id: 'default',
+        legal_entity_name: pol.legalEntityName,
+        tax_code: pol.taxCode,
+        accounting_standard: pol.accountingStandard || 'TT200',
+        filing_frequency: pol.filingFrequency || 'QUARTERLY',
+        service_tax_rates: pol.serviceTaxRates || [],
+        erp_provider: pol.erpProvider || 'MISA_AMIS',
+        erp_webhook_url: pol.erpWebhookUrl || '',
+        erp_sync_enabled: Boolean(pol.erpSyncEnabled),
+        updated_by: pol.updatedBy || 'Admin',
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+async function persistAccountingExportLogToSupabase(log) {
+  if (!supabase || sandboxMode || !log?.id) return;
+  try {
+    await supabase.from('accounting_export_logs').upsert(
+      {
+        id: log.id,
+        billing_period: log.billingPeriod,
+        format: log.format,
+        record_count: Number(log.recordCount) || 0,
+        total_taxable_vnd: Number(log.totalTaxableVnd) || 0,
+        total_vat_vnd: Number(log.totalVatVnd) || 0,
+        erp_status: log.erpStatus || 'EXPORTED',
+        exported_by: log.exportedBy || 'Admin',
+        exported_at: log.exportedAt || new Date().toISOString(),
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+function buildLoyaltyAndTaxSnapshot(billingPeriod = '2026-12') {
+  const safePeriod = /^\d{4}-\d{2}$/.test(String(billingPeriod || '')) ? String(billingPeriod) : '2026-12';
+  const overview = buildPlatformFinanceOverviewSnapshot();
+  const loyalty = computeLoyaltyLiability({
+    pointLots: state.loyaltyPointLots || [],
+    vouchers: Array.from(state.vouchers.values()),
+    loyaltyConfig: state.loyaltyLiabilityConfig || DEFAULT_LOYALTY_CONFIG,
+    nowDate: getNowDate(),
+  });
+  const accountingLedger = computeTaxAndAccountingLedger({
+    pnl: overview.pnl,
+    taxPolicy: state.platformTaxPolicy || DEFAULT_TAX_POLICY,
+    billingPeriod: safePeriod,
+    vatInvoices: state.vatInvoices || [],
+    orders: Array.from(state.orders.values()),
+  });
+  return {
+    loyalty,
+    taxPolicy: state.platformTaxPolicy || DEFAULT_TAX_POLICY,
+    accountingLedger,
+    exportLogs: state.accountingExportLogs || [],
+  };
+}
+
+async function persistBiTelemetryEventToSupabase(ev) {
+  if (!supabase || sandboxMode || !ev?.id) return;
+  try {
+    await supabase.from('bi_telemetry_events').upsert(
+      {
+        id: ev.id,
+        session_id: ev.sessionId,
+        event_type: ev.eventType,
+        channel: ev.channel === 'SPA' ? 'SPA' : 'SHOP',
+        district: ev.district || 'Đống Đa',
+        search_query: ev.searchQuery || '',
+        result_count: Math.max(0, Math.round(Number(ev.resultCount) || 0)),
+        target_id: ev.targetId || '',
+        created_at: ev.createdAt || new Date().toISOString(),
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip if table not created yet
+  }
+}
+
+async function persistBiSearchGapToSupabase(gap) {
+  if (!supabase || sandboxMode || !gap?.id) return;
+  try {
+    await supabase.from('bi_search_gap_actions').upsert(
+      {
+        id: gap.id,
+        keyword: gap.keyword,
+        normalized_keyword: gap.normalizedKeyword,
+        channel: gap.channel === 'SPA' ? 'SPA' : 'SHOP',
+        district: gap.district || 'Toàn Hà Nội',
+        category_hint: gap.categoryHint || 'Nguồn cung mới',
+        search_count: Math.max(1, Math.round(Number(gap.searchCount) || 1)),
+        avg_result_count: Number(gap.avgResultCount) || 0,
+        bd_status: gap.bdStatus || 'OPEN',
+        bd_assignee: gap.bdAssignee || '',
+        bd_note: gap.bdNote || '',
+        updated_by: gap.updatedBy || 'Admin',
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'normalized_keyword' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+async function persistBiAssumptionsToSupabase(cfg) {
+  if (!supabase || sandboxMode || !cfg) return;
+  try {
+    await supabase.from('bi_unit_economics_assumptions').upsert(
+      {
+        id: 'default',
+        monthly_marketing_spend_vnd: Math.max(0, Math.round(Number(cfg.monthlyMarketingSpendVnd) || 0)),
+        new_customers_acquired: Math.max(1, Math.round(Number(cfg.newCustomersAcquired) || 1)),
+        avg_gross_margin_pct: Number(cfg.avgGrossMarginPct) || 22,
+        avg_customer_lifespan_months: Number(cfg.avgCustomerLifespanMonths) || 14,
+        target_ltv_cac_ratio: Number(cfg.targetLtvCacRatio) || 3,
+        updated_by: cfg.updatedBy || 'Admin',
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+function buildExecutiveBiSnapshot(channel = 'ALL') {
+  const ordersList = Array.from(state.orders.values());
+  const bookingsList = Array.from(state.bookings.values());
+  const spasList = Array.from(state.spas.values());
+  const telemetry = state.biTelemetryEvents || [];
+
+  const funnel = computeFunnelAnalytics({
+    telemetryEvents: telemetry,
+    orders: ordersList,
+    bookings: bookingsList,
+    channel,
+  });
+  const retentionLtv = computeRetentionAndLtvCac({
+    orders: ordersList,
+    bookings: bookingsList,
+    assumptions: state.biAssumptions || DEFAULT_BI_ASSUMPTIONS,
+  });
+  const searchGaps = computeSearchGapAnalysis({
+    telemetryEvents: telemetry,
+    searchGapActions: state.biSearchGaps || [],
+  });
+  const demandHeatmap = computeDemandHeatmap({
+    telemetryEvents: telemetry,
+    spas: spasList,
+    shopProfiles: state.shopProfiles || [],
+    orders: ordersList,
+    bookings: bookingsList,
+  });
+
+  return {
+    funnel,
+    retentionLtv,
+    searchGaps,
+    demandHeatmap,
+    assumptions: state.biAssumptions || DEFAULT_BI_ASSUMPTIONS,
+  };
+}
+
+async function persistFraudAlertToSupabase(al) {
+  if (!supabase || sandboxMode || !al?.id) return;
+  try {
+    await supabase.from('fraud_alerts').upsert(
+      {
+        id: al.id,
+        signal_type: al.signalType,
+        severity: al.severity || 'HIGH',
+        risk_score: Math.max(0, Math.min(100, Math.round(Number(al.riskScore) || 75))),
+        subject_key: al.subjectKey,
+        affected_accounts: al.affectedAccounts || [],
+        evidence_summary: al.evidenceSummary || '',
+        metrics: al.metrics || {},
+        status: al.status || 'OPEN',
+        action_taken: al.actionTaken || '',
+        resolved_by: al.resolvedBy || '',
+        resolved_at: al.resolvedAt || null,
+        created_at: al.createdAt || new Date().toISOString(),
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip if table not created yet
+  }
+}
+
+async function persistFraudRulesBlocklistToSupabase() {
+  if (!supabase || sandboxMode) return;
+  try {
+    await supabase.from('fraud_blocklist_and_rules').upsert(
+      {
+        id: 'default',
+        blocked_ips: state.fraudBlockedIps || [],
+        blocked_devices: state.fraudBlockedDevices || [],
+        rules: state.fraudRules || DEFAULT_FRAUD_RULES,
+        updated_by: 'Admin',
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+async function persistLegalPolicyToSupabase(pol) {
+  if (!supabase || sandboxMode || !pol?.id) return;
+  try {
+    await supabase.from('legal_policy_versions').upsert(
+      {
+        id: pol.id,
+        policy_type: pol.policyType,
+        title: pol.title,
+        version: pol.version,
+        change_summary: pol.changeSummary || '',
+        content: pol.content || '',
+        require_reconsent: Boolean(pol.requireReconsent),
+        is_active: pol.isActive !== false,
+        published_by: pol.publishedBy || 'Admin Pháp chế',
+        published_at: pol.publishedAt || new Date().toISOString(),
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+async function persistLegalConsentLogToSupabase(log) {
+  if (!supabase || sandboxMode || !log?.id) return;
+  try {
+    await supabase.from('legal_consent_logs').upsert(
+      {
+        id: log.id,
+        user_id: log.userId,
+        user_email: log.userEmail,
+        user_name: log.userName || '',
+        user_role: log.userRole || 'customer',
+        policy_id: log.policyId,
+        policy_type: log.policyType,
+        policy_version: log.policyVersion,
+        ip_address: log.ipAddress || '',
+        user_agent: log.userAgent || '',
+        consented_at: log.consentedAt || new Date().toISOString(),
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+async function persistHelpdeskTicketToSupabase(tk) {
+  if (!supabase || sandboxMode || !tk?.id) return;
+  try {
+    await supabase.from('platform_helpdesk_tickets').upsert(
+      {
+        id: tk.id,
+        ticket_code: tk.ticketCode,
+        user_id: tk.userId,
+        user_email: tk.userEmail,
+        user_name: tk.userName,
+        category: tk.category,
+        priority: tk.priority || 'MEDIUM',
+        subject: tk.subject,
+        description: tk.description,
+        status: tk.status || 'OPEN',
+        admin_reply: tk.adminReply || '',
+        assigned_to: tk.assignedTo || '',
+        first_response_at: tk.firstResponseAt || null,
+        first_response_minutes: tk.firstResponseMinutes ?? null,
+        resolved_at: tk.resolvedAt || null,
+        csat_score: tk.csatScore ?? null,
+        csat_comment: tk.csatComment || '',
+        csat_rated_at: tk.csatRatedAt || null,
+        created_at: tk.createdAt || new Date().toISOString(),
+        updated_at: tk.updatedAt || new Date().toISOString(),
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+function buildLegalOverviewSnapshot() {
+  const policies = [...(state.legalPolicies || [])].sort(
+    (a, b) => Date.parse(b.publishedAt || 0) - Date.parse(a.publishedAt || 0)
+  );
+  const consentLogs = [...(state.legalConsentLogs || [])].sort(
+    (a, b) => Date.parse(b.consentedAt || 0) - Date.parse(a.consentedAt || 0)
+  );
+  const activePolicies = policies.filter((p) => p.isActive !== false);
+  const nonAdminUsers = Array.from(state.users.values()).filter((u) => u.role !== 'admin');
+  const requiredPolicies = activePolicies.filter((p) => p.requireReconsent);
+  const usersCompliantCount = nonAdminUsers.filter(
+    (u) =>
+      getPendingConsentsForUser({
+        userId: u.id,
+        userRole: u.role,
+        policies,
+        consentLogs,
+      }).length === 0
+  ).length;
+
+  return {
+    policies,
+    activePolicies,
+    consentLogs,
+    summary: {
+      totalVersions: policies.length,
+      activeRequiredCount: requiredPolicies.length,
+      totalConsentRecords: consentLogs.length,
+      totalNonAdminUsers: nonAdminUsers.length,
+      usersCompliantCount,
+      compliancePct:
+        nonAdminUsers.length > 0 ? Math.round((usersCompliantCount / nonAdminUsers.length) * 100) : 100,
+    },
+  };
+}
+
+function buildSitemapXml(origin = 'https://petosory.vn') {
+  const base = String(origin || 'https://petosory.vn').replace(/\/+$/, '');
+  const today = getNowDate().toISOString().slice(0, 10);
+  const urls = [
+    { loc: `${base}/`, changefreq: 'daily', priority: '1.0' },
+    { loc: `${base}/shop`, changefreq: 'daily', priority: '0.9' },
+    { loc: `${base}/map`, changefreq: 'daily', priority: '0.9' },
+    { loc: `${base}/blogs`, changefreq: 'daily', priority: '0.8' },
+    { loc: `${base}/help`, changefreq: 'weekly', priority: '0.7' },
+  ];
+  for (const pg of state.staticPages || []) {
+    if (pg.isPublished !== false && pg.slug) {
+      urls.push({ loc: `${base}/page/${pg.slug}`, changefreq: 'monthly', priority: '0.6' });
+    }
+  }
+  const nowMs = getNowDate().getTime();
+  for (const b of state.cmsBlogPosts || []) {
+    const pub =
+      b.status === 'PUBLISHED' ||
+      (b.status === 'SCHEDULED' && b.publishAt && Date.parse(b.publishAt) <= nowMs);
+    if (pub) {
+      urls.push({ loc: `${base}/blogs/${b.slug || b.id}`, changefreq: 'weekly', priority: '0.7' });
+    }
+  }
+  for (const p of state.products.values()) {
+    if (!p.isHidden && !p.isDeleted && p.moderationStatus !== 'REJECTED') {
+      urls.push({ loc: `${base}/product/${p.id}`, changefreq: 'weekly', priority: '0.8' });
+    }
+  }
+  for (const s of state.spas.values()) {
+    urls.push({ loc: `${base}/spa/${s.id}`, changefreq: 'weekly', priority: '0.8' });
+  }
+  const body = urls
+    .map(
+      (u) =>
+        `  <url>\n    <loc>${escapeXml(u.loc)}</loc>\n    <lastmod>${today}</lastmod>\n    <changefreq>${u.changefreq}</changefreq>\n    <priority>${u.priority}</priority>\n  </url>`
+    )
+    .join('\n');
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${body}\n</urlset>\n`;
+}
+
+async function persistCmsHomepageToSupabase(cfg) {
+  if (!supabase || sandboxMode || !cfg) return;
+  try {
+    await supabase.from('cms_homepage_config').upsert(
+      {
+        id: 'default',
+        layout_blocks: cfg.layoutBlocks || [],
+        banner_slides: cfg.bannerSlides || [],
+        flash_sale_config: cfg.flashSaleConfig || {},
+        priority_category_ids: cfg.priorityCategoryIds || [],
+        popup_config: cfg.popupConfig || {},
+        seo_config: cfg.seoConfig || {},
+        updated_by: cfg.updatedBy || 'Admin',
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+async function persistCmsCampaignToSupabase(camp) {
+  if (!supabase || sandboxMode || !camp?.id) return;
+  try {
+    await supabase.from('cms_scheduled_campaigns').upsert(
+      {
+        id: camp.id,
+        name: camp.name,
+        theme_preset: camp.themePreset || 'PET_FESTIVAL',
+        ribbon_text: camp.ribbonText || null,
+        spotlight_title: camp.spotlightTitle,
+        spotlight_subtitle: camp.spotlightSubtitle || null,
+        spotlight_badge: camp.spotlightBadge || null,
+        banner_image: camp.bannerImage || null,
+        cta_label: camp.ctaLabel || null,
+        cta_link: camp.ctaLink || null,
+        popup_title: camp.popupTitle || null,
+        popup_body: camp.popupBody || null,
+        start_at: camp.startAt,
+        end_at: camp.endAt,
+        is_enabled: Boolean(camp.isEnabled),
+        updated_by: camp.updatedBy || 'Admin',
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+async function persistCmsBlogToSupabase(blog) {
+  if (!supabase || sandboxMode || !blog?.id) return;
+  try {
+    await supabase.from('cms_blog_posts').upsert(
+      {
+        id: blog.id,
+        slug: blog.slug,
+        title: blog.title,
+        excerpt: blog.excerpt || '',
+        content: blog.content || '',
+        category: blog.category || 'Sức Khỏe',
+        author: blog.author || 'Ban biên tập Petosory',
+        read_time: blog.readTime || '5 phút đọc',
+        cover_image: blog.image || null,
+        status: blog.status || 'PUBLISHED',
+        publish_at: blog.publishAt || null,
+        linked_product_ids: Array.isArray(blog.linkedProductIds) ? blog.linkedProductIds : [],
+        linked_spa_ids: Array.isArray(blog.linkedSpaIds) ? blog.linkedSpaIds : [],
+        seo_title: blog.seoTitle || blog.title,
+        seo_description: blog.seoDescription || blog.excerpt || '',
+        seo_keywords: blog.seoKeywords || '',
+        date_label: blog.date || formatNowVi().split(' ')[0],
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip
+  }
+}
+
+function resolveCampaignLiveStatus(camp, nowMs) {
+  if (!camp?.isEnabled) return 'DISABLED';
+  const startMs = camp.startAt ? Date.parse(camp.startAt) : NaN;
+  const endMs = camp.endAt ? Date.parse(camp.endAt) : NaN;
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) return 'DISABLED';
+  if (nowMs < startMs) return 'UPCOMING';
+  if (nowMs > endMs) return 'ENDED';
+  return 'ACTIVE';
+}
+
+function hydrateBlogRelations(blog) {
+  const linkedProductIds = Array.isArray(blog.linkedProductIds) ? blog.linkedProductIds : [];
+  const linkedSpaIds = Array.isArray(blog.linkedSpaIds) ? blog.linkedSpaIds : [];
+  const linkedProducts = linkedProductIds
+    .map((pid) => state.products.get(String(pid)))
+    .filter(Boolean)
+    .map((p) => ({
+      id: p.id,
+      name: p.name,
+      price: p.price,
+      originalPrice: p.originalPrice || null,
+      image: p.image,
+      category: p.category,
+    }));
+  const linkedSpas = linkedSpaIds
+    .map((sid) => state.spas.get(String(sid)))
+    .filter(Boolean)
+    .map((s) => ({
+      id: s.id,
+      name: s.name,
+      address: s.address,
+      district: s.district,
+      rating: s.rating,
+      image: s.image,
+      featuredService: s.services?.[0]?.name || 'Tắm spa & Khám tổng quát',
+      featuredPrice: s.services?.[0]?.price || 180000,
+    }));
+  return { ...blog, linkedProducts, linkedSpas };
+}
+
+function buildPublicHomepageCmsPayload() {
+  const now = getNowDate();
+  const nowMs = now.getTime();
+  const cfg = state.cmsHomepageConfig || DEFAULT_CMS_HOMEPAGE_CONFIG;
+  const campaigns = (state.cmsScheduledCampaigns || []).map((c) => ({
+    ...c,
+    liveStatus: resolveCampaignLiveStatus(c, nowMs),
+  }));
+  const activeCampaign = campaigns.find((c) => c.liveStatus === 'ACTIVE') || null;
+
+  // Resolve active announcement popup (campaign popup takes precedence if active & has popupTitle, else manual popup if enabled & within schedule)
+  let activePopup = null;
+  if (activeCampaign && activeCampaign.popupTitle) {
+    activePopup = {
+      id: `popup-${activeCampaign.id}`,
+      badge: activeCampaign.spotlightBadge || 'CHIẾN DỊCH ĐẶC BIỆT',
+      title: activeCampaign.popupTitle,
+      body: activeCampaign.popupBody || activeCampaign.spotlightSubtitle || '',
+      imageUrl: activeCampaign.bannerImage || '',
+      ctaLabel: activeCampaign.ctaLabel || 'Khám phá ngay',
+      ctaLink: activeCampaign.ctaLink || '/shop',
+      themePreset: activeCampaign.themePreset || 'PET_FESTIVAL',
+      fromCampaignId: activeCampaign.id,
+    };
+  } else if (cfg.popupConfig?.enabled) {
+    const pStart = cfg.popupConfig.startAt ? Date.parse(cfg.popupConfig.startAt) : null;
+    const pEnd = cfg.popupConfig.endAt ? Date.parse(cfg.popupConfig.endAt) : null;
+    const withinWindow =
+      (!pStart || !Number.isFinite(pStart) || nowMs >= pStart) &&
+      (!pEnd || !Number.isFinite(pEnd) || nowMs <= pEnd);
+    if (withinWindow) {
+      activePopup = {
+        id: 'popup-homepage-manual',
+        badge: cfg.popupConfig.badge || 'THÔNG BÁO',
+        title: cfg.popupConfig.title || '',
+        body: cfg.popupConfig.body || '',
+        imageUrl: cfg.popupConfig.imageUrl || '',
+        ctaLabel: cfg.popupConfig.ctaLabel || 'Xem ngay',
+        ctaLink: cfg.popupConfig.ctaLink || '/shop',
+        themePreset: 'DEFAULT',
+        fromCampaignId: null,
+      };
+    }
+  }
+
+  // Hydrate Flash Sale products (selected IDs or auto-pick discounted products)
+  const fsIds = Array.isArray(cfg.flashSaleConfig?.productIds) ? cfg.flashSaleConfig.productIds : [];
+  const allVisibleProducts = Array.from(state.products.values()).filter(
+    (p) => !p.isHidden && !p.isDeleted && p.moderationStatus !== 'REJECTED'
+  );
+  let flashSaleProducts = fsIds
+    .map((id) => state.products.get(String(id)))
+    .filter((p) => p && !p.isHidden && !p.isDeleted);
+  if (flashSaleProducts.length === 0) {
+    flashSaleProducts = allVisibleProducts
+      .filter((p) => p.originalPrice && p.originalPrice > p.price)
+      .slice(0, 4);
+    if (flashSaleProducts.length === 0) flashSaleProducts = allVisibleProducts.slice(0, 4);
+  }
+
+  return {
+    config: cfg,
+    activeCampaign,
+    activePopup,
+    flashSaleProducts,
+    serverNowIso: now.toISOString(),
+  };
+}
+
+function pushAdminUserAudit({ targetUserId, targetEmail, action, details, performedBy }) {
+  const entry = {
+    id: `uaud-${Date.now().toString(36)}-${crypto.randomInt(10, 99)}`,
+    targetUserId: String(targetUserId),
+    targetEmail: targetEmail || '',
+    action,
+    details,
+    performedBy: performedBy || 'Admin',
+    at: formatNowVi(),
+  };
+  state.adminUserAuditLogs = [entry, ...(state.adminUserAuditLogs || [])].slice(0, 200);
+  persistAdminUserAuditToSupabase(entry);
+  return entry;
+}
+
+function resolveUserAccountStatus(u) {
+  if (u.anonymized) return 'ANONYMIZED';
+  if (u.banned) return 'BANNED';
+  if (u.suspendedUntil && Date.now() < new Date(u.suspendedUntil).getTime()) return 'SUSPENDED';
+  return 'ACTIVE';
+}
+
+function checkUserAccessBlock(u) {
+  if (!u) return null;
+  if (u.anonymized) {
+    return {
+      ok: false,
+      status: 403,
+      code: 'ACCOUNT_ANONYMIZED',
+      message: 'Tài khoản này đã được xóa và ẩn danh hóa theo yêu cầu bảo vệ dữ liệu cá nhân.',
+    };
+  }
+  if (u.banned) {
+    return {
+      ok: false,
+      status: 403,
+      code: 'ACCOUNT_BANNED',
+      message: u.moderationReason
+        ? `Tài khoản của bạn đã bị khóa vĩnh viễn (${u.moderationReason}).`
+        : 'Tài khoản của bạn đã bị khóa do vi phạm chính sách. Vui lòng liên hệ hỗ trợ Petosory.',
+    };
+  }
+  if (u.suspendedUntil && Date.now() < new Date(u.suspendedUntil).getTime()) {
+    return {
+      ok: false,
+      status: 403,
+      code: 'ACCOUNT_SUSPENDED',
+      message: `Tài khoản đang bị tạm khóa đến ${new Date(u.suspendedUntil).toLocaleString('vi-VN')}${
+        u.moderationReason ? ` — Lý do: ${u.moderationReason}` : ''
+      }.`,
+    };
+  }
+  return null;
+}
+
+function buildAdminCustomerRecord(u) {
+  const uid = String(u.id);
+  const emailLower = String(u.email || '').toLowerCase();
+  const phoneNorm = normalizePhoneServer(u.phone || '');
+
+  const userOrders = Array.from(state.orders.values()).filter(
+    (o) =>
+      String(o.userId || o.customerId || '') === uid ||
+      (o.customerEmail && String(o.customerEmail).toLowerCase() === emailLower)
+  );
+  const userBookings = Array.from(state.bookings.values()).filter(
+    (b) =>
+      String(b.userId || '') === uid ||
+      (b.customerEmail && String(b.customerEmail).toLowerCase() === emailLower)
+  );
+
+  const ordersSpent = userOrders
+    .filter((o) => o.status !== 'CANCELLED' && o.status !== 'REFUNDED')
+    .reduce((s, o) => s + (Number(o.totalAmount ?? o.total ?? o.subtotal) || 0), 0);
+  const bookingsSpent = userBookings
+    .filter((b) => b.status !== 'CANCELLED')
+    .reduce((s, b) => s + (Number(b.price) || 0), 0);
+  const totalSpent = ordersSpent + bookingsSpent;
+  const cancelledOrdersCount = userOrders.filter((o) => o.status === 'CANCELLED' || o.status === 'DELIVERY_FAILED').length;
+
+  const nowMs = Date.now();
+  const emailAttempt = emailLower ? state.loginAttempts.get(emailLower) : null;
+  const phoneAttempt = phoneNorm ? state.loginAttempts.get(phoneNorm) : null;
+  const isLoginLocked = Boolean(
+    (emailAttempt?.lockedUntil && nowMs < emailAttempt.lockedUntil) ||
+      (phoneAttempt?.lockedUntil && nowMs < phoneAttempt.lockedUntil)
+  );
+
+  const autoRiskSignals = [];
+  if (cancelledOrdersCount >= 2) autoRiskSignals.push(`Hủy/bom ${cancelledOrdersCount} đơn hàng`);
+  if (isLoginLocked) autoRiskSignals.push('Đang bị khóa brute-force đăng nhập');
+  if (Array.isArray(u.abuseFlags) && u.abuseFlags.length > 0) {
+    u.abuseFlags.forEach((f) => autoRiskSignals.push(f));
+  }
+
+  return {
+    id: uid,
+    email: u.email,
+    fullName: u.fullName || '',
+    phone: u.phone || '',
+    role: u.role || 'customer',
+    avatar: u.avatar || '',
+    district: u.district || 'Đống Đa, Hà Nội',
+    address: u.address || '',
+    verified: u.verified !== false,
+    accountStatus: resolveUserAccountStatus(u),
+    banned: Boolean(u.banned),
+    anonymized: Boolean(u.anonymized),
+    suspendedUntil: u.suspendedUntil || null,
+    moderationReason: u.moderationReason || null,
+    abuseFlags: Array.isArray(u.abuseFlags) ? u.abuseFlags : [],
+    marketingOptOut: Boolean(u.marketingOptOut),
+    isLoginLocked,
+    ordersCount: userOrders.length,
+    cancelledOrdersCount,
+    bookingsCount: userBookings.length,
+    totalSpent,
+    petsCount: Array.isArray(u.pets) ? u.pets.length : 0,
+    autoRiskSignals,
+    createdAt: u.createdAt || '',
+  };
+}
+
+// Compute live Spa Utilization Rate, Revenue by Service/Groomer, Repeat Customer Rate, Health Score & Tiered Sanction
+function computeSpaSafetyHealthAnalytics(spaId = 'real-pethealth-tqd') {
+  const cfg = state.spaSafetyHealthConfig || SEED_SAFETY_HEALTH_CONFIG;
+  const allBookings = Array.from(state.bookings.values()).filter(
+    (b) => (!spaId || b.spaId === spaId) && b.status !== 'CANCELLED'
+  );
+  const activePenalties = (state.spaHealthPenalties || []).filter(
+    (p) => p.spaId === spaId && p.status === 'ACTIVE'
+  );
+  const activeCriticalIncidents = (state.spaSafetyIncidents || []).filter(
+    (i) => i.spaId === spaId && i.status !== 'RESOLVED'
+  );
+
+  // Utilization Rate (baseline realistic monthly slots + live bookings)
+  const capObj = Array.from(state.spaCapacities?.values?.() || [])[0];
+  const dailySlotsCap = (Number(capObj?.groomingTables) || 4) * 6;
+  const weeklyCap = Math.max(24, dailySlotsCap * 6);
+  const bookedBaseline = Math.round(weeklyCap * 0.72) + allBookings.length;
+  const utilizationRatePct = Math.min(99, Math.round((bookedBaseline / weeklyCap) * 100));
+
+  // Repeat Customer Rate
+  const custCounts = new Map();
+  allBookings.forEach((b) => {
+    const key = b.customerEmail || b.userId || b.contactPhone;
+    if (key) custCounts.set(key, (custCounts.get(key) || 0) + 1);
+  });
+  const totalCust = 42 + custCounts.size;
+  const repeatCust = 27 + Array.from(custCounts.values()).filter((n) => n >= 2).length;
+  const repeatCustomerRatePct = Math.min(98, Math.round((repeatCust / Math.max(1, totalCust)) * 100));
+
+  // Revenue by Service
+  const serviceRevMap = new Map([
+    ['Tắm Spa & Sục Ozone', 18400000],
+    ['Cắt tỉa tạo kiểu Hàn Quốc', 24600000],
+    ['Khám & Chăm sóc Thú y', 12900000],
+    ['Khách sạn lưu trú Pet Hotel', 9800000],
+  ]);
+  allBookings.forEach((b) => {
+    const sName = b.serviceName || 'Dịch vụ Spa khác';
+    serviceRevMap.set(sName, (serviceRevMap.get(sName) || 0) + (Number(b.price) || 0));
+  });
+  const revenueByService = Array.from(serviceRevMap.entries())
+    .map(([name, revenue]) => ({ name, revenue }))
+    .sort((a, b) => b.revenue - a.revenue)
+    .slice(0, 6);
+
+  // Revenue by Groomer
+  const groomers = state.spaGroomerProfiles || [];
+  const groomerRevMap = new Map();
+  groomers.forEach((g, idx) => {
+    groomerRevMap.set(g.fullName, 16500000 - idx * 2400000);
+  });
+  if (groomerRevMap.size === 0) {
+    groomerRevMap.set('Lê Minh Thư (Master Groomer)', 19200000);
+    groomerRevMap.set('Phạm Quốc Huy (Groomer)', 14800000);
+  }
+  allBookings.forEach((b) => {
+    const asgn = state.spaBookingAssignments?.get(b.id);
+    const gName = asgn?.assignedGroomerName || b.preferredGroomerName;
+    if (gName) groomerRevMap.set(gName, (groomerRevMap.get(gName) || 0) + (Number(b.price) || 0));
+  });
+  const revenueByGroomer = Array.from(groomerRevMap.entries())
+    .map(([groomerName, revenue]) => ({ groomerName, revenue }))
+    .sort((a, b) => b.revenue - a.revenue);
+
+  // Automated Reputation / Health Score (0 - 100)
+  const activePenaltyPoints = activePenalties.reduce((s, p) => s + (Number(p.pointsDeducted) || 0), 0);
+  const incidentDeduction = activeCriticalIncidents.length * 10;
+  const healthScore = Math.max(0, Math.min(100, 96 - activePenaltyPoints - incidentDeduction));
+
+  let sanctionTier = 'HEALTHY';
+  let topRatedBadge = false;
+  if (healthScore < cfg.tier3SuspendThreshold) {
+    sanctionTier = 'TIER_3_SUSPENDED';
+  } else if (healthScore < cfg.tier2DemoteThreshold) {
+    sanctionTier = 'TIER_2_DEMOTED';
+  } else if (healthScore < cfg.tier1WarnThreshold) {
+    sanctionTier = 'TIER_1_WARNING';
+  } else if (healthScore >= cfg.topRatedMinScore && activeCriticalIncidents.length === 0) {
+    sanctionTier = 'TOP_RATED';
+    topRatedBadge = true;
+  }
+
+  return {
+    spaId,
+    utilizationRatePct,
+    repeatCustomerRatePct,
+    healthScore,
+    activePenaltyPoints,
+    activeCriticalIncidentsCount: activeCriticalIncidents.length,
+    sanctionTier,
+    topRatedBadge,
+    isBookingLocked: Boolean(state.spaSafetyBookingLocks?.get(spaId)),
+    revenueByService,
+    revenueByGroomer,
+  };
+}
+
+const computeCheckinIntegrityHash = (rec) =>
+  crypto
+    .createHash('sha256')
+    .update(
+      JSON.stringify({
+        bookingId: rec.bookingId,
+        petName: rec.petName,
+        actualWeightKg: rec.actualWeightKg,
+        skinCondition: rec.skinCondition,
+        coatCondition: rec.coatCondition,
+        parasiteStatus: rec.parasiteStatus,
+        vaccinationVerified: rec.vaccinationVerified,
+        preExistingConditions: rec.preExistingConditions,
+        evidenceMedia: rec.evidenceMedia,
+        waiverClauses: rec.waiverClauses,
+        customerSignatureName: rec.customerSignatureName || null,
+        customerSignedAt: rec.customerSignedAt || null,
+      })
+    )
+    .digest('hex');
+
 const stripUndefined = (obj) => {
   const out = {};
   Object.entries(obj || {}).forEach(([k, v]) => {
@@ -3370,6 +6259,1689 @@ async function hydrateFromSupabase() {
         updatedAt: b.updated_at || '',
       }));
     }
+
+    // Hydrate Spa Owner Section 1 (KYC, Multi-branch & Real Space Media) — silent if SQL not yet run
+    const [
+      { data: spaKycRows, error: spaKycErr },
+      { data: spaBrRows, error: spaBrErr },
+      { data: spaMedRows, error: spaMedErr },
+    ] = await Promise.all([
+      supabase.from('spa_kyc_profiles').select('*'),
+      supabase.from('spa_branches').select('*'),
+      supabase.from('spa_branch_media').select('*'),
+    ]);
+    if (!spaKycErr && Array.isArray(spaKycRows)) {
+      if (spaKycRows.length > 0) {
+        state.spaKycProfiles.clear();
+        spaKycRows.forEach((p) => {
+          state.spaKycProfiles.set(p.id, {
+            id: p.id,
+            ownerEmail: p.owner_email,
+            brandName: p.brand_name,
+            ownerFullName: p.owner_full_name,
+            cccdNumber: p.cccd_number,
+            cccdDocName: p.cccd_doc_name || '',
+            businessLicenseNo: p.business_license_no,
+            businessLicenseDocName: p.business_license_doc_name || '',
+            bankName: p.bank_name,
+            bankAccountNo: p.bank_account_no,
+            bankAccountHolder: p.bank_account_holder,
+            leadGroomerName: p.lead_groomer_name || '',
+            groomingCertNo: p.grooming_cert_no || '',
+            groomingCertDocName: p.grooming_cert_doc_name || '',
+            hasPetHotel: Boolean(p.has_pet_hotel),
+            hygieneCertNo: p.hygiene_cert_no || '',
+            vaccinationLogDocName: p.vaccination_log_doc_name || '',
+            kycStatus: p.kyc_status || 'PENDING_REVIEW',
+            inspectionMethod: p.inspection_method || 'DOCUMENT_ONLY',
+            verifiedBadge: Boolean(p.verified_badge),
+            adminNote: p.admin_note || null,
+            reviewedBy: p.reviewed_by || null,
+            reviewedAt: p.reviewed_at || null,
+            createdAt: p.created_at || '',
+          });
+        });
+      } else {
+        for (const p of state.spaKycProfiles.values()) await persistSpaKycProfileToSupabase(p);
+      }
+    }
+    if (!spaBrErr && Array.isArray(spaBrRows)) {
+      if (spaBrRows.length > 0) {
+        state.spaBranches = spaBrRows.map((b) => ({
+          id: b.id,
+          spaAccountId: b.spa_account_id,
+          linkedSpaId: b.linked_spa_id || null,
+          branchName: b.branch_name,
+          address: b.address,
+          district: b.district,
+          openTime: b.open_time || '08:00 - 20:30',
+          description: b.description || '',
+          sterilizationProtocol: b.sterilization_protocol || '',
+          sanitizationFrequency: b.sanitization_frequency || '',
+          hasCatSeparation: Boolean(b.has_cat_separation),
+          hasCamera247: Boolean(b.has_camera_247),
+          hotelCageTiers: Array.isArray(b.hotel_cage_tiers) ? b.hotel_cage_tiers : [],
+          equipmentSummary: b.equipment_summary || '',
+          hygieneScore: Number(b.hygiene_score) || 90,
+          contentModerationStatus: b.content_moderation_status || 'APPROVED',
+          detectedViolations: Array.isArray(b.detected_violations) ? b.detected_violations : [],
+          adminModerationNote: b.admin_moderation_note || null,
+          isActive: b.is_active !== false,
+          createdAt: b.created_at || '',
+        }));
+      } else {
+        for (const b of state.spaBranches) await persistSpaBranchToSupabase(b);
+      }
+    }
+    if (!spaMedErr && Array.isArray(spaMedRows)) {
+      if (spaMedRows.length > 0) {
+        state.spaBranchMedia = spaMedRows.map((m) => ({
+          id: m.id,
+          branchId: m.branch_id,
+          spaAccountId: m.spa_account_id,
+          category: m.category || 'BATH_DRY',
+          title: m.title,
+          caption: m.caption || '',
+          imageUrl: m.image_url,
+          moderationStatus: m.moderation_status || 'PENDING',
+          violationFlags: Array.isArray(m.violation_flags) ? m.violation_flags : [],
+          adminNote: m.admin_note || null,
+          reviewedBy: m.reviewed_by || null,
+          reviewedAt: m.reviewed_at || null,
+          createdAt: m.created_at || '',
+        }));
+      } else {
+        for (const m of state.spaBranchMedia) await persistSpaBranchMediaToSupabase(m);
+      }
+    }
+
+    // Hydrate Spa Owner Section 1 Part 3 & 4 (Capacities, Sub-Accounts, Booking Assignments, Audit Logs)
+    const [
+      { data: spaCapRows, error: spaCapErr },
+      { data: spaSubRows, error: spaSubErr },
+      { data: spaAsgRows, error: spaAsgErr },
+      { data: spaAudRows, error: spaAudErr },
+    ] = await Promise.all([
+      supabase.from('spa_branch_capacities').select('*'),
+      supabase.from('spa_sub_accounts').select('*'),
+      supabase.from('spa_booking_assignments').select('*'),
+      supabase.from('spa_audit_logs').select('*'),
+    ]);
+    if (!spaCapErr && Array.isArray(spaCapRows)) {
+      if (spaCapRows.length > 0) {
+        state.spaCapacities.clear();
+        spaCapRows.forEach((c) => {
+          state.spaCapacities.set(c.branch_id, {
+            branchId: c.branch_id,
+            spaAccountId: c.spa_account_id,
+            groomingTables: Number(c.grooming_tables) || 2,
+            bathTubs: Number(c.bath_tubs) || 2,
+            standardCages: Number(c.standard_cages) || 0,
+            vipGlassRooms: Number(c.vip_glass_rooms) || 0,
+            catZoneCages: Number(c.cat_zone_cages) || 0,
+            openHour: c.open_hour || '08:00',
+            closeHour: c.close_hour || '20:30',
+            autoCloseFullSlots: c.auto_close_full_slots !== false,
+            adminMaxSlotCap: c.admin_max_slot_cap ?? null,
+          });
+        });
+      } else {
+        for (const c of state.spaCapacities.values()) await persistSpaCapacityToSupabase(c);
+      }
+    }
+    if (!spaSubErr && Array.isArray(spaSubRows)) {
+      if (spaSubRows.length > 0) {
+        state.spaSubAccounts = spaSubRows.map((s) => ({
+          id: s.id,
+          spaAccountId: s.spa_account_id,
+          fullName: s.full_name,
+          email: s.email,
+          staffRole: s.staff_role,
+          assignedBranchId: s.assigned_branch_id || null,
+          permissionsNote: s.permissions_note || '',
+          status: s.status || 'ACTIVE',
+          createdAt: s.created_at || '',
+        }));
+      } else {
+        for (const s of state.spaSubAccounts) await persistSpaSubAccountToSupabase(s);
+      }
+    }
+    if (!spaAsgErr && Array.isArray(spaAsgRows) && spaAsgRows.length > 0) {
+      state.spaBookingAssignments.clear();
+      spaAsgRows.forEach((a) => {
+        state.spaBookingAssignments.set(a.booking_id, {
+          bookingId: a.booking_id,
+          spaAccountId: a.spa_account_id || 'spa-acct-1',
+          assignedGroomerId: a.assigned_groomer_id || null,
+          assignedGroomerName: a.assigned_groomer_name || null,
+          groomingStage: a.grooming_stage || 'WAITING',
+          progressNote: a.progress_note || '',
+          updatedBy: a.updated_by || '',
+          updatedAt: a.updated_at || '',
+        });
+      });
+    }
+    if (!spaAudErr && Array.isArray(spaAudRows)) {
+      if (spaAudRows.length > 0) {
+        state.spaAuditLogs = spaAudRows.map((l) => ({
+          id: l.id,
+          spaAccountId: l.spa_account_id || 'spa-acct-1',
+          branchId: l.branch_id || null,
+          actorType: l.actor_type || 'OWNER',
+          subAccountId: l.sub_account_id || null,
+          actorName: l.actor_name,
+          staffRole: l.staff_role,
+          action: l.action,
+          targetId: l.target_id || null,
+          detail: l.detail,
+          createdAt: l.created_at || '',
+        }));
+      } else {
+        for (const l of state.spaAuditLogs) await persistSpaAuditLogToSupabase(l);
+      }
+    }
+
+    // Hydrate Spa Section 2 (Master Categories, Dynamic Pricing Matrix Packages, Add-ons & Admin Surcharge Caps)
+    const [
+      { data: spaCatRows, error: spaCatErr },
+      { data: spaPkgRows, error: spaPkgErr },
+      { data: spaAddRows, error: spaAddErr },
+      { data: spaCapCeilingRows, error: spaCapCeilingErr },
+    ] = await Promise.all([
+      supabase.from('spa_master_service_categories').select('*').order('sort_order', { ascending: true }),
+      supabase.from('spa_service_packages').select('*'),
+      supabase.from('spa_addons_surcharges').select('*'),
+      supabase.from('spa_surcharge_admin_caps').select('*'),
+    ]);
+    if (!spaCatErr && Array.isArray(spaCatRows)) {
+      if (spaCatRows.length > 0) {
+        state.spaMasterCategories = spaCatRows.map((c) => ({
+          id: c.id,
+          name: c.name,
+          shortLabel: c.name,
+          description: c.description || '',
+          requiresVetLicense: Boolean(c.requires_vet_license),
+          isActive: c.is_active !== false,
+          sortOrder: Number(c.sort_order) || 1,
+        }));
+      } else {
+        for (const c of state.spaMasterCategories) await persistSpaCategoryToSupabase(c);
+      }
+    }
+    if (!spaPkgErr && Array.isArray(spaPkgRows)) {
+      if (spaPkgRows.length > 0) {
+        state.spaServicePackages = spaPkgRows.map((p) => ({
+          id: p.id,
+          spaAccountId: p.spa_account_id,
+          linkedSpaId: p.linked_spa_id,
+          categoryId: p.category_id,
+          name: p.name,
+          description: p.description || '',
+          applicableSpecies: p.applicable_species || 'both',
+          pricingMatrix: Array.isArray(p.pricing_matrix) ? p.pricing_matrix : [],
+          defaultBufferMinutes: Number(p.default_buffer_minutes) || 15,
+          approvalStatus: p.approval_status || 'APPROVED',
+          medicalRiskFlags: Array.isArray(p.medical_risk_flags) ? p.medical_risk_flags : [],
+          adminNote: p.admin_note || null,
+          reviewedBy: p.reviewed_by || null,
+          reviewedAt: p.reviewed_at || null,
+          isActive: p.is_active !== false,
+        }));
+      } else {
+        for (const p of state.spaServicePackages) await persistSpaPackageToSupabase(p);
+      }
+    }
+    if (!spaAddErr && Array.isArray(spaAddRows)) {
+      if (spaAddRows.length > 0) {
+        state.spaAddonsSurcharges = spaAddRows.map((a) => ({
+          id: a.id,
+          spaAccountId: a.spa_account_id,
+          linkedSpaId: a.linked_spa_id,
+          code: a.code,
+          name: a.name,
+          addonType: a.addon_type || 'ADDON',
+          pricingUnit: a.pricing_unit || 'FIXED',
+          priceValue: Number(a.price_value) || 0,
+          durationMinutes: Number(a.duration_minutes) || 0,
+          description: a.description || '',
+          isPublicDisclosed: a.is_public_disclosed !== false,
+          isActive: a.is_active !== false,
+        }));
+      } else {
+        for (const a of state.spaAddonsSurcharges) await persistSpaAddonToSupabase(a);
+      }
+    }
+    if (!spaCapCeilingErr && Array.isArray(spaCapCeilingRows)) {
+      if (spaCapCeilingRows.length > 0) {
+        state.spaSurchargeCaps = spaCapCeilingRows.map((c) => {
+          const seed = SEED_ADMIN_SURCHARGE_CAPS.find((s) => s.code === c.code);
+          return {
+            code: c.code,
+            label: c.label || seed?.label || c.code,
+            addonType: seed?.addonType || 'ADDON',
+            pricingUnit: c.pricing_unit || seed?.pricingUnit || 'FIXED',
+            maxAllowedValue: Number(c.max_allowed_value) || 0,
+            requirePublicDisclosure: c.require_public_disclosure !== false,
+          };
+        });
+      } else {
+        for (const c of state.spaSurchargeCaps) await persistSpaSurchargeCapToSupabase(c);
+      }
+    }
+
+    // Hydrate Spa Section 3 (Groomer Portfolios, Scheduling Config/SLA, Complaints & Proposals)
+    const [
+      { data: spaGrmRows, error: spaGrmErr },
+      { data: spaSchedCfgRows, error: spaSchedCfgErr },
+      { data: spaCmpRows, error: spaCmpErr },
+      { data: spaSchedPropRows, error: spaSchedPropErr },
+    ] = await Promise.all([
+      supabase.from('spa_groomer_profiles').select('*'),
+      supabase.from('spa_scheduling_config').select('*'),
+      supabase.from('spa_groomer_complaints').select('*'),
+      supabase.from('spa_booking_change_proposals').select('*'),
+    ]);
+    if (!spaGrmErr && Array.isArray(spaGrmRows)) {
+      if (spaGrmRows.length > 0) {
+        state.spaGroomerProfiles = spaGrmRows.map((g) => ({
+          id: g.id,
+          spaAccountId: g.spa_account_id,
+          linkedSpaId: g.linked_spa_id,
+          subAccountId: g.sub_account_id || null,
+          fullName: g.full_name,
+          avatarUrl: g.avatar_url || '',
+          yearsExperience: Number(g.years_experience) || 2,
+          specialties: Array.isArray(g.specialties) ? g.specialties : [],
+          bio: g.bio || '',
+          portfolioImages: Array.isArray(g.portfolio_images) ? g.portfolio_images : [],
+          weeklySchedule: g.weekly_schedule || {},
+          blockedLeaves: Array.isArray(g.blocked_leaves) ? g.blocked_leaves : [],
+          commissionRatePercent: Number(g.commission_rate_percent) || 25,
+          rating: Number(g.rating) || 4.9,
+          reviewCount: Number(g.review_count) || 0,
+          complaintCount: Number(g.complaint_count) || 0,
+          status: g.status || 'ACTIVE',
+          adminWarningNote: g.admin_warning_note || null,
+        }));
+      } else {
+        for (const g of state.spaGroomerProfiles) await persistSpaGroomerToSupabase(g);
+      }
+    }
+    if (!spaSchedCfgErr && Array.isArray(spaSchedCfgRows)) {
+      if (spaSchedCfgRows.length > 0) {
+        const c = spaSchedCfgRows[0];
+        state.spaSchedulingConfig = {
+          spaAccountId: c.spa_account_id,
+          autoConfirmOnlineBookings: Boolean(c.auto_confirm_online_bookings),
+          allowCustomerGroomerSelection: c.allow_customer_groomer_selection !== false,
+          responseSlaHours: Number(c.response_sla_hours) || 2,
+          maxComplaintsBeforeAlert: Number(c.max_complaints_before_alert) || 2,
+          lateRescheduleCount: Number(c.late_reschedule_count) || 0,
+          lateCancelCount: Number(c.late_cancel_count) || 0,
+          slaBreachCount: Number(c.sla_breach_count) || 0,
+          operationalScore: Number(c.operational_score) || 100,
+        };
+      } else {
+        await persistSpaSchedulingConfigToSupabase(state.spaSchedulingConfig);
+      }
+    }
+    if (!spaCmpErr && Array.isArray(spaCmpRows)) {
+      if (spaCmpRows.length > 0) {
+        state.spaGroomerComplaints = spaCmpRows.map((c) => ({
+          id: c.id,
+          spaAccountId: c.spa_account_id,
+          groomerId: c.groomer_id,
+          groomerName: c.groomer_name,
+          bookingId: c.booking_id || null,
+          customerName: c.customer_name,
+          customerEmail: c.customer_email || '',
+          severity: c.severity || 'HIGH',
+          category: c.category || 'ROUGH_HANDLING',
+          description: c.description,
+          status: c.status || 'OPEN',
+          adminActionNote: c.admin_action_note || null,
+          reviewedBy: c.reviewed_by || null,
+          createdAt: c.created_at || '',
+        }));
+      } else {
+        for (const c of state.spaGroomerComplaints) await persistSpaComplaintToSupabase(c);
+      }
+    }
+    if (!spaSchedPropErr && Array.isArray(spaSchedPropRows) && spaSchedPropRows.length > 0) {
+      state.spaBookingProposals = spaSchedPropRows.map((p) => ({
+        id: p.id,
+        bookingId: p.booking_id,
+        spaAccountId: p.spa_account_id,
+        changeType: p.change_type,
+        proposedDate: p.proposed_date || null,
+        proposedTime: p.proposed_time || null,
+        proposedGroomerId: p.proposed_groomer_id || null,
+        proposedGroomerName: p.proposed_groomer_name || null,
+        reason: p.reason,
+        status: p.status || 'PENDING_CUSTOMER',
+        isLastMinute: Boolean(p.is_last_minute),
+        createdBy: p.created_by || '',
+        createdAt: p.created_at || '',
+        respondedAt: p.responded_at || null,
+      }));
+    }
+
+    // Hydrate Spa Section 4 (Digital Check-in, On-site Adjustments, Pet Diary, Boarding Cameras, Pet Taxi, Check-out Escrow & Care Ops Config)
+    const [
+      { data: spaChkRows, error: spaChkErr },
+      { data: spaAdjRows, error: spaAdjErr },
+      { data: spaDryRows, error: spaDryErr },
+      { data: spaCamRows, error: spaCamErr },
+      { data: spaCareCfgRows, error: spaCareCfgErr },
+      { data: spaTaxiRows, error: spaTaxiErr },
+      { data: spaCoRows, error: spaCoErr },
+    ] = await Promise.all([
+      supabase.from('spa_digital_checkins').select('*'),
+      supabase.from('spa_onsite_adjustments').select('*'),
+      supabase.from('spa_pet_diary_logs').select('*'),
+      supabase.from('spa_boarding_cameras').select('*'),
+      supabase.from('spa_care_ops_config').select('*'),
+      supabase.from('spa_pet_taxi_trips').select('*'),
+      supabase.from('spa_checkout_handovers').select('*'),
+    ]);
+    if (!spaChkErr && Array.isArray(spaChkRows) && spaChkRows.length > 0) {
+      state.spaDigitalCheckins.clear();
+      spaChkRows.forEach((c) => {
+        state.spaDigitalCheckins.set(c.booking_id, {
+          id: c.id,
+          bookingId: c.booking_id,
+          spaAccountId: c.spa_account_id,
+          customerUserId: c.customer_user_id,
+          petName: c.pet_name,
+          actualWeightKg: c.actual_weight_kg !== null ? Number(c.actual_weight_kg) : null,
+          skinCondition: c.skin_condition,
+          coatCondition: c.coat_condition,
+          parasiteStatus: c.parasite_status,
+          vaccinationVerified: Boolean(c.vaccination_verified),
+          vaccinationNote: c.vaccination_note || '',
+          preExistingConditions: Array.isArray(c.pre_existing_conditions) ? c.pre_existing_conditions : [],
+          healthNotes: c.health_notes || '',
+          evidenceMedia: Array.isArray(c.evidence_media) ? c.evidence_media : [],
+          waiverClauses: Array.isArray(c.waiver_clauses) ? c.waiver_clauses : [],
+          status: c.status,
+          customerSignatureName: c.customer_signature_name || null,
+          customerSignedAt: c.customer_signed_at || null,
+          evidenceHash: c.evidence_hash,
+          isImmutable: Boolean(c.is_immutable),
+          createdBy: c.created_by || '',
+          createdAt: c.created_at || '',
+        });
+      });
+    }
+    if (!spaAdjErr && Array.isArray(spaAdjRows) && spaAdjRows.length > 0) {
+      state.spaOnsiteAdjustments = spaAdjRows.map((a) => ({
+        id: a.id,
+        bookingId: a.booking_id,
+        spaAccountId: a.spa_account_id,
+        customerUserId: a.customer_user_id,
+        reasonType: a.reason_type,
+        title: a.title,
+        description: a.description || '',
+        proofImageUrl: a.proof_image_url || '',
+        originalPrice: Number(a.original_price) || 0,
+        deltaAmount: Number(a.delta_amount) || 0,
+        proposedTotalPrice: Number(a.proposed_total_price) || 0,
+        status: a.status,
+        customerRespondedAt: a.customer_responded_at || null,
+        customerNote: a.customer_note || null,
+        createdBy: a.created_by || '',
+        createdAt: a.created_at || '',
+      }));
+    }
+    if (!spaDryErr && Array.isArray(spaDryRows) && spaDryRows.length > 0) {
+      state.spaPetDiaryLogs = spaDryRows.map((d) => ({
+        id: d.id,
+        bookingId: d.booking_id,
+        spaAccountId: d.spa_account_id,
+        customerUserId: d.customer_user_id,
+        logDate: d.log_date,
+        mealTime: d.meal_time || '',
+        foodIntake: d.food_intake || '',
+        hygieneNote: d.hygiene_note || '',
+        walkNote: d.walk_note || '',
+        caption: d.caption || '',
+        mediaUrl: d.media_url || '',
+        mediaType: d.media_type || 'image',
+        createdBy: d.created_by || '',
+        createdAt: d.created_at || '',
+      }));
+    }
+    if (!spaCamErr && Array.isArray(spaCamRows) && spaCamRows.length > 0) {
+      state.spaBoardingCameras.clear();
+      spaCamRows.forEach((cam) => {
+        state.spaBoardingCameras.set(cam.booking_id, {
+          bookingId: cam.booking_id,
+          spaAccountId: cam.spa_account_id,
+          customerUserId: cam.customer_user_id,
+          cageLabel: cam.cage_label,
+          streamPreviewUrl: cam.stream_preview_url,
+          isLive: Boolean(cam.is_live),
+          adminRevoked: Boolean(cam.admin_revoked),
+          adminRevokeReason: cam.admin_revoke_reason || null,
+          updatedBy: cam.updated_by || '',
+          updatedAt: cam.updated_at || '',
+        });
+      });
+    }
+    if (!spaCareCfgErr && Array.isArray(spaCareCfgRows) && spaCareCfgRows.length > 0) {
+      const cfg = spaCareCfgRows[0];
+      state.spaCareOpsConfig = {
+        id: cfg.id,
+        minDailyDiaryUpdates: Number(cfg.min_daily_diary_updates) || 2,
+        enforcePriceLock: cfg.enforce_price_lock !== false,
+        requireOwnerOnlyCamera: cfg.require_owner_only_camera !== false,
+        escrowHoldHours: Number(cfg.escrow_hold_hours) || 72,
+      };
+    }
+    if (!spaTaxiErr && Array.isArray(spaTaxiRows) && spaTaxiRows.length > 0) {
+      state.spaPetTaxiTrips.clear();
+      spaTaxiRows.forEach((t) => {
+        state.spaPetTaxiTrips.set(t.booking_id, {
+          bookingId: t.booking_id,
+          spaAccountId: t.spa_account_id,
+          customerUserId: t.customer_user_id,
+          petName: t.pet_name,
+          driverName: t.driver_name,
+          driverPhone: t.driver_phone || '',
+          vehicleInfo: t.vehicle_info || '',
+          pickupAddress: t.pickup_address || '',
+          status: t.status || 'ASSIGNED',
+          pickupPhotoUrl: t.pickup_photo_url || null,
+          pickupNote: t.pickup_note || null,
+          pickedUpAt: t.picked_up_at || null,
+          customerConfirmedPickup: Boolean(t.customer_confirmed_pickup),
+          customerPickupConfirmedAt: t.customer_pickup_confirmed_at || null,
+          dropoffPhotoUrl: t.dropoff_photo_url || null,
+          dropoffNote: t.dropoff_note || null,
+          droppedOffAt: t.dropped_off_at || null,
+          customerConfirmedDropoff: Boolean(t.customer_confirmed_dropoff),
+          customerDropoffConfirmedAt: t.customer_dropoff_confirmed_at || null,
+          timeline: Array.isArray(t.timeline) ? t.timeline : [],
+          handoverHash: t.handover_hash || '',
+          updatedBy: t.updated_by || '',
+          updatedAt: t.updated_at || '',
+        });
+      });
+    }
+    if (!spaCoErr && Array.isArray(spaCoRows) && spaCoRows.length > 0) {
+      state.spaCheckoutHandovers.clear();
+      spaCoRows.forEach((c) => {
+        state.spaCheckoutHandovers.set(c.booking_id, {
+          bookingId: c.booking_id,
+          spaAccountId: c.spa_account_id,
+          customerUserId: c.customer_user_id,
+          petName: c.pet_name,
+          beforePhotoUrl: c.before_photo_url,
+          afterPhotoUrl: c.after_photo_url,
+          petConditionStable: c.pet_condition_stable !== false,
+          handoverNotes: c.handover_notes || '',
+          baseServicePrice: Number(c.base_service_price) || 0,
+          approvedUpsellsTotal: Number(c.approved_upsells_total) || 0,
+          petTaxiFee: Number(c.pet_taxi_fee) || 0,
+          finalInvoiceTotal: Number(c.final_invoice_total) || 0,
+          depositPaidAmount: Number(c.deposit_paid_amount) || 0,
+          remainingDueAmount: Number(c.remaining_due_amount) || 0,
+          remainingPaid: Boolean(c.remaining_paid),
+          remainingPaymentMethod: c.remaining_payment_method || null,
+          remainingPaidAt: c.remaining_paid_at || null,
+          spaCheckedOutBy: c.spa_checked_out_by || '',
+          spaCheckedOutAt: c.spa_checked_out_at || '',
+          customerConfirmedSafe: Boolean(c.customer_confirmed_safe),
+          customerConfirmedAt: c.customer_confirmed_at || null,
+          customerReviewRating: c.customer_review_rating ? Number(c.customer_review_rating) : null,
+          customerReviewComment: c.customer_review_comment || '',
+          customerReviewedAt: c.customer_reviewed_at || null,
+          escrowStatus: c.escrow_status || 'AWAITING_CUSTOMER_CONFIRM',
+          escrowHoldHours: Number(c.escrow_hold_hours) || 72,
+          escrowStartedAt: c.escrow_started_at || null,
+          escrowReleaseAt: c.escrow_release_at || null,
+          platformCommissionAmount: Number(c.platform_commission_amount) || 0,
+          netPayoutToSpa: Number(c.net_payout_to_spa) || 0,
+          escrowSettledAt: c.escrow_settled_at || null,
+          escrowAdminNote: c.escrow_admin_note || null,
+          checkoutHash: c.checkout_hash || '',
+        });
+      });
+    }
+
+    // Hydrate Spa Section 5 (Shared Pet Passports, Prepaid Combos, Passes, Reminders, Internal Flags, Reviews & Config)
+    const [
+      { data: spaPpRows, error: spaPpErr },
+      { data: spaCmbRows, error: spaCmbErr },
+      { data: spaPassRows, error: spaPassErr },
+      { data: spaRemRuleRows, error: spaRemRuleErr },
+      { data: spaRemLogRows, error: spaRemLogErr },
+      { data: spaFlagRows, error: spaFlagErr },
+      { data: spaRev2Rows, error: spaRev2Err },
+      { data: spaCrmCfgRows, error: spaCrmCfgErr },
+    ] = await Promise.all([
+      supabase.from('spa_pet_passports').select('*'),
+      supabase.from('spa_prepaid_combos').select('*'),
+      supabase.from('spa_customer_passes').select('*'),
+      supabase.from('spa_reminder_rules').select('*'),
+      supabase.from('spa_reminder_logs').select('*'),
+      supabase.from('spa_internal_flags').select('*'),
+      supabase.from('spa_twoway_reviews').select('*'),
+      supabase.from('spa_crm_config').select('*'),
+    ]);
+    if (!spaPpErr && Array.isArray(spaPpRows) && spaPpRows.length > 0) {
+      state.spaPetPassports.clear();
+      spaPpRows.forEach((p) => {
+        state.spaPetPassports.set(p.id, {
+          id: p.id,
+          customerUserId: p.customer_user_id,
+          customerEmail: p.customer_email,
+          ownerName: p.owner_name,
+          ownerPhone: p.owner_phone || '',
+          petName: p.pet_name,
+          species: p.species || 'dog',
+          breed: p.breed || '',
+          weightKg: Number(p.weight_kg) || 5,
+          allergies: Array.isArray(p.allergies) ? p.allergies : [],
+          vaccinationHistory: Array.isArray(p.vaccination_history) ? p.vaccination_history : [],
+          temperamentTraits: Array.isArray(p.temperament_traits) ? p.temperament_traits : [],
+          sensitivityLevel: p.sensitivity_level || 'LOW',
+          shareWithShops: Boolean(p.share_with_shops),
+          styleReferencePhotos: Array.isArray(p.style_reference_photos) ? p.style_reference_photos : [],
+          spaProfessionalNotes: Array.isArray(p.spa_professional_notes) ? p.spa_professional_notes : [],
+          updatedAt: p.updated_at || '',
+        });
+      });
+    }
+    if (!spaCmbErr && Array.isArray(spaCmbRows) && spaCmbRows.length > 0) {
+      state.spaPrepaidCombos = spaCmbRows.map((c) => ({
+        id: c.id,
+        spaAccountId: c.spa_account_id,
+        spaName: c.spa_name,
+        title: c.title,
+        description: c.description || '',
+        paidSessions: Number(c.paid_sessions) || 5,
+        bonusSessions: Number(c.bonus_sessions) || 0,
+        totalSessions: Number(c.total_sessions) || 5,
+        totalPrice: Number(c.total_price) || 0,
+        validityDays: Number(c.validity_days) || 90,
+        isActive: c.is_active !== false,
+        createdAt: c.created_at || '',
+      }));
+    }
+    if (!spaPassErr && Array.isArray(spaPassRows) && spaPassRows.length > 0) {
+      state.spaCustomerPasses.clear();
+      spaPassRows.forEach((ps) => {
+        state.spaCustomerPasses.set(ps.id, {
+          id: ps.id,
+          comboId: ps.combo_id,
+          comboTitle: ps.combo_title,
+          spaAccountId: ps.spa_account_id,
+          spaName: ps.spa_name,
+          customerUserId: ps.customer_user_id,
+          customerEmail: ps.customer_email,
+          customerName: ps.customer_name,
+          petPassportId: ps.pet_passport_id || null,
+          petName: ps.pet_name,
+          totalSessions: Number(ps.total_sessions) || 1,
+          usedSessions: Number(ps.used_sessions) || 0,
+          remainingSessions: Number(ps.remaining_sessions) || 0,
+          totalPaid: Number(ps.total_paid) || 0,
+          perSessionValue: Number(ps.per_session_value) || 0,
+          escrowHeldAmount: Number(ps.escrow_held_amount) || 0,
+          escrowReleasedAmount: Number(ps.escrow_released_amount) || 0,
+          platformCommissionEarned: Number(ps.platform_commission_earned) || 0,
+          escrowFrozen: Boolean(ps.escrow_frozen),
+          escrowFreezeReason: ps.escrow_freeze_reason || null,
+          qrToken: ps.qr_token,
+          status: ps.status || 'ACTIVE',
+          expiresAt: ps.expires_at || '',
+          redemptionHistory: Array.isArray(ps.redemption_history) ? ps.redemption_history : [],
+          purchasedAt: ps.purchased_at || '',
+        });
+      });
+    }
+    if (!spaRemRuleErr && Array.isArray(spaRemRuleRows) && spaRemRuleRows.length > 0) {
+      state.spaReminderRules = spaRemRuleRows.map((r) => ({
+        id: r.id,
+        spaAccountId: r.spa_account_id,
+        title: r.title,
+        cycleDays: Number(r.cycle_days) || 21,
+        promoCode: r.promo_code || '',
+        promoOffer: r.promo_offer || '',
+        messageTemplate: r.message_template || '',
+        isActive: r.is_active !== false,
+        createdAt: r.created_at || '',
+      }));
+    }
+    if (!spaRemLogErr && Array.isArray(spaRemLogRows) && spaRemLogRows.length > 0) {
+      state.spaReminderLogs = spaRemLogRows.map((l) => ({
+        id: l.id,
+        ruleId: l.rule_id,
+        spaAccountId: l.spa_account_id,
+        spaName: l.spa_name,
+        customerUserId: l.customer_user_id,
+        customerEmail: l.customer_email,
+        petName: l.pet_name,
+        cycleDays: Number(l.cycle_days) || 21,
+        promoCode: l.promo_code || '',
+        promoOffer: l.promo_offer || '',
+        message: l.message || '',
+        sentAt: l.sent_at || '',
+        isoSentAt: l.iso_sent_at || '',
+      }));
+    }
+    if (!spaFlagErr && Array.isArray(spaFlagRows) && spaFlagRows.length > 0) {
+      state.spaInternalFlags = spaFlagRows.map((f) => ({
+        id: f.id,
+        spaAccountId: f.spa_account_id,
+        petPassportId: f.pet_passport_id || null,
+        customerUserId: f.customer_user_id,
+        customerName: f.customer_name,
+        petName: f.pet_name,
+        flagType: f.flag_type,
+        note: f.note,
+        moderationStatus: f.moderation_status || 'ACTIVE',
+        adminModerationReason: f.admin_moderation_reason || null,
+        createdBy: f.created_by || '',
+        createdAt: f.created_at || '',
+      }));
+    }
+    if (!spaRev2Err && Array.isArray(spaRev2Rows) && spaRev2Rows.length > 0) {
+      state.spaTwoWayReviews = spaRev2Rows.map((rv) => ({
+        id: rv.id,
+        bookingId: rv.booking_id || null,
+        spaAccountId: rv.spa_account_id,
+        spaName: rv.spa_name,
+        groomerName: rv.groomer_name || '',
+        customerUserId: rv.customer_user_id,
+        customerName: rv.customer_name,
+        petName: rv.pet_name,
+        spaRating: Number(rv.spa_rating) || 5,
+        groomerRating: Number(rv.groomer_rating) || 5,
+        comment: rv.comment || '',
+        createdAt: rv.created_at || '',
+      }));
+    }
+    if (!spaCrmCfgErr && Array.isArray(spaCrmCfgRows) && spaCrmCfgRows.length > 0) {
+      const c = spaCrmCfgRows[0];
+      state.spaCrmConfig = {
+        id: c.id,
+        maskPhoneAfterService: c.mask_phone_after_service !== false,
+        maxAutoRemindersPerWeek: Number(c.max_auto_reminders_per_week) || 2,
+        comboCommissionRate: Number(c.combo_commission_rate) || 0.1,
+      };
+    }
+
+    // Hydrate Section 6 (Shop <-> Spa Cross-Ecosystem: Affiliate Carts, B2B Wholesale & Co-marketing)
+    const [
+      { data: ecoAffRows, error: ecoAffErr },
+      { data: ecoB2bCatRows, error: ecoB2bCatErr },
+      { data: ecoB2bOrdRows, error: ecoB2bOrdErr },
+      { data: ecoComktRows, error: ecoComktErr },
+      { data: ecoVerRows, error: ecoVerErr },
+      { data: ecoCfgRows, error: ecoCfgErr },
+      { data: ecoCcRows, error: ecoCcErr },
+    ] = await Promise.all([
+      supabase.from('eco_affiliate_carts').select('*'),
+      supabase.from('eco_b2b_catalog').select('*'),
+      supabase.from('eco_b2b_orders').select('*'),
+      supabase.from('eco_comarketing_campaigns').select('*'),
+      supabase.from('eco_b2b_verifications').select('*'),
+      supabase.from('eco_config').select('*'),
+      supabase.from('eco_click_collect_parcels').select('*'),
+    ]);
+    if (!ecoAffErr && Array.isArray(ecoAffRows) && ecoAffRows.length > 0) {
+      state.ecoAffiliateCarts = ecoAffRows.map((a) => ({
+        id: a.id,
+        trackingCode: a.tracking_code,
+        spaAccountId: a.spa_account_id,
+        spaName: a.spa_name,
+        shopId: a.shop_id,
+        shopName: a.shop_name,
+        customerUserId: a.customer_user_id,
+        customerEmail: a.customer_email,
+        customerName: a.customer_name,
+        petName: a.pet_name,
+        clinicalReason: a.clinical_reason,
+        items: Array.isArray(a.items) ? a.items : [],
+        subtotal: Number(a.subtotal) || 0,
+        commissionRate: Number(a.commission_rate) || 0.08,
+        commissionAmount: Number(a.commission_amount) || 0,
+        status: a.status || 'SENT',
+        linkedOrderId: a.linked_order_id || null,
+        purchasedAt: a.purchased_at || null,
+        createdBy: a.created_by || '',
+        createdAt: a.created_at || '',
+      }));
+    }
+    if (!ecoB2bCatErr && Array.isArray(ecoB2bCatRows) && ecoB2bCatRows.length > 0) {
+      state.ecoB2BCatalog = ecoB2bCatRows.map((i) => ({
+        id: i.id,
+        shopId: i.shop_id,
+        shopName: i.shop_name,
+        sku: i.sku,
+        name: i.name,
+        category: i.category,
+        unitLabel: i.unit_label,
+        image: i.image || '',
+        retailPrice: Number(i.retail_price) || 0,
+        wholesalePrice: Number(i.wholesale_price) || 0,
+        minOrderQty: Number(i.min_order_qty) || 1,
+        tier2Qty: Number(i.tier2_qty) || 5,
+        tier2Price: Number(i.tier2_price) || 0,
+        stock: Number(i.stock) || 0,
+        isActive: i.is_active !== false,
+        createdAt: i.created_at || '',
+      }));
+    }
+    if (!ecoB2bOrdErr && Array.isArray(ecoB2bOrdRows) && ecoB2bOrdRows.length > 0) {
+      state.ecoB2BOrders = ecoB2bOrdRows.map((o) => ({
+        id: o.id,
+        spaAccountId: o.spa_account_id,
+        spaName: o.spa_name,
+        shopId: o.shop_id,
+        shopName: o.shop_name,
+        items: Array.isArray(o.items) ? o.items : [],
+        subtotal: Number(o.subtotal) || 0,
+        b2bFeeRate: Number(o.b2b_fee_rate) || 0.025,
+        b2bPlatformFee: Number(o.b2b_platform_fee) || 0,
+        vatAmount: Number(o.vat_amount) || 0,
+        totalPayable: Number(o.total_payable) || 0,
+        netPayoutToShop: Number(o.net_payout_to_shop) || 0,
+        restockCycleDays: Number(o.restock_cycle_days) || 0,
+        status: o.status || 'PENDING_SHOP',
+        invoiceCode: o.invoice_code || null,
+        invoiceIssuedAt: o.invoice_issued_at || null,
+        note: o.note || '',
+        createdAt: o.created_at || '',
+        updatedAt: o.updated_at || '',
+      }));
+    }
+    if (!ecoComktErr && Array.isArray(ecoComktRows) && ecoComktRows.length > 0) {
+      state.ecoComarketing = ecoComktRows.map((c) => ({
+        id: c.id,
+        title: c.title,
+        direction: c.direction,
+        initiatorRole: c.initiator_role,
+        spaAccountId: c.spa_account_id,
+        spaName: c.spa_name,
+        shopId: c.shop_id,
+        shopName: c.shop_name,
+        voucherCode: c.voucher_code,
+        discountType: c.discount_type || 'fixed',
+        discountValue: Number(c.discount_value) || 0,
+        minTriggerAmount: Number(c.min_trigger_amount) || 0,
+        minRedeemAmount: Number(c.min_redeem_amount) || 0,
+        areaTag: c.area_tag || '',
+        status: c.status || 'PROPOSED',
+        acceptedBy: c.accepted_by || null,
+        acceptedAt: c.accepted_at || null,
+        claimedByUsers: Array.isArray(c.claimed_by_users) ? c.claimed_by_users : [],
+        redeemedCount: Number(c.redeemed_count) || 0,
+        attributedGmv: Number(c.attributed_gmv) || 0,
+        createdAt: c.created_at || '',
+      }));
+    }
+    if (!ecoVerErr && Array.isArray(ecoVerRows) && ecoVerRows.length > 0) {
+      state.ecoB2BVerifications = ecoVerRows.map((v) => ({
+        accountId: v.account_id,
+        role: v.role,
+        businessName: v.business_name,
+        taxCode: v.tax_code || '',
+        status: v.status || 'PENDING',
+        adminNote: v.admin_note || '',
+        verifiedAt: v.verified_at || '',
+      }));
+    }
+    if (!ecoCfgErr && Array.isArray(ecoCfgRows) && ecoCfgRows.length > 0) {
+      const e = ecoCfgRows[0];
+      state.ecoConfig = {
+        id: e.id,
+        affiliateCommissionRate: Number(e.affiliate_commission_rate) || 0.08,
+        b2bPlatformFeeRate: Number(e.b2b_platform_fee_rate) || 0.025,
+        retailPlatformFeeRate: Number(e.retail_platform_fee_rate) || 0.08,
+        allowComarketingStacking: Boolean(e.allow_comarketing_stacking),
+      };
+    }
+    if (!ecoCcErr && Array.isArray(ecoCcRows) && ecoCcRows.length > 0) {
+      state.ecoClickCollectParcels = ecoCcRows.map((p) => ({
+        id: p.id,
+        parcelCode: p.parcel_code,
+        orderId: p.order_id,
+        bookingId: p.booking_id || null,
+        bookingCode: p.booking_code || null,
+        customerUserId: p.customer_user_id,
+        customerEmail: p.customer_email,
+        customerName: p.customer_name,
+        petName: p.pet_name,
+        shopId: p.shop_id,
+        shopName: p.shop_name,
+        spaId: p.spa_id,
+        spaName: p.spa_name,
+        spaBranchAddress: p.spa_branch_address,
+        purpose: p.purpose || 'COLLECT_AT_SPA',
+        items: Array.isArray(p.items) ? p.items : [],
+        subtotal: Number(p.subtotal) || 0,
+        status: p.status || 'ORDER_PLACED',
+        currentCustodian: p.current_custodian || 'SHOP_OWNER',
+        shopDispatchNote: p.shop_dispatch_note || null,
+        shopDispatchPhotoUrl: p.shop_dispatch_photo_url || null,
+        shopDispatchedAt: p.shop_dispatched_at || null,
+        spaReceiveNote: p.spa_receive_note || null,
+        spaReceivePhotoUrl: p.spa_receive_photo_url || null,
+        spaReceivedAt: p.spa_received_at || null,
+        spaUsageNote: p.spa_usage_note || null,
+        spaUsagePhotoUrl: p.spa_usage_photo_url || null,
+        spaUsedAt: p.spa_used_at || null,
+        spaHandoverNote: p.spa_handover_note || null,
+        spaHandoverPhotoUrl: p.spa_handover_photo_url || null,
+        spaHandedOverAt: p.spa_handed_over_at || null,
+        customerConfirmedHandover: Boolean(p.customer_confirmed_handover),
+        customerConfirmedAt: p.customer_confirmed_at || null,
+        issueType: p.issue_type || null,
+        issueNote: p.issue_note || null,
+        adminLiabilityParty: p.admin_liability_party || null,
+        adminResolutionNote: p.admin_resolution_note || null,
+        adminResolvedAt: p.admin_resolved_at || null,
+        custodyTimeline: Array.isArray(p.custody_timeline) ? p.custody_timeline : [],
+        custodyHash: p.custody_hash || '',
+        createdAt: p.created_at || '',
+        updatedAt: p.updated_at || '',
+      }));
+    }
+
+    // Hydrate Section 8 (Off-peak Happy Hour, Hyper-local Map Ads, Pre-booking Chat & Post-Checkout Reviews)
+    const [
+      { data: spaHhRows, error: spaHhErr },
+      { data: spaAdRows, error: spaAdErr },
+      { data: spaAdLogRows, error: spaAdLogErr },
+      { data: spaChatRows, error: spaChatErr },
+      { data: spaVRevRows, error: spaVRevErr },
+      { data: spaGCfgRows, error: spaGCfgErr },
+    ] = await Promise.all([
+      supabase.from('spa_happy_hour_deals').select('*'),
+      supabase.from('spa_hyperlocal_ads').select('*'),
+      supabase.from('spa_ad_click_logs').select('*'),
+      supabase.from('spa_consult_chats').select('*'),
+      supabase.from('spa_verified_reviews').select('*'),
+      supabase.from('spa_growth_config').select('*'),
+    ]);
+    if (!spaHhErr && Array.isArray(spaHhRows) && spaHhRows.length > 0) {
+      state.spaHappyHourDeals = spaHhRows.map((d) => ({
+        id: d.id,
+        spaId: d.spa_id,
+        spaName: d.spa_name,
+        title: d.title,
+        daysOfWeek: Array.isArray(d.days_of_week) ? d.days_of_week : [1, 2, 3, 4],
+        startHour: Number(d.start_hour) || 9,
+        endHour: Number(d.end_hour) || 15,
+        discountType: d.discount_type || 'percent',
+        discountValue: Number(d.discount_value) || 15,
+        minOrderAmount: Number(d.min_order_amount) || 0,
+        isActive: d.is_active !== false,
+        createdAt: d.created_at || '',
+      }));
+    }
+    if (!spaAdErr && Array.isArray(spaAdRows) && spaAdRows.length > 0) {
+      state.spaHyperlocalAds = spaAdRows.map((a) => ({
+        id: a.id,
+        spaId: a.spa_id,
+        spaName: a.spa_name,
+        headline: a.headline,
+        lat: Number(a.lat) || 21.0168,
+        lng: Number(a.lng) || 105.8235,
+        radiusKm: Number(a.radius_km) || 5,
+        cpcBid: Number(a.cpc_bid) || 3500,
+        totalBudget: Number(a.total_budget) || 0,
+        spentBudget: Number(a.spent_budget) || 0,
+        dailyBudget: Number(a.daily_budget) || 0,
+        impressions: Number(a.impressions) || 0,
+        validClicks: Number(a.valid_clicks) || 0,
+        blockedFraudClicks: Number(a.blocked_fraud_clicks) || 0,
+        status: a.status || 'ACTIVE',
+        adminNote: a.admin_note || null,
+        createdAt: a.created_at || '',
+        updatedAt: a.updated_at || '',
+      }));
+    }
+    if (!spaAdLogErr && Array.isArray(spaAdLogRows) && spaAdLogRows.length > 0) {
+      state.spaAdClickLogs = spaAdLogRows.map((l) => ({
+        id: l.id,
+        adId: l.ad_id,
+        spaId: l.spa_id,
+        clickerKey: l.clicker_key,
+        distanceKm: l.distance_km != null ? Number(l.distance_km) : null,
+        cpcCharged: Number(l.cpc_charged) || 0,
+        isFraud: Boolean(l.is_fraud),
+        fraudReason: l.fraud_reason || null,
+        at: l.created_at || '',
+      }));
+    }
+    if (!spaChatErr && Array.isArray(spaChatRows) && spaChatRows.length > 0) {
+      state.spaConsultChats = spaChatRows.map((c) => ({
+        id: c.id,
+        spaId: c.spa_id,
+        spaName: c.spa_name,
+        customerUserId: c.customer_user_id,
+        customerName: c.customer_name,
+        petName: c.pet_name || '',
+        coatPhotoUrl: c.coat_photo_url || '',
+        estimatedDetangleFee: Number(c.estimated_detangle_fee) || 0,
+        estimatedPackageNote: c.estimated_package_note || '',
+        messages: Array.isArray(c.messages) ? c.messages : [],
+        violationsCount: Number(c.violations_count) || 0,
+        status: c.status || 'OPEN',
+        createdAt: c.created_at || '',
+        updatedAt: c.updated_at || '',
+      }));
+    }
+    if (!spaVRevErr && Array.isArray(spaVRevRows) && spaVRevRows.length > 0) {
+      state.spaVerifiedReviews = spaVRevRows.map((r) => ({
+        id: r.id,
+        spaId: r.spa_id,
+        spaName: r.spa_name,
+        bookingId: r.booking_id,
+        bookingCode: r.booking_code || '',
+        customerUserId: r.customer_user_id,
+        customerName: r.customer_name,
+        petName: r.pet_name || '',
+        rating: Number(r.rating) || 5,
+        comment: r.comment,
+        photoUrl: r.photo_url || null,
+        spaReply: r.spa_reply || null,
+        spaRepliedAt: r.spa_replied_at || null,
+        isPinnedPortfolio: Boolean(r.is_pinned_portfolio),
+        reportStatus: r.report_status || 'NONE',
+        reportReason: r.report_reason || null,
+        reportedAt: r.reported_at || null,
+        adminDecisionNote: r.admin_decision_note || null,
+        adminResolvedAt: r.admin_resolved_at || null,
+        createdAt: r.created_at || '',
+      }));
+    }
+    if (!spaGCfgErr && Array.isArray(spaGCfgRows) && spaGCfgRows.length > 0) {
+      const c = spaGCfgRows[0];
+      state.spaGrowthConfig = {
+        id: c.id || 'default',
+        minAdBudget: Number(c.min_ad_budget) || 100000,
+        minCpcBid: Number(c.min_cpc_bid) || 1500,
+        maxCpcBid: Number(c.max_cpc_bid) || 25000,
+        fraudWindowSec: Number(c.fraud_window_sec) || 300,
+        proximityWeight: Number(c.proximity_weight) || 0.6,
+        requireCheckoutForReview: c.require_checkout_for_review !== false,
+        blockOffplatformChat: c.block_offplatform_chat !== false,
+      };
+    }
+
+    // Hydrate Section 8 Part 2 (Safety Incidents, Health Penalties, Appeals/Tickets & Safety Config)
+    const [
+      { data: s8p2IncRows, error: s8p2IncErr },
+      { data: s8p2PenRows, error: s8p2PenErr },
+      { data: s8p2AplRows, error: s8p2AplErr },
+      { data: s8p2CfgRows, error: s8p2CfgErr },
+    ] = await Promise.all([
+      supabase.from('spa_safety_incidents').select('*'),
+      supabase.from('spa_health_penalties').select('*'),
+      supabase.from('spa_appeals_tickets').select('*'),
+      supabase.from('spa_safety_health_config').select('*'),
+    ]);
+    if (!s8p2IncErr && Array.isArray(s8p2IncRows) && s8p2IncRows.length > 0) {
+      state.spaSafetyIncidents = s8p2IncRows.map((i) => ({
+        id: i.id,
+        incidentCode: i.incident_code,
+        spaId: i.spa_id,
+        spaName: i.spa_name,
+        bookingId: i.booking_id || null,
+        bookingCode: i.booking_code || null,
+        customerUserId: i.customer_user_id,
+        customerName: i.customer_name,
+        petName: i.pet_name,
+        incidentType: i.incident_type,
+        severity: i.severity || 'CRITICAL',
+        description: i.description,
+        firstAidTaken: i.first_aid_taken,
+        nearestVetName: i.nearest_vet_name,
+        nearestVetPhone: i.nearest_vet_phone || '',
+        nearestVetAddress: i.nearest_vet_address || '',
+        evidenceMediaUrl: i.evidence_media_url || null,
+        status: i.status || 'ALERT_TRIGGERED',
+        spaBookingLocked: Boolean(i.spa_booking_locked),
+        insurancePartner: i.insurance_partner || null,
+        insuranceClaimCode: i.insurance_claim_code || null,
+        insuranceStatus: i.insurance_status || 'NONE',
+        compensationAmount: Number(i.compensation_amount) || 0,
+        customerGuidance: i.customer_guidance || null,
+        customerAcknowledged: Boolean(i.customer_acknowledged),
+        customerAckAt: i.customer_ack_at || null,
+        adminNotes: i.admin_notes || null,
+        timeline: Array.isArray(i.timeline) ? i.timeline : [],
+        createdAt: i.created_at || '',
+        updatedAt: i.updated_at || '',
+      }));
+      state.spaSafetyIncidents.forEach((inc) => {
+        if (inc.spaBookingLocked && inc.status !== 'RESOLVED') {
+          state.spaSafetyBookingLocks.set(inc.spaId, {
+            incidentId: inc.id,
+            incidentCode: inc.incidentCode,
+            reason: `Admin tạm khóa lịch đặt mới trong thời gian xác minh sự cố ${inc.incidentCode}`,
+          });
+        }
+      });
+    }
+    if (!s8p2PenErr && Array.isArray(s8p2PenRows) && s8p2PenRows.length > 0) {
+      state.spaHealthPenalties = s8p2PenRows.map((p) => ({
+        id: p.id,
+        spaId: p.spa_id,
+        spaName: p.spa_name,
+        category: p.category,
+        pointsDeducted: Number(p.points_deducted) || 0,
+        reason: p.reason,
+        relatedBookingId: p.related_booking_id || null,
+        relatedReviewId: p.related_review_id || null,
+        status: p.status || 'ACTIVE',
+        createdBy: p.created_by || 'Admin',
+        createdAt: p.created_at || '',
+      }));
+    }
+    if (!s8p2AplErr && Array.isArray(s8p2AplRows) && s8p2AplRows.length > 0) {
+      state.spaAppealsTickets = s8p2AplRows.map((a) => ({
+        id: a.id,
+        ticketCode: a.ticket_code,
+        spaId: a.spa_id,
+        spaName: a.spa_name,
+        requestType: a.request_type,
+        targetPenaltyId: a.target_penalty_id || null,
+        targetBookingId: a.target_booking_id || null,
+        targetReviewId: a.target_review_id || null,
+        subject: a.subject,
+        description: a.description,
+        evidenceUrl: a.evidence_url || null,
+        linkedEvidenceSnapshot: a.linked_evidence_snapshot || {},
+        status: a.status || 'OPEN',
+        adminDecisionNote: a.admin_decision_note || null,
+        resolvedBy: a.resolved_by || null,
+        resolvedAt: a.resolved_at || null,
+        createdAt: a.created_at || '',
+      }));
+    }
+    if (!s8p2CfgErr && Array.isArray(s8p2CfgRows) && s8p2CfgRows.length > 0) {
+      const sc = s8p2CfgRows[0];
+      state.spaSafetyHealthConfig = {
+        id: sc.id || 'default',
+        topRatedMinScore: Number(sc.top_rated_min_score) || 90,
+        tier1WarnThreshold: Number(sc.tier1_warn_threshold) || 80,
+        tier2DemoteThreshold: Number(sc.tier2_demote_threshold) || 65,
+        tier3SuspendThreshold: Number(sc.tier3_suspend_threshold) || 50,
+        insurancePartnerName: sc.insurance_partner_name || 'Bảo Việt PetCare & PTI Thú Cưng',
+        autoLockOnCriticalIncident: sc.auto_lock_on_critical_incident !== false,
+      };
+    }
+
+    // Hydrate Admin Module 1 (Customer Governance, Privacy Requests, Audit Logs & Master Pet Taxonomy)
+    const [
+      { data: cgGovRows, error: cgGovErr },
+      { data: cgPrvRows, error: cgPrvErr },
+      { data: cgAudRows, error: cgAudErr },
+      { data: cgTaxRows, error: cgTaxErr },
+    ] = await Promise.all([
+      supabase.from('admin_customer_governance').select('*'),
+      supabase.from('customer_privacy_requests').select('*'),
+      supabase.from('admin_user_audit_logs').select('*'),
+      supabase.from('master_pet_taxonomy').select('*'),
+    ]);
+    if (!cgGovErr && Array.isArray(cgGovRows) && cgGovRows.length > 0) {
+      cgGovRows.forEach((g) => {
+        const u = state.users.get(String(g.user_id));
+        if (u) {
+          if (g.email) u.email = g.email;
+          if (g.full_name) u.fullName = g.full_name;
+          if (g.phone) u.phone = g.phone;
+          if (g.district) u.district = g.district;
+          u.banned = g.account_status === 'BANNED';
+          u.anonymized = g.account_status === 'ANONYMIZED';
+          u.suspendedUntil = g.suspended_until || null;
+          u.abuseFlags = Array.isArray(g.abuse_flags) ? g.abuse_flags : [];
+          u.moderationReason = g.moderation_reason || null;
+          u.marketingOptOut = Boolean(g.marketing_opt_out);
+          u.anonymizedAt = g.anonymized_at || null;
+        }
+      });
+    }
+    if (!cgPrvErr && Array.isArray(cgPrvRows) && cgPrvRows.length > 0) {
+      state.customerPrivacyRequests = cgPrvRows.map((r) => ({
+        id: r.id,
+        requestCode: r.request_code,
+        userId: String(r.user_id),
+        userEmail: r.user_email,
+        userName: r.user_name || '',
+        requestType: r.request_type,
+        reason: r.reason || '',
+        status: r.status || 'PENDING',
+        exportPayload: r.export_payload || null,
+        accountingVouchersPreserved: Number(r.accounting_vouchers_preserved) || 0,
+        adminNote: r.admin_note || null,
+        resolvedBy: r.resolved_by || null,
+        resolvedAt: r.resolved_at || null,
+        createdAt: r.created_at || '',
+      }));
+    }
+    if (!cgAudErr && Array.isArray(cgAudRows) && cgAudRows.length > 0) {
+      state.adminUserAuditLogs = cgAudRows.map((a) => ({
+        id: a.id,
+        targetUserId: String(a.target_user_id),
+        targetEmail: a.target_email || '',
+        action: a.action,
+        details: a.details || '',
+        performedBy: a.performed_by || 'Admin',
+        at: a.created_at || '',
+      }));
+    }
+    if (!cgTaxErr && Array.isArray(cgTaxRows) && cgTaxRows.length > 0) {
+      state.masterPetTaxonomy = cgTaxRows.map((t) => ({
+        id: t.id,
+        speciesCode: t.species_code || 'other',
+        species: t.species,
+        breeds: Array.isArray(t.breeds) ? t.breeds : [],
+        lifeStages: Array.isArray(t.life_stages) ? t.life_stages : [],
+        weightByAgeRanges: Array.isArray(t.weight_by_age_ranges) ? t.weight_by_age_ranges : [],
+        standardAllergies: Array.isArray(t.standard_allergies) ? t.standard_allergies : [],
+        vaccinationSchedule: Array.isArray(t.vaccination_schedule) ? t.vaccination_schedule : [],
+        dewormingSchedule: Array.isArray(t.deworming_schedule) ? t.deworming_schedule : [],
+        updatedBy: t.updated_by || 'Admin',
+      }));
+    }
+
+    // Hydrate Community UGC Moderation (Posts, Comments, Reports)
+    const [
+      { data: ugcPostRows, error: ugcPostErr },
+      { data: ugcCmtRows, error: ugcCmtErr },
+      { data: ugcRepRows, error: ugcRepErr },
+    ] = await Promise.all([
+      supabase.from('community_ugc_posts').select('*'),
+      supabase.from('community_ugc_comments').select('*'),
+      supabase.from('community_ugc_reports').select('*'),
+    ]);
+    if (!ugcPostErr && Array.isArray(ugcPostRows) && ugcPostRows.length > 0) {
+      state.communityUgcPosts = ugcPostRows.map((p) => ({
+        id: p.id,
+        authorUserId: String(p.author_user_id),
+        authorName: p.author_name || '',
+        authorRole: p.author_role || 'customer',
+        speciesCode: p.species_code || 'dog',
+        title: p.title || '',
+        body: p.body || '',
+        imageUrl: p.image_url || '',
+        topicTags: Array.isArray(p.topic_tags) ? p.topic_tags : [],
+        featuredTopicTag: p.featured_topic_tag || null,
+        isPinned: Boolean(p.is_pinned),
+        moderationStatus: p.moderation_status || 'PENDING',
+        moderationReason: p.moderation_reason || null,
+        moderatedBy: p.moderated_by || null,
+        likesCount: Number(p.likes_count) || 0,
+        createdAt: p.created_at || '',
+      }));
+    }
+    if (!ugcCmtErr && Array.isArray(ugcCmtRows) && ugcCmtRows.length > 0) {
+      state.communityUgcComments = ugcCmtRows.map((c) => ({
+        id: c.id,
+        postId: c.post_id,
+        authorUserId: String(c.author_user_id),
+        authorName: c.author_name || '',
+        authorRole: c.author_role || 'customer',
+        body: c.body || '',
+        moderationStatus: c.moderation_status || 'APPROVED',
+        moderationReason: c.moderation_reason || null,
+        createdAt: c.created_at || '',
+      }));
+    }
+    if (!ugcRepErr && Array.isArray(ugcRepRows) && ugcRepRows.length > 0) {
+      state.communityUgcReports = ugcRepRows.map((r) => ({
+        id: r.id,
+        reportCode: r.report_code,
+        targetType: r.target_type,
+        targetId: r.target_id,
+        postId: r.post_id || null,
+        reporterUserId: String(r.reporter_user_id),
+        reporterName: r.reporter_name || '',
+        reasonCategory: r.reason_category,
+        severity: r.severity || 'NORMAL',
+        details: r.details || '',
+        status: r.status || 'OPEN',
+        resolutionNote: r.resolution_note || null,
+        accountSanction: r.account_sanction || 'NONE',
+        resolvedBy: r.resolved_by || null,
+        resolvedAt: r.resolved_at || null,
+        createdAt: r.created_at || '',
+      }));
+    }
+
+    // Hydrate Admin Module 3: CMS Homepage Layout, Scheduled Campaigns & Blog Posts
+    const [
+      { data: cmsHomeRows, error: cmsHomeErr },
+      { data: cmsCampRows, error: cmsCampErr },
+      { data: cmsBlogRows, error: cmsBlogErr },
+    ] = await Promise.all([
+      supabase.from('cms_homepage_config').select('*').eq('id', 'default'),
+      supabase.from('cms_scheduled_campaigns').select('*'),
+      supabase.from('cms_blog_posts').select('*'),
+    ]);
+    if (!cmsHomeErr && Array.isArray(cmsHomeRows) && cmsHomeRows.length > 0) {
+      const h = cmsHomeRows[0];
+      state.cmsHomepageConfig = {
+        ...structuredClone(DEFAULT_CMS_HOMEPAGE_CONFIG),
+        layoutBlocks:
+          Array.isArray(h.layout_blocks) && h.layout_blocks.length > 0
+            ? h.layout_blocks
+            : structuredClone(DEFAULT_CMS_LAYOUT_BLOCKS),
+        bannerSlides:
+          Array.isArray(h.banner_slides) && h.banner_slides.length > 0
+            ? h.banner_slides
+            : structuredClone(DEFAULT_CMS_HOMEPAGE_CONFIG.bannerSlides),
+        flashSaleConfig:
+          h.flash_sale_config && typeof h.flash_sale_config === 'object'
+            ? { ...DEFAULT_CMS_HOMEPAGE_CONFIG.flashSaleConfig, ...h.flash_sale_config }
+            : structuredClone(DEFAULT_CMS_HOMEPAGE_CONFIG.flashSaleConfig),
+        priorityCategoryIds:
+          Array.isArray(h.priority_category_ids) && h.priority_category_ids.length > 0
+            ? h.priority_category_ids
+            : structuredClone(DEFAULT_CMS_HOMEPAGE_CONFIG.priorityCategoryIds),
+        popupConfig:
+          h.popup_config && typeof h.popup_config === 'object'
+            ? { ...DEFAULT_CMS_HOMEPAGE_CONFIG.popupConfig, ...h.popup_config }
+            : structuredClone(DEFAULT_CMS_HOMEPAGE_CONFIG.popupConfig),
+        seoConfig:
+          h.seo_config && typeof h.seo_config === 'object'
+            ? { ...DEFAULT_CMS_HOMEPAGE_CONFIG.seoConfig, ...h.seo_config }
+            : structuredClone(DEFAULT_CMS_HOMEPAGE_CONFIG.seoConfig),
+        updatedBy: h.updated_by || 'Admin',
+      };
+    }
+    if (!cmsCampErr && Array.isArray(cmsCampRows) && cmsCampRows.length > 0) {
+      state.cmsScheduledCampaigns = cmsCampRows.map((c) => ({
+        id: c.id,
+        name: c.name,
+        themePreset: c.theme_preset || 'PET_FESTIVAL',
+        ribbonText: c.ribbon_text || '',
+        spotlightTitle: c.spotlight_title || '',
+        spotlightSubtitle: c.spotlight_subtitle || '',
+        spotlightBadge: c.spotlight_badge || '',
+        bannerImage: c.banner_image || '',
+        ctaLabel: c.cta_label || 'Khám phá ngay',
+        ctaLink: c.cta_link || '/shop',
+        popupTitle: c.popup_title || '',
+        popupBody: c.popup_body || '',
+        startAt: c.start_at,
+        endAt: c.end_at,
+        isEnabled: c.is_enabled !== false,
+        updatedBy: c.updated_by || 'Admin',
+      }));
+    }
+    if (!cmsBlogErr && Array.isArray(cmsBlogRows) && cmsBlogRows.length > 0) {
+      state.cmsBlogPosts = cmsBlogRows.map((b) => ({
+        id: b.id,
+        slug: b.slug || b.id,
+        title: b.title,
+        excerpt: b.excerpt || '',
+        content: b.content || '',
+        category: b.category || 'Sức Khỏe',
+        author: b.author || 'Ban biên tập Petosory',
+        readTime: b.read_time || '5 phút đọc',
+        date: b.date_label || '',
+        image: b.cover_image || '',
+        status: b.status || 'PUBLISHED',
+        publishAt: b.publish_at || null,
+        linkedProductIds: Array.isArray(b.linked_product_ids) ? b.linked_product_ids : [],
+        linkedSpaIds: Array.isArray(b.linked_spa_ids) ? b.linked_spa_ids : [],
+        seoTitle: b.seo_title || b.title,
+        seoDescription: b.seo_description || b.excerpt || '',
+        seoKeywords: b.seo_keywords || '',
+      }));
+    }
+
+    // Hydrate Admin Module 3 Part 2: Site Settings (Contact + Page SEO), 301 Redirects, Static Pages & FAQs
+    const [
+      { data: cmsSetRows, error: cmsSetErr },
+      { data: seoRedirRows, error: seoRedirErr },
+      { data: cmsPageRows, error: cmsPageErr },
+      { data: cmsFaqRows, error: cmsFaqErr },
+    ] = await Promise.all([
+      supabase.from('cms_site_settings').select('*').eq('id', 'default'),
+      supabase.from('seo_redirects').select('*'),
+      supabase.from('cms_static_pages').select('*'),
+      supabase.from('cms_faq_items').select('*'),
+    ]);
+    if (!cmsSetErr && Array.isArray(cmsSetRows) && cmsSetRows.length > 0) {
+      const s = cmsSetRows[0];
+      if (s.site_contact && typeof s.site_contact === 'object') {
+        state.siteContact = { ...DEFAULT_SITE_CONTACT, ...s.site_contact };
+      }
+      if (Array.isArray(s.page_seo_rules) && s.page_seo_rules.length > 0) {
+        state.pageSeoRules = s.page_seo_rules;
+      }
+    }
+    if (!seoRedirErr && Array.isArray(seoRedirRows) && seoRedirRows.length > 0) {
+      state.seoRedirects = seoRedirRows.map((r) => ({
+        id: r.id,
+        fromPath: r.from_path,
+        toPath: r.to_path,
+        statusCode: Number(r.status_code) || 301,
+        note: r.note || '',
+        hitCount: Number(r.hit_count) || 0,
+        isActive: r.is_active !== false,
+      }));
+    }
+    if (!cmsPageErr && Array.isArray(cmsPageRows) && cmsPageRows.length > 0) {
+      state.staticPages = cmsPageRows.map((p) => ({
+        id: p.id,
+        slug: p.slug,
+        title: p.title,
+        sectionGroup: p.section_group || 'COMPANY',
+        summary: p.summary || '',
+        content: p.content || '',
+        seoTitle: p.seo_title || p.title,
+        seoDescription: p.seo_description || p.summary || '',
+        ogImage: p.og_image || '',
+        isPublished: p.is_published !== false,
+      }));
+    }
+    if (!cmsFaqErr && Array.isArray(cmsFaqRows) && cmsFaqRows.length > 0) {
+      state.faqItems = cmsFaqRows
+        .map((f) => ({
+          id: f.id,
+          category: f.category || 'Mua hàng & Giao nhận',
+          question: f.question,
+          answer: f.answer,
+          displayOrder: Number(f.display_order) || 0,
+          isPublished: f.is_published !== false,
+        }))
+        .sort((a, b) => a.displayOrder - b.displayOrder);
+    }
+
+    // Hydrate Admin Module 5: Platform-Level Gateway Reconciliation & Startup P&L / Unit Economics
+    const [
+      { data: pfStmtRows, error: pfStmtErr },
+      { data: pfSubRows, error: pfSubErr },
+      { data: pfPnlRows, error: pfPnlErr },
+    ] = await Promise.all([
+      supabase.from('gateway_statement_entries').select('*'),
+      supabase.from('platform_saas_subscriptions').select('*'),
+      supabase.from('platform_pnl_config').select('*').eq('id', 'default'),
+    ]);
+    if (!pfStmtErr && Array.isArray(pfStmtRows) && pfStmtRows.length > 0) {
+      state.gatewayStatements = pfStmtRows.map((r) => ({
+        id: r.id,
+        batchCode: r.batch_code || 'BATCH-DB',
+        gateway: normalizeGatewayId(r.gateway),
+        gatewayTxnId: r.gateway_txn_id,
+        orderRef: r.order_ref,
+        txType: r.tx_type === 'REFUND' ? 'REFUND' : 'COLLECTION',
+        statementAmount: Number(r.statement_amount) || 0,
+        gatewayFee: Number(r.gateway_fee) || 0,
+        gatewayStatus: r.gateway_status || 'SUCCESS',
+        txTime: r.tx_time || new Date().toISOString(),
+        reconcileStatus: r.reconcile_status || 'MATCHED',
+        systemAmount: Number(r.system_amount) || 0,
+        discrepancyReason: r.discrepancy_reason || '',
+        resolutionAction: r.resolution_action || '',
+        resolutionNote: r.resolution_note || '',
+        resolvedBy: r.resolved_by || '',
+        resolvedAt: r.resolved_at || null,
+      }));
+    }
+    if (!pfSubErr && Array.isArray(pfSubRows) && pfSubRows.length > 0) {
+      state.platformSubscriptions = pfSubRows.map((s) => ({
+        id: s.id,
+        partnerId: s.partner_id || 'partner',
+        partnerName: s.partner_name,
+        partnerType: s.partner_type === 'SPA' ? 'SPA' : 'SHOP',
+        planName: s.plan_name,
+        monthlyFee: Number(s.monthly_fee) || 0,
+        billingPeriod: s.billing_period || '2026-12',
+        status: s.status || 'PAID',
+        paidAt: s.paid_at || new Date().toISOString(),
+        createdBy: s.created_by || 'Admin',
+      }));
+    }
+    if (!pfPnlErr && Array.isArray(pfPnlRows) && pfPnlRows.length > 0) {
+      const c = pfPnlRows[0];
+      state.platformPnlConfig = {
+        id: 'default',
+        vnpayMdrPct: Number(c.vnpay_mdr_pct) || 1.8,
+        momoMdrPct: Number(c.momo_mdr_pct) || 2.0,
+        zalopayMdrPct: Number(c.zalopay_mdr_pct) || 1.9,
+        bankMdrPct: Number(c.bank_mdr_pct) || 0.3,
+        defaultShopCommissionPct: Number(c.default_shop_commission_pct) || 6.5,
+        defaultSpaCommissionPct: Number(c.default_spa_commission_pct) || 10.0,
+        freeshipSubsidyPerOrder: Number(c.freeship_subsidy_per_order) || 22000,
+        operatingFixedCost: Number(c.operating_fixed_cost) || 12000000,
+        updatedBy: c.updated_by || 'Admin',
+        updatedAt: c.updated_at || new Date().toISOString(),
+      };
+    }
+
+    // Hydrate Admin Module 5 Part 2: Loyalty Liability & Tax Policy / Accounting Exports
+    const [
+      { data: ltLotRows, error: ltLotErr },
+      { data: ltCfgRows, error: ltCfgErr },
+      { data: txPolRows, error: txPolErr },
+      { data: accExpRows, error: accExpErr },
+    ] = await Promise.all([
+      supabase.from('loyalty_point_lots').select('*'),
+      supabase.from('loyalty_liability_config').select('*').eq('id', 'default'),
+      supabase.from('platform_tax_policies').select('*').eq('id', 'default'),
+      supabase.from('accounting_export_logs').select('*'),
+    ]);
+    if (!ltLotErr && Array.isArray(ltLotRows) && ltLotRows.length > 0) {
+      state.loyaltyPointLots = ltLotRows.map((l) => ({
+        id: l.id,
+        userId: l.user_id || 'usr',
+        userEmail: l.user_email,
+        userName: l.user_name,
+        source: l.source || 'DAILY_STREAK',
+        issuedCoins: Number(l.issued_coins) || 0,
+        redeemedCoins: Number(l.redeemed_coins) || 0,
+        expiredCoins: Number(l.expired_coins) || 0,
+        issuedAt: l.issued_at || new Date().toISOString(),
+        expiresAt: l.expires_at || new Date().toISOString(),
+        status: l.status || 'ACTIVE',
+        note: l.note || '',
+      }));
+    }
+    if (!ltCfgErr && Array.isArray(ltCfgRows) && ltCfgRows.length > 0) {
+      const lc = ltCfgRows[0];
+      state.loyaltyLiabilityConfig = {
+        id: 'default',
+        coinValueVnd: Number(lc.coin_value_vnd) || 10,
+        pointExpiryDays: Number(lc.point_expiry_days) || 180,
+        voucherExpectedRedemptionPct: Number(lc.voucher_expected_redemption_pct) || 35,
+        breakageReservePct: Number(lc.breakage_reserve_pct) || 15,
+        maxRedeemPctPerOrder: Number(lc.max_redeem_pct_per_order) || 20,
+        updatedBy: lc.updated_by || 'Admin',
+        updatedAt: lc.updated_at || new Date().toISOString(),
+      };
+    }
+    if (!txPolErr && Array.isArray(txPolRows) && txPolRows.length > 0) {
+      const tp = txPolRows[0];
+      state.platformTaxPolicy = {
+        id: 'default',
+        legalEntityName: tp.legal_entity_name || DEFAULT_TAX_POLICY.legalEntityName,
+        taxCode: tp.tax_code || DEFAULT_TAX_POLICY.taxCode,
+        accountingStandard: tp.accounting_standard || 'TT200',
+        filingFrequency: tp.filing_frequency || 'QUARTERLY',
+        serviceTaxRates:
+          Array.isArray(tp.service_tax_rates) && tp.service_tax_rates.length > 0
+            ? tp.service_tax_rates
+            : structuredClone(DEFAULT_TAX_POLICY.serviceTaxRates),
+        erpProvider: tp.erp_provider || 'MISA_AMIS',
+        erpWebhookUrl: tp.erp_webhook_url || '',
+        erpSyncEnabled: Boolean(tp.erp_sync_enabled),
+        updatedBy: tp.updated_by || 'Admin',
+        updatedAt: tp.updated_at || new Date().toISOString(),
+      };
+    }
+    if (!accExpErr && Array.isArray(accExpRows) && accExpRows.length > 0) {
+      state.accountingExportLogs = accExpRows
+        .map((e) => ({
+          id: e.id,
+          billingPeriod: e.billing_period,
+          format: e.format,
+          recordCount: Number(e.record_count) || 0,
+          totalTaxableVnd: Number(e.total_taxable_vnd) || 0,
+          totalVatVnd: Number(e.total_vat_vnd) || 0,
+          erpStatus: e.erp_status || 'EXPORTED',
+          exportedBy: e.exported_by || 'Admin',
+          exportedAt: e.exported_at || new Date().toISOString(),
+        }))
+        .sort((a, b) => Date.parse(b.exportedAt || 0) - Date.parse(a.exportedAt || 0));
+    }
+
+    // Hydrate Admin Module 8: Executive BI Telemetry, Search Gap BD Queue & CAC/LTV Assumptions
+    const [
+      { data: biEvRows, error: biEvErr },
+      { data: biGapRows, error: biGapErr },
+      { data: biCfgRows, error: biCfgErr },
+    ] = await Promise.all([
+      supabase.from('bi_telemetry_events').select('*').limit(1000),
+      supabase.from('bi_search_gap_actions').select('*'),
+      supabase.from('bi_unit_economics_assumptions').select('*').eq('id', 'default'),
+    ]);
+    if (!biEvErr && Array.isArray(biEvRows) && biEvRows.length > 0) {
+      state.biTelemetryEvents = biEvRows.map((e) => ({
+        id: e.id,
+        sessionId: e.session_id,
+        eventType: e.event_type,
+        channel: e.channel || 'SHOP',
+        district: e.district || 'Đống Đa',
+        searchQuery: e.search_query || '',
+        resultCount: Number(e.result_count) || 0,
+        targetId: e.target_id || '',
+        createdAt: e.created_at || new Date().toISOString(),
+      }));
+    }
+    if (!biGapErr && Array.isArray(biGapRows) && biGapRows.length > 0) {
+      state.biSearchGaps = biGapRows.map((g) => ({
+        id: g.id,
+        keyword: g.keyword,
+        normalizedKeyword: g.normalized_keyword,
+        channel: g.channel || 'SHOP',
+        district: g.district || 'Toàn Hà Nội',
+        categoryHint: g.category_hint || 'Nguồn cung mới',
+        searchCount: Number(g.search_count) || 1,
+        avgResultCount: Number(g.avg_result_count) || 0,
+        bdStatus: g.bd_status || 'OPEN',
+        bdAssignee: g.bd_assignee || '',
+        bdNote: g.bd_note || '',
+        updatedBy: g.updated_by || 'Admin',
+        updatedAt: g.updated_at || new Date().toISOString(),
+      }));
+    }
+    if (!biCfgErr && Array.isArray(biCfgRows) && biCfgRows.length > 0) {
+      const a = biCfgRows[0];
+      state.biAssumptions = {
+        id: 'default',
+        monthlyMarketingSpendVnd: Number(a.monthly_marketing_spend_vnd) || 42000000,
+        newCustomersAcquired: Number(a.new_customers_acquired) || 620,
+        avgGrossMarginPct: Number(a.avg_gross_margin_pct) || 22,
+        avgCustomerLifespanMonths: Number(a.avg_customer_lifespan_months) || 14,
+        targetLtvCacRatio: Number(a.target_ltv_cac_ratio) || 3,
+        updatedBy: a.updated_by || 'Admin',
+        updatedAt: a.updated_at || new Date().toISOString(),
+      };
+    }
+
+    // Hydrate Admin Module 6: Anti-Fraud, Legal Policies & Consent Logs, Platform Helpdesk
+    const [
+      { data: frdAlertRows, error: frdAlertErr },
+      { data: frdRuleRows, error: frdRuleErr },
+      { data: lgPolRows, error: lgPolErr },
+      { data: lgCnsRows, error: lgCnsErr },
+      { data: hdTkRows, error: hdTkErr },
+    ] = await Promise.all([
+      supabase.from('fraud_alerts').select('*'),
+      supabase.from('fraud_blocklist_and_rules').select('*').eq('id', 'default'),
+      supabase.from('legal_policy_versions').select('*'),
+      supabase.from('legal_consent_logs').select('*'),
+      supabase.from('platform_helpdesk_tickets').select('*'),
+    ]);
+    if (!frdAlertErr && Array.isArray(frdAlertRows) && frdAlertRows.length > 0) {
+      state.fraudAlerts = frdAlertRows.map((a) => ({
+        id: a.id,
+        signalType: a.signal_type,
+        severity: a.severity || 'HIGH',
+        riskScore: Number(a.risk_score) || 75,
+        subjectKey: a.subject_key,
+        affectedAccounts: Array.isArray(a.affected_accounts) ? a.affected_accounts : [],
+        evidenceSummary: a.evidence_summary || '',
+        metrics: a.metrics || {},
+        status: a.status || 'OPEN',
+        actionTaken: a.action_taken || '',
+        resolvedBy: a.resolved_by || '',
+        resolvedAt: a.resolved_at || null,
+        createdAt: a.created_at || new Date().toISOString(),
+      }));
+    }
+    if (!frdRuleErr && Array.isArray(frdRuleRows) && frdRuleRows.length > 0) {
+      const fr = frdRuleRows[0];
+      state.fraudBlockedIps = Array.isArray(fr.blocked_ips) ? fr.blocked_ips : [];
+      state.fraudBlockedDevices = Array.isArray(fr.blocked_devices) ? fr.blocked_devices : [];
+      if (fr.rules && typeof fr.rules === 'object') {
+        state.fraudRules = { ...DEFAULT_FRAUD_RULES, ...fr.rules };
+      }
+    }
+    if (!lgPolErr && Array.isArray(lgPolRows) && lgPolRows.length > 0) {
+      state.legalPolicies = lgPolRows.map((p) => ({
+        id: p.id,
+        policyType: p.policy_type,
+        title: p.title,
+        version: p.version,
+        changeSummary: p.change_summary || '',
+        content: p.content || '',
+        requireReconsent: Boolean(p.require_reconsent),
+        isActive: p.is_active !== false,
+        publishedBy: p.published_by || 'Admin Pháp chế',
+        publishedAt: p.published_at || new Date().toISOString(),
+      }));
+    }
+    if (!lgCnsErr && Array.isArray(lgCnsRows) && lgCnsRows.length > 0) {
+      state.legalConsentLogs = lgCnsRows.map((c) => ({
+        id: c.id,
+        userId: c.user_id,
+        userEmail: c.user_email,
+        userName: c.user_name || '',
+        userRole: c.user_role || 'customer',
+        policyId: c.policy_id,
+        policyType: c.policy_type,
+        policyVersion: c.policy_version,
+        ipAddress: c.ip_address || '',
+        userAgent: c.user_agent || '',
+        consentedAt: c.consented_at || new Date().toISOString(),
+      }));
+    }
+    if (!hdTkErr && Array.isArray(hdTkRows) && hdTkRows.length > 0) {
+      state.helpdeskTickets = hdTkRows.map((t) => ({
+        id: t.id,
+        ticketCode: t.ticket_code,
+        userId: t.user_id,
+        userEmail: t.user_email,
+        userName: t.user_name,
+        category: t.category,
+        priority: t.priority || 'MEDIUM',
+        subject: t.subject,
+        description: t.description,
+        status: t.status || 'OPEN',
+        adminReply: t.admin_reply || '',
+        assignedTo: t.assigned_to || '',
+        firstResponseAt: t.first_response_at || null,
+        firstResponseMinutes: t.first_response_minutes ?? null,
+        resolvedAt: t.resolved_at || null,
+        csatScore: t.csat_score ?? null,
+        csatComment: t.csat_comment || '',
+        csatRatedAt: t.csat_rated_at || null,
+        createdAt: t.created_at || new Date().toISOString(),
+        updatedAt: t.updated_at || new Date().toISOString(),
+      }));
+    }
   } catch (err) {
     console.warn('[Supabase hydrate skipped]:', err?.message || err);
   }
@@ -3506,6 +8078,92 @@ function createFreshState() {
     servicePackages: structuredClone(SEED_SERVICE_PACKAGES),
     serviceTimeSlots: structuredClone(SEED_SERVICE_TIME_SLOTS),
     serviceBookings: structuredClone(SEED_SERVICE_BOOKINGS),
+    spaKycProfiles: new Map(
+      SEED_SPA_KYC_PROFILES.map((p) => [p.id, structuredClone(p)])
+    ),
+    spaBranches: structuredClone(SEED_SPA_BRANCHES),
+    spaBranchMedia: structuredClone(SEED_SPA_BRANCH_MEDIA),
+    spaCapacities: new Map(
+      SEED_SPA_CAPACITIES.map((c) => [c.branchId, structuredClone(c)])
+    ),
+    spaSubAccounts: structuredClone(SEED_SPA_SUB_ACCOUNTS),
+    spaBookingAssignments: new Map(),
+    spaAuditLogs: structuredClone(SEED_SPA_AUDIT_LOGS),
+    spaMasterCategories: structuredClone(SEED_MASTER_SERVICE_CATEGORIES),
+    spaServicePackages: structuredClone(SEED_SPA_SERVICE_PACKAGES),
+    spaAddonsSurcharges: structuredClone(SEED_SPA_ADDONS_SURCHARGES),
+    spaSurchargeCaps: structuredClone(SEED_ADMIN_SURCHARGE_CAPS),
+    spaGroomerProfiles: structuredClone(SEED_GROOMER_PROFILES),
+    spaSchedulingConfig: structuredClone(SEED_SCHEDULING_CONFIG),
+    spaGroomerComplaints: structuredClone(SEED_GROOMER_COMPLAINTS),
+    spaBookingProposals: [],
+    spaDigitalCheckins: new Map(),
+    spaOnsiteAdjustments: [],
+    spaPetDiaryLogs: [],
+    spaBoardingCameras: new Map(),
+    spaPetTaxiTrips: new Map(),
+    spaCheckoutHandovers: new Map(),
+    spaCareOpsConfig: structuredClone(SEED_CARE_OPS_CONFIG),
+    spaPetPassports: new Map(SEED_PET_PASSPORTS.map((p) => [p.id, structuredClone(p)])),
+    spaPrepaidCombos: structuredClone(SEED_PREPAID_COMBOS),
+    spaCustomerPasses: new Map(),
+    spaReminderRules: structuredClone(SEED_REMINDER_RULES),
+    spaReminderLogs: [],
+    spaInternalFlags: [],
+    spaTwoWayReviews: [],
+    spaCrmConfig: structuredClone(SEED_SPA_CRM_CONFIG),
+    ecoAffiliateCarts: [],
+    ecoSpaAffiliateWallet: { balance: 0, totalEarned: 0, ledger: [] },
+    ecoB2BCatalog: structuredClone(SEED_B2B_CATALOG),
+    ecoB2BOrders: [],
+    ecoB2BVerifications: structuredClone(SEED_B2B_VERIFICATIONS),
+    ecoComarketing: structuredClone(SEED_COMARKETING_CAMPAIGNS),
+    ecoClickCollectParcels: [],
+    ecoConfig: structuredClone(SEED_ECO_CONFIG),
+    spaHappyHourDeals: structuredClone(SEED_HAPPY_HOUR_DEALS),
+    spaHyperlocalAds: structuredClone(SEED_HYPERLOCAL_ADS),
+    spaAdClickLogs: [],
+    spaAdClickFingerprints: new Map(),
+    spaConsultChats: [],
+    spaChatAuditLogs: [],
+    spaVerifiedReviews: [],
+    spaGrowthConfig: structuredClone(SEED_SPA_GROWTH_CONFIG),
+    spaSafetyIncidents: [],
+    spaSafetyBookingLocks: new Map(),
+    spaHealthPenalties: [],
+    spaAppealsTickets: [],
+    spaSafetyHealthConfig: structuredClone(SEED_SAFETY_HEALTH_CONFIG),
+    customerPrivacyRequests: [],
+    adminUserAuditLogs: [],
+    masterPetTaxonomy: structuredClone(SEED_MASTER_PET_TAXONOMY),
+    communityUgcPosts: structuredClone(SEED_COMMUNITY_UGC_POSTS),
+    communityUgcComments: structuredClone(SEED_COMMUNITY_UGC_COMMENTS),
+    communityUgcReports: structuredClone(SEED_COMMUNITY_UGC_REPORTS),
+    cmsHomepageConfig: structuredClone(DEFAULT_CMS_HOMEPAGE_CONFIG),
+    cmsScheduledCampaigns: structuredClone(SEED_SCHEDULED_CAMPAIGNS),
+    cmsBlogPosts: structuredClone(SEED_CMS_BLOGS),
+    siteContact: structuredClone(DEFAULT_SITE_CONTACT),
+    pageSeoRules: structuredClone(SEED_PAGE_SEO_RULES),
+    seoRedirects: structuredClone(SEED_SEO_REDIRECTS),
+    staticPages: structuredClone(SEED_STATIC_PAGES),
+    faqItems: structuredClone(SEED_FAQ_ITEMS),
+    gatewayStatements: structuredClone(SEED_GATEWAY_STATEMENTS),
+    platformSubscriptions: structuredClone(SEED_SAAS_SUBSCRIPTIONS),
+    platformPnlConfig: structuredClone(DEFAULT_PNL_CONFIG),
+    loyaltyPointLots: structuredClone(SEED_LOYALTY_POINT_LOTS),
+    loyaltyLiabilityConfig: structuredClone(DEFAULT_LOYALTY_CONFIG),
+    platformTaxPolicy: structuredClone(DEFAULT_TAX_POLICY),
+    accountingExportLogs: structuredClone(SEED_ACCOUNTING_EXPORT_LOGS),
+    biTelemetryEvents: [],
+    biSearchGaps: structuredClone(SEED_SEARCH_GAPS),
+    biAssumptions: structuredClone(DEFAULT_BI_ASSUMPTIONS),
+    fraudAlerts: structuredClone(SEED_FRAUD_ALERTS),
+    fraudRules: structuredClone(DEFAULT_FRAUD_RULES),
+    fraudBlockedIps: [],
+    fraudBlockedDevices: [],
+    legalPolicies: structuredClone(SEED_LEGAL_POLICIES),
+    legalConsentLogs: structuredClone(SEED_LEGAL_CONSENT_LOGS),
+    helpdeskTickets: structuredClone(SEED_HELPDESK_TICKETS),
     bookings: new Map(),
     bookingIdempotency: new Map(),
     loginAttempts: new Map(),
@@ -3568,6 +8226,70 @@ const RETURN_STATUS_LABELS = {
 function isStaffOrAdminUser(user) {
   const r = String(user?.role || '').toLowerCase();
   return r === 'admin' || r === 'shop_owner' || r === 'staff';
+}
+
+function isSpaOwnerOrAdmin(user) {
+  const r = String(user?.role || '').toLowerCase();
+  return r === 'admin' || r === 'spa_owner';
+}
+
+function extractSpaActor(req, authUser) {
+  const subId = sanitizeText(req.headers['x-spa-sub-account-id'] || '', 60);
+  if (subId) {
+    const dbSub = (state.spaSubAccounts || []).find((s) => s.id === subId);
+    let rawName = '';
+    try {
+      rawName = decodeURIComponent(String(req.headers['x-spa-sub-account-name'] || ''));
+    } catch {
+      rawName = String(req.headers['x-spa-sub-account-name'] || '');
+    }
+    const staffRole = dbSub?.staffRole || sanitizeText(req.headers['x-spa-sub-account-role'] || 'RECEPTIONIST', 30);
+    return {
+      actorType: 'SUB_ACCOUNT',
+      subAccountId: subId,
+      actorName: dbSub?.fullName || sanitizeText(rawName, 80) || 'Nhân viên Spa',
+      staffRole,
+      branchId: dbSub?.assignedBranchId || 'spb-1',
+      disabled: dbSub?.status === 'DISABLED',
+    };
+  }
+  if (authUser?.role === 'admin') {
+    return {
+      actorType: 'ADMIN',
+      subAccountId: null,
+      actorName: authUser.fullName || 'Quản trị viên Petosory',
+      staffRole: 'ADMIN',
+      branchId: null,
+      disabled: false,
+    };
+  }
+  return {
+    actorType: 'OWNER',
+    subAccountId: null,
+    actorName: authUser?.fullName || 'Chủ Spa',
+    staffRole: 'OWNER',
+    branchId: 'spb-1',
+    disabled: false,
+  };
+}
+
+async function recordSpaAuditLog({ spaAccountId = 'spa-acct-1', branchId = null, actor, action, targetId = null, detail }) {
+  const entry = {
+    id: `saud-${Date.now()}-${crypto.randomInt(100, 999)}`,
+    spaAccountId,
+    branchId: branchId || actor?.branchId || null,
+    actorType: actor?.actorType || 'OWNER',
+    subAccountId: actor?.subAccountId || null,
+    actorName: actor?.actorName || 'Chủ Spa',
+    staffRole: actor?.staffRole || 'OWNER',
+    action,
+    targetId,
+    detail: sanitizeText(detail || '', 400),
+    createdAt: formatNowVi(),
+  };
+  state.spaAuditLogs = [entry, ...(state.spaAuditLogs || [])].slice(0, 300);
+  await persistSpaAuditLogToSupabase(entry);
+  return entry;
 }
 
 function isOrderItemNonReturnable(orderItem, dbProd) {
@@ -3866,14 +8588,8 @@ const authenticateRequest = (req) => {
   // Match known user by token
   for (const u of state.users.values()) {
     if (u.token === token) {
-      if (u.banned) {
-        return {
-          ok: false,
-          status: 403,
-          code: 'ACCOUNT_BANNED',
-          message: 'Tài khoản của bạn đã bị khóa. Không thể đặt hàng.',
-        };
-      }
+      const blocked = checkUserAccessBlock(u);
+      if (blocked) return blocked;
       return { ok: true, user: u };
     }
   }
@@ -3881,17 +8597,16 @@ const authenticateRequest = (req) => {
   // Accept Supabase or custom signed-in tokens if header carries x-user-email / x-user-id
   const emailHeader = String(req.headers['x-user-email'] || '').trim().toLowerCase();
   const idHeader = String(req.headers['x-user-id'] || '').trim();
+  if (idHeader && state.users.has(idHeader)) {
+    const byId = state.users.get(idHeader);
+    const blocked = checkUserAccessBlock(byId);
+    if (blocked) return blocked;
+  }
   if (emailHeader) {
     for (const u of state.users.values()) {
       if (u.email.toLowerCase() === emailHeader) {
-        if (u.banned) {
-          return {
-            ok: false,
-            status: 403,
-            code: 'ACCOUNT_BANNED',
-            message: 'Tài khoản của bạn đã bị khóa. Không thể đặt hàng.',
-          };
-        }
+        const blocked = checkUserAccessBlock(u);
+        if (blocked) return blocked;
         return { ok: true, user: u };
       }
     }
@@ -4104,6 +8819,16 @@ const server = http.createServer(async (req, res) => {
         }
       });
       return sendJson(res, 200, { ok: true, message: 'Đã reset dữ liệu kiểm thử' });
+    }
+
+    // POST /api/test/set-clock — Sandbox-only virtual clock shift for testing midnight scheduled CMS campaigns!
+    if (req.method === 'POST' && pathname === '/api/test/set-clock') {
+      if (!sandboxMode) {
+        return sendJson(res, 403, { code: 'SANDBOX_ONLY', message: 'Chỉ cho phép đổi đồng hồ ảo trong chế độ sandbox.' });
+      }
+      const body = await readBody(req);
+      state.nowOverride = body.nowIso ? String(body.nowIso) : null;
+      return sendJson(res, 200, { ok: true, serverNowIso: getNowDate().toISOString() });
     }
 
     // ==================== AUTH ENDPOINTS (RG01-RG09, LG01-LG08) ====================
@@ -4393,11 +9118,12 @@ const server = http.createServer(async (req, res) => {
         });
       }
 
-      // LG05: Account status checks (banned or unverified)
-      if (matchedUser.banned) {
-        return sendJson(res, 403, {
-          code: 'ACCOUNT_BANNED',
-          message: 'Tài khoản của bạn đã bị khóa do vi phạm chính sách. Vui lòng liên hệ hỗ trợ Petosory.',
+      // LG05: Account status checks (anonymized, banned, suspended, or unverified)
+      const accessBlock = checkUserAccessBlock(matchedUser);
+      if (accessBlock) {
+        return sendJson(res, accessBlock.status, {
+          code: accessBlock.code,
+          message: accessBlock.message,
         });
       }
       if (matchedUser.verified === false) {
@@ -4498,14 +9224,23 @@ const server = http.createServer(async (req, res) => {
       const spa = state.spas.get(spaId);
       if (!spa) return sendJson(res, 404, { code: 'SPA_NOT_FOUND', message: 'Không tìm thấy cơ sở Spa/Thú y' });
       const dateStr = url.searchParams.get('date') || getTodayIso();
-      const slots = getSpaSlotsForDate(spa, dateStr);
+      const qDur = url.searchParams.get('durationMinutes');
+      const qBuf = url.searchParams.get('bufferMinutes');
+      const slotOpts =
+        qDur || qBuf !== null
+          ? {
+              durationMinutes: qDur ? Number(qDur) : 60,
+              bufferMinutes: qBuf !== null ? Number(qBuf) : 0,
+            }
+          : {};
+      const slots = getSpaSlotsForDate(spa, dateStr, slotOpts);
       return sendJson(res, 200, {
         spaId: spa.id,
         spaName: spa.name,
         date: dateStr,
         isOpen: Boolean(spa.isOpen),
         acceptingBookings: Boolean(spa.acceptingBookings),
-        openTime: spa.openTime,
+        openTime: resolveLiveCapacityForSpa(spa).openTime,
         slots,
       });
     }
@@ -4737,7 +9472,15 @@ const server = http.createServer(async (req, res) => {
         );
       }
       list.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
-      return sendJson(res, 200, list);
+      const enriched = list.map((b) => {
+        const asgn = state.spaBookingAssignments.get(b.id);
+        return {
+          ...b,
+          groomingStage: asgn?.groomingStage || 'WAITING',
+          assignedGroomerName: asgn?.assignedGroomerName || b.preferredGroomerName || null,
+        };
+      });
+      return sendJson(res, 200, enriched);
     }
 
     // GET /api/bookings/:id (SC02)
@@ -4778,6 +9521,17 @@ const server = http.createServer(async (req, res) => {
       if (!serviceName) fieldErrors.service = 'Vui lòng chọn dịch vụ chăm sóc/khám.';
       if (!/^\d{4}-\d{2}-\d{2}$/.test(bookingDate)) fieldErrors.date = 'Vui lòng chọn ngày hẹn hợp lệ.';
       if (!/^\d{2}:\d{2}$/.test(bookingTime)) fieldErrors.slot = 'Vui lòng chọn khung giờ trống.';
+
+      // Trust & Safety hard lock: Admin temporarily locked new bookings on this Spa while investigating an emergency safety incident!
+      const safetyLock = spaId ? state.spaSafetyBookingLocks?.get(spaId) : null;
+      if (safetyLock) {
+        return sendJson(res, 409, {
+          code: 'SPA_SAFETY_LOCKED',
+          message:
+            safetyLock.reason ||
+            'Admin đang tạm đóng lịch đặt mới của cơ sở này để xác minh sự cố an toàn thú cưng.',
+        });
+      }
 
       // Resolve & verify pets ownership (BK03 + SC02)
       const requestedPetIds = Array.isArray(body.petIds)
@@ -4894,16 +9648,98 @@ const server = http.createServer(async (req, res) => {
           };
         }
 
-        // CC03: Re-check latest working hours
-        const { openMin, closeMin } = parseWorkingHours(liveSpa.openTime);
+        // Resolve dynamic service package (Section 2) if packageId supplied, else legacy spa.services
+        const requestedPkgId = String(body.packageId || '').trim();
+        let dynamicPkg = null;
+        if (requestedPkgId) {
+          dynamicPkg = (state.spaServicePackages || []).find((p) => p.id === requestedPkgId) || null;
+          if (!dynamicPkg || dynamicPkg.approvalStatus !== 'APPROVED' || !dynamicPkg.isActive) {
+            return {
+              status: 403,
+              body: {
+                code: 'PACKAGE_NOT_APPROVED',
+                message: 'Gói dịch vụ này chưa được Admin phê duyệt hoặc đã bị chặn vì rủi ro y tế.',
+              },
+            };
+          }
+        }
+
+        // Resolve requested Add-ons & Pet Taxi km
+        const requestedAddonCodes = Array.isArray(body.selectedAddonCodes)
+          ? body.selectedAddonCodes.map(String)
+          : [];
+        const spaAddonsPool = (state.spaAddonsSurcharges || []).filter(
+          (a) => (a.linkedSpaId === liveSpa.id || a.spaAccountId === 'spa-acct-1') && a.isActive
+        );
+        const resolvedAddons = requestedAddonCodes
+          .map((code) => spaAddonsPool.find((a) => a.code === code || a.id === code))
+          .filter(Boolean);
+        const petTaxiKm = Math.max(0, Number(body.petTaxiKm) || 0);
+        const coatType = body.coatType === 'long' ? 'long' : 'short';
+        const holidayAddon = spaAddonsPool.find((a) => a.code === 'HOLIDAY_TET_SURCHARGE');
+        const isHoliday = Boolean(body.isHoliday);
+
+        // Authoritative price, duration & buffer time calculation
+        const matchedService =
+          (liveSpa.services || []).find((s) => s.name === serviceName) ||
+          liveSpa.services?.[0] || { name: serviceName, price: 180000, duration: '60 phút' };
+
+        let estimate;
+        let bookingServiceDuration = 60;
+        let bookingBufferMinutes = 0;
+        let bookingTotalBlockedMinutes = 60;
+        if (dynamicPkg) {
+          const dyn = calculateDynamicPackageEstimate({
+            pkg: dynamicPkg,
+            pets: resolvedPets,
+            coatType,
+            selectedAddons: resolvedAddons,
+            petTaxiKm,
+            isHoliday,
+            holidaySurchargePercent: holidayAddon ? Number(holidayAddon.priceValue) || 0 : 0,
+          });
+          bookingServiceDuration = dyn.serviceDurationMinutes;
+          bookingBufferMinutes = dyn.bufferMinutes;
+          bookingTotalBlockedMinutes = dyn.totalBlockedMinutes;
+          estimate = {
+            price: dyn.totalPrice,
+            estimatedDurationMinutes: dyn.serviceDurationMinutes,
+            breakdown: dyn.petBreakdown,
+            dynamicSummary: dyn,
+          };
+        } else {
+          estimate = calculateBookingEstimateServer(matchedService, resolvedPets);
+          if (resolvedAddons.length > 0 || petTaxiKm > 0) {
+            let addonSum = 0;
+            let addonDur = 0;
+            for (const a of resolvedAddons) {
+              if (a.pricingUnit === 'FIXED') {
+                addonSum += Number(a.priceValue) || 0;
+                addonDur += Number(a.durationMinutes) || 0;
+              } else if (a.pricingUnit === 'PER_KM' && petTaxiKm > 0) {
+                addonSum += Math.round((Number(a.priceValue) || 0) * petTaxiKm);
+              }
+            }
+            estimate.price += addonSum;
+            estimate.estimatedDurationMinutes += addonDur;
+          }
+          bookingServiceDuration = estimate.estimatedDurationMinutes;
+          bookingBufferMinutes = Number(body.bufferMinutes) || 0;
+          bookingTotalBlockedMinutes = Math.max(60, bookingServiceDuration + bookingBufferMinutes);
+        }
+
+        // CC03: Re-check latest working hours & Duration + Buffer Time window
+        const liveCap = resolveLiveCapacityForSpa(liveSpa);
+        const { openMin, closeMin } = parseWorkingHours(liveCap.openTime);
         const slotMin = timeToMinutes(bookingTime);
-        if (slotMin === null || slotMin < openMin || slotMin + 60 > closeMin) {
+        const requiredWindow = dynamicPkg ? bookingTotalBlockedMinutes : 60;
+        if (slotMin === null || slotMin < openMin || slotMin + requiredWindow > closeMin) {
           return {
             status: 409,
             body: {
               code: 'OUTSIDE_WORKING_HOURS',
-              openTime: liveSpa.openTime,
-              message: `Khung giờ ${bookingTime} nằm ngoài giờ làm việc hiện tại (${liveSpa.openTime}) của cơ sở.`,
+              openTime: liveCap.openTime,
+              message: `Khung giờ ${bookingTime} (${requiredWindow} phút gồm thời gian đệm) vượt quá giờ làm việc (${liveCap.openTime}) của cơ sở.`,
             },
           };
         }
@@ -4922,34 +9758,26 @@ const server = http.createServer(async (req, res) => {
           };
         }
 
-        // CC01 & BK04: Atomic slot capacity check
-        let activeCount = 0;
-        for (const existing of state.bookings.values()) {
-          if (
-            existing.spaId === liveSpa.id &&
-            existing.bookingDate === bookingDate &&
-            existing.bookingTime === bookingTime &&
-            existing.status !== 'CANCELLED'
-          ) {
-            activeCount += 1;
-          }
-        }
-        const capacity = Number(liveSpa.slotCapacity) || 1;
-        if ((bookingDate === todayStr && liveSpa.hasSlotsToday === false) || activeCount >= capacity) {
+        // CC01 & BK04 & Capacity Auto-Close + Duration/Buffer Interval Overlap Check
+        const activeCount = computeMaxOverlapForWindow(
+          liveSpa.id,
+          bookingDate,
+          slotMin,
+          slotMin + requiredWindow
+        );
+        const capacity = liveCap.capacity;
+        if (
+          (bookingDate === todayStr && liveSpa.hasSlotsToday === false) ||
+          (liveCap.autoCloseFullSlots && activeCount >= capacity)
+        ) {
           return {
             status: 409,
             body: {
               code: 'SLOT_FULL',
-              message: `Khung giờ ${bookingTime} ngày ${bookingDate} vừa được đặt hết chỗ. Vui lòng chọn khung giờ khác.`,
+              message: `Khung giờ ${bookingTime} ngày ${bookingDate} đã kín chỗ (trùng lịch hoặc đang trong thời gian đệm khử khuẩn). Vui lòng chọn khung giờ khác.`,
             },
           };
         }
-
-        // BK07 & BK03: Authoritative server-side price & duration calculation
-        const matchedService =
-          (liveSpa.services || []).find((s) => s.name === serviceName) ||
-          liveSpa.services?.[0] || { name: serviceName, price: 180000, duration: '60 phút' };
-        const estimate = calculateBookingEstimateServer(matchedService, resolvedPets);
 
         // SC04: Sanitize note & cap at 500 chars
         const cleanNote = sanitizeText(body.note || '', 500);
@@ -5060,10 +9888,41 @@ const server = http.createServer(async (req, res) => {
           }
         }
 
+        // Validate optional favorite Groomer selection (Section 3)
+        const requestedGroomerId = String(body.preferredGroomerId || '').trim();
+        let chosenGroomer = null;
+        if (requestedGroomerId) {
+          chosenGroomer = (state.spaGroomerProfiles || []).find((g) => g.id === requestedGroomerId) || null;
+          if (!chosenGroomer) {
+            return {
+              status: 404,
+              body: { code: 'GROOMER_NOT_FOUND', message: 'Không tìm thấy thợ Grooming đã chọn.' },
+            };
+          }
+          const avail = isGroomerAvailableOnDate(chosenGroomer, bookingDate);
+          if (!avail.available) {
+            return {
+              status: 409,
+              body: {
+                code: 'GROOMER_UNAVAILABLE',
+                message: `Thợ ${chosenGroomer.fullName} không nhận lịch ngày ${bookingDate}: ${avail.reason}. Vui lòng chọn thợ khác.`,
+              },
+            };
+          }
+        }
+
+        const schedCfg = state.spaSchedulingConfig || SEED_SCHEDULING_CONFIG;
+        const autoConfirm = Boolean(schedCfg.autoConfirmOnlineBookings);
+        const slaHours = Math.max(0.5, Number(schedCfg.responseSlaHours) || 2);
+        const responseSlaDeadline = new Date(Date.now() + slaHours * 3600 * 1000).toISOString();
+
         const newBooking = {
           id: bookingId,
           bookingCode,
           spaSequence,
+          bookingSource: 'ONLINE',
+          preferredGroomerId: chosenGroomer ? chosenGroomer.id : null,
+          preferredGroomerName: chosenGroomer ? chosenGroomer.fullName : null,
           userId: authedUser.id,
           customerEmail: authedUser.email,
           spaId: liveSpa.id,
@@ -5071,7 +9930,16 @@ const server = http.createServer(async (req, res) => {
           spaCategory: liveSpa.category || 'spa',
           spaAddress: liveSpa.address,
           spaPhone: liveSpa.phone || '1900 6868',
-          serviceName: matchedService.name,
+          serviceName: dynamicPkg ? dynamicPkg.name : matchedService.name,
+          packageId: dynamicPkg ? dynamicPkg.id : null,
+          coatType,
+          selectedAddons: resolvedAddons.map((a) => ({
+            code: a.code,
+            name: a.name,
+            pricingUnit: a.pricingUnit,
+            priceValue: a.priceValue,
+          })),
+          petTaxiKm,
           listedPrice: finance.listedPrice,
           price: finalPayable,
           discountAmount: totalDiscount,
@@ -5093,7 +9961,9 @@ const server = http.createServer(async (req, res) => {
           settlementStatus: 'PENDING_COMPLETION',
           settledAt: null,
           settlementRef: null,
-          estimatedDurationMinutes: estimate.estimatedDurationMinutes,
+          estimatedDurationMinutes: bookingServiceDuration,
+          bufferMinutes: bookingBufferMinutes,
+          totalBlockedMinutes: bookingTotalBlockedMinutes,
           pricingBreakdown: estimate.breakdown,
           petIds: resolvedPets.map((p) => p.id).filter(Boolean),
           pets: resolvedPets.map((p) => ({
@@ -5109,23 +9979,43 @@ const server = http.createServer(async (req, res) => {
           contactName,
           contactPhone,
           note: cleanNote,
-          status: 'PENDING',
+          status: autoConfirm ? 'CONFIRMED' : 'PENDING',
+          visitStatus: autoConfirm ? 'NOT_ARRIVED' : undefined,
+          autoConfirmed: autoConfirm,
+          confirmedAt: autoConfirm ? nowIso : null,
+          responseSlaDeadline: autoConfirm ? null : responseSlaDeadline,
+          pendingProposal: null,
           createdAt: nowIso,
           history: [
             {
-              action: 'CREATED',
+              action: autoConfirm ? 'AUTO_CONFIRMED' : 'CREATED',
               date: bookingDate,
               time: bookingTime,
               at: nowIso,
               summary:
                 summaryExtras.length > 0
-                  ? `Tạo lịch hẹn lúc ${bookingTime} ngày ${bookingDate} (${summaryExtras.join(' • ')})`
-                  : `Tạo lịch hẹn lúc ${bookingTime} ngày ${bookingDate}`,
+                  ? `Tạo lịch hẹn lúc ${bookingTime} ngày ${bookingDate} (${summaryExtras.join(' • ')})${autoConfirm ? ' — Tự động xác nhận' : ''}`
+                  : `Tạo lịch hẹn lúc ${bookingTime} ngày ${bookingDate}${autoConfirm ? ' — Tự động xác nhận' : ''}`,
             },
           ],
         };
 
         state.bookings.set(bookingId, newBooking);
+        if (chosenGroomer) {
+          const asgn = {
+            bookingId,
+            spaAccountId: chosenGroomer.spaAccountId || 'spa-acct-1',
+            assignedGroomerId: chosenGroomer.subAccountId || chosenGroomer.id,
+            assignedGroomerName: chosenGroomer.fullName,
+            groomerProfileId: chosenGroomer.id,
+            groomingStage: 'WAITING',
+            progressNote: 'Khách chủ động chọn thợ yêu thích khi đặt lịch',
+            updatedBy: authedUser.fullName || 'Khách hàng',
+            updatedAt: formatNowVi(),
+          };
+          state.spaBookingAssignments.set(bookingId, asgn);
+          await persistSpaBookingAssignmentToSupabase(asgn);
+        }
         if (idempotencyKey) {
           state.bookingIdempotency.set(idempotencyKey, newBooking);
         }
@@ -5336,6 +10226,13 @@ const server = http.createServer(async (req, res) => {
           message: 'Chỉ Chủ Spa hoặc Quản trị viên mới có quyền xác nhận lịch hẹn.',
         });
       }
+      const actor = extractSpaActor(req, auth.user);
+      if (actor.disabled || actor.staffRole === 'ACCOUNTANT' || actor.staffRole === 'GROOMER') {
+        return sendJson(res, 403, {
+          code: 'FORBIDDEN_SUB_ROLE',
+          message: `Vai trò ${actor.staffRole} không được phép xác nhận lịch hẹn (chỉ Chủ Spa hoặc Lễ tân).`,
+        });
+      }
       const bookingId = decodeURIComponent(confirmBookingMatch[1]);
 
       const txResult = await withTransactionLock(async () => {
@@ -5362,7 +10259,13 @@ const server = http.createServer(async (req, res) => {
         booking.history.push({
           action: 'CONFIRMED',
           at: nowIso,
-          summary: 'Chủ Spa xác nhận tiếp nhận lịch hẹn',
+          summary: `${actor.actorName} (${actor.staffRole}) xác nhận tiếp nhận lịch hẹn`,
+        });
+        await recordSpaAuditLog({
+          actor,
+          action: 'CONFIRM_BOOKING',
+          targetId: booking.id,
+          detail: `Xác nhận lịch hẹn #${booking.id} (Bé ${booking.petName} • ${booking.bookingTime} ${booking.bookingDate})`,
         });
 
         return { status: 200, body: booking };
@@ -5380,6 +10283,13 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 403, {
           code: 'FORBIDDEN_BOOKING',
           message: 'Chỉ Chủ Spa hoặc Quản trị viên mới có quyền cập nhật tiến trình ca khám.',
+        });
+      }
+      const actor = extractSpaActor(req, auth.user);
+      if (actor.disabled || actor.staffRole === 'ACCOUNTANT') {
+        return sendJson(res, 403, {
+          code: 'FORBIDDEN_SUB_ROLE',
+          message: 'Tài khoản Kế toán không được phép check-in/out lịch hẹn.',
         });
       }
       const bookingId = decodeURIComponent(visitStatusMatch[1]);
@@ -5437,7 +10347,13 @@ const server = http.createServer(async (req, res) => {
         booking.history.push({
           action: `VISIT_${nextVisitStatus}`,
           at: nowIso,
-          summary: summaryMap[nextVisitStatus],
+          summary: `${summaryMap[nextVisitStatus]} (Bởi ${actor.actorName})`,
+        });
+        await recordSpaAuditLog({
+          actor,
+          action: `BOOKING_${nextVisitStatus}`,
+          targetId: booking.id,
+          detail: `${summaryMap[nextVisitStatus]} — Bé ${booking.petName} (#${booking.id})`,
         });
 
         return { status: 200, body: booking };
@@ -5455,6 +10371,13 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 403, {
           code: 'FORBIDDEN_BOOKING',
           message: 'Chỉ Chủ Spa hoặc Quản trị viên mới có quyền từ chối lịch hẹn.',
+        });
+      }
+      const actor = extractSpaActor(req, auth.user);
+      if (actor.disabled || actor.staffRole === 'ACCOUNTANT' || actor.staffRole === 'GROOMER') {
+        return sendJson(res, 403, {
+          code: 'FORBIDDEN_SUB_ROLE',
+          message: `Vai trò ${actor.staffRole} không có quyền từ chối lịch hẹn.`,
         });
       }
       const bookingId = decodeURIComponent(rejectBookingMatch[1]);
@@ -5477,11 +10400,24 @@ const server = http.createServer(async (req, res) => {
         booking.cancelReason = reason;
         booking.cancelledBy = 'SPA_OWNER';
         booking.rejectedBySpa = true;
+        // Track last-minute spa cancellation (<24h before appointment) for Admin Ops Score
+        const apptTs = new Date(`${booking.bookingDate}T${booking.bookingTime || '09:00'}:00`).getTime();
+        if (!Number.isNaN(apptTs) && apptTs - Date.now() < 24 * 3600 * 1000 && state.spaSchedulingConfig) {
+          state.spaSchedulingConfig.lateCancelCount = (Number(state.spaSchedulingConfig.lateCancelCount) || 0) + 1;
+          state.spaSchedulingConfig.operationalScore = computeSpaOperationalScore(state.spaSchedulingConfig);
+          await persistSpaSchedulingConfigToSupabase(state.spaSchedulingConfig);
+        }
         booking.history = Array.isArray(booking.history) ? booking.history : [];
         booking.history.push({
           action: 'REJECTED_BY_SPA',
           at: nowIso,
-          summary: `Spa từ chối tiếp nhận (${reason})`,
+          summary: `${actor.actorName} từ chối tiếp nhận (${reason})`,
+        });
+        await recordSpaAuditLog({
+          actor,
+          action: 'REJECT_BOOKING',
+          targetId: booking.id,
+          detail: `Từ chối lịch hẹn #${booking.id} — Lý do: ${reason}`,
         });
 
         return { status: 200, body: booking };
@@ -6194,8 +11130,14 @@ const server = http.createServer(async (req, res) => {
       });
     }
 
-    // GET /api/orders (supports optional ?customerEmail=... filter)
+    // GET /api/orders (supports optional ?customerEmail=... filter; enforces token validation if Authorization is supplied)
     if (req.method === 'GET' && pathname === '/api/orders') {
+      if (req.headers.authorization) {
+        const auth = authenticateRequest(req);
+        if (!auth.ok) {
+          return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+        }
+      }
       const emailFilter = String(url.searchParams.get('customerEmail') || '').trim().toLowerCase();
       let list = Array.from(state.orders.values());
       if (emailFilter) {
@@ -6204,7 +11146,15 @@ const server = http.createServer(async (req, res) => {
         );
       }
       list.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
-      return sendJson(res, 200, list);
+      const enriched = list.map((b) => {
+        const asgn = state.spaBookingAssignments.get(b.id);
+        return {
+          ...b,
+          groomingStage: asgn?.groomingStage || 'WAITING',
+          assignedGroomerName: asgn?.assignedGroomerName || b.preferredGroomerName || null,
+        };
+      });
+      return sendJson(res, 200, enriched);
     }
 
     // GET /api/orders/:id
@@ -9635,6 +14585,7 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { config: updated });
     }
 
+
     // POST /api/admin/finance/wallets/:shopId/freeze — Admin freezes or unfreezes a Seller Wallet
     const freezeWalMatch = pathname.match(/^\/api\/admin\/finance\/wallets\/([^/]+)\/freeze$/);
     if (req.method === 'POST' && freezeWalMatch) {
@@ -10172,6 +15123,7 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { config: updated });
     }
 
+
     // POST /api/admin/marketing/campaigns — Admin creates Platform Campaign with auto eligibility criteria
     if (req.method === 'POST' && pathname === '/api/admin/marketing/campaigns') {
       const auth = authenticateRequest(req);
@@ -10542,6 +15494,7 @@ const server = http.createServer(async (req, res) => {
       });
       return sendJson(res, 200, { config: updated });
     }
+
 
     // POST /api/marketing/community — Shop posts Community Feed/Blog with tagged products OR schedules/launches Livestream
     if (req.method === 'POST' && pathname === '/api/marketing/community') {
@@ -11116,6 +16069,7 @@ const server = http.createServer(async (req, res) => {
       });
       return sendJson(res, 200, { config: updated });
     }
+
 
     // ==================== FEATURE #7: ANALYTICS, SHOP HEALTH, PENALTY TIERS, APPEALS & TICKETS ====================
 
@@ -11941,6 +16895,8169 @@ const server = http.createServer(async (req, res) => {
         return cfg;
       });
       return sendJson(res, 200, { config: updated });
+    }
+
+
+    // ==================== SPA OWNER SECTION 1 (PART 1 & 2): KYC LEGAL/CERTIFICATES, MULTI-BRANCH & REAL SPACE GALLERY ====================
+
+    // GET /api/spa-profiles/state — Snapshot of Spa KYC profiles, multi-branches, media & Customer-safe publicBranches
+    if (req.method === 'GET' && pathname === '/api/spa-profiles/state') {
+      const profiles = Array.from(state.spaKycProfiles.values());
+      const branches = state.spaBranches || [];
+      const media = state.spaBranchMedia || [];
+
+      const publicBranches = branches
+        .filter((b) => {
+          if (b.isActive === false) return false;
+          const prof = state.spaKycProfiles.get(b.spaAccountId);
+          if (prof && (prof.kycStatus === 'SUSPENDED' || prof.kycStatus === 'REJECTED')) {
+            return false;
+          }
+          return true;
+        })
+        .map((b) => {
+          const prof = state.spaKycProfiles.get(b.spaAccountId);
+          const approvedMedia = media.filter(
+            (m) => m.branchId === b.id && m.moderationStatus === 'APPROVED'
+          );
+          const safeDesc =
+            b.contentModerationStatus === 'FLAGGED_OFF_PLATFORM'
+              ? '[Mô tả đang được Quản trị viên Petosory rà soát nội dung]'
+              : b.description;
+          return {
+            ...b,
+            description: safeDesc,
+            brandName: prof?.brandName || b.branchName,
+            kycStatus: prof?.kycStatus || 'PENDING_REVIEW',
+            verifiedBadge: Boolean(prof?.verifiedBadge),
+            inspectionMethod: prof?.inspectionMethod || 'DOCUMENT_ONLY',
+            leadGroomerName: prof?.leadGroomerName || '',
+            groomingCertNo: prof?.groomingCertNo || '',
+            hygieneCertNo: prof?.hygieneCertNo || '',
+            approvedMedia,
+          };
+        });
+
+      const slotCapacitySnapshot = {};
+      const tomorrowIso = (() => {
+        const d = new Date(getNowDate().getTime() + 24 * 3600 * 1000);
+        return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      })();
+      branches.forEach((b) => {
+        const linkedSpa = b.linkedSpaId ? state.spas.get(b.linkedSpaId) : null;
+        if (linkedSpa) {
+          slotCapacitySnapshot[b.id] = {
+            date: tomorrowIso,
+            slots: getSpaSlotsForDate(linkedSpa, tomorrowIso),
+          };
+        }
+      });
+
+      const bookingAssignmentsObj = {};
+      for (const [k, v] of state.spaBookingAssignments.entries()) {
+        bookingAssignmentsObj[k] = v;
+      }
+
+      return sendJson(res, 200, {
+        profiles,
+        branches,
+        media,
+        capacities: Array.from(state.spaCapacities.values()),
+        subAccounts: state.spaSubAccounts || [],
+        auditLogs: state.spaAuditLogs || [],
+        bookingAssignments: bookingAssignmentsObj,
+        slotCapacitySnapshot,
+        publicBranches,
+      });
+    }
+
+    // PUT /api/spa-profiles/kyc/:accountId — Spa Owner submits/updates KYC legal docs, Grooming cert & Hotel hygiene/vaccination records
+    const spaKycPutMatch = pathname.match(/^\/api\/spa-profiles\/kyc\/([^/]+)$/);
+    if (req.method === 'PUT' && spaKycPutMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (!isSpaOwnerOrAdmin(auth.user)) {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Chủ Spa hoặc Quản trị viên mới được cập nhật hồ sơ pháp lý Spa.' });
+      }
+      const accountId = decodeURIComponent(spaKycPutMatch[1]);
+      const body = await readBody(req);
+      const cccdNumber = sanitizeText(body.cccdNumber || '', 24);
+      const businessLicenseNo = sanitizeText(body.businessLicenseNo || '', 60);
+      const bankAccountNo = sanitizeText(body.bankAccountNo || '', 40);
+      if (cccdNumber.length < 9 || businessLicenseNo.length < 4 || bankAccountNo.length < 6) {
+        return sendJson(res, 400, {
+          code: 'INVALID_KYC',
+          message: 'Vui lòng nhập đầy đủ số CCCD, Giấy phép kinh doanh và Số tài khoản ngân hàng chính chủ.',
+        });
+      }
+      if (body.hasPetHotel && !sanitizeText(body.hygieneCertNo || '', 60)) {
+        return sendJson(res, 400, {
+          code: 'HOTEL_HYGIENE_REQUIRED',
+          message: 'Cơ sở có Khách sạn thú cưng bắt buộc khai báo giấy chứng nhận vệ sinh / sổ tiêm phòng định kỳ.',
+        });
+      }
+
+      const updated = await withTransactionLock(async () => {
+        const prev = state.spaKycProfiles.get(accountId) || {};
+        const rec = {
+          id: accountId,
+          ownerEmail: prev.ownerEmail || auth.user.email,
+          brandName: sanitizeText(body.brandName || prev.brandName || 'Petosory Spa', 120),
+          ownerFullName: sanitizeText(body.ownerFullName || prev.ownerFullName || auth.user.fullName || 'Chủ Spa', 80),
+          cccdNumber,
+          cccdDocName: sanitizeText(body.cccdDocName ?? prev.cccdDocName ?? '', 140),
+          businessLicenseNo,
+          businessLicenseDocName: sanitizeText(body.businessLicenseDocName ?? prev.businessLicenseDocName ?? '', 140),
+          bankName: sanitizeText(body.bankName || prev.bankName || 'MB Bank', 100),
+          bankAccountNo,
+          bankAccountHolder: sanitizeText(body.bankAccountHolder || prev.bankAccountHolder || '', 80).toUpperCase(),
+          leadGroomerName: sanitizeText(body.leadGroomerName ?? prev.leadGroomerName ?? '', 100),
+          groomingCertNo: sanitizeText(body.groomingCertNo ?? prev.groomingCertNo ?? '', 80),
+          groomingCertDocName: sanitizeText(body.groomingCertDocName ?? prev.groomingCertDocName ?? '', 140),
+          hasPetHotel: Boolean(body.hasPetHotel),
+          hygieneCertNo: sanitizeText(body.hygieneCertNo ?? prev.hygieneCertNo ?? '', 80),
+          vaccinationLogDocName: sanitizeText(body.vaccinationLogDocName ?? prev.vaccinationLogDocName ?? '', 140),
+          kycStatus: 'PENDING_REVIEW',
+          inspectionMethod: prev.inspectionMethod || 'DOCUMENT_ONLY',
+          verifiedBadge: Boolean(prev.verifiedBadge && auth.user.role === 'admin'),
+          adminNote: null,
+          reviewedBy: null,
+          reviewedAt: null,
+          createdAt: prev.createdAt || formatNowVi(),
+        };
+        state.spaKycProfiles.set(accountId, rec);
+        await persistSpaKycProfileToSupabase(rec);
+        return rec;
+      });
+      return sendJson(res, 200, { profile: updated });
+    }
+
+    // POST /api/admin/spa-profiles/kyc/:accountId/review — Admin inspects (Video/Onsite/Doc) & approves/grants "Spa Xác Thực"/requests revision/rejects/suspends
+    const spaKycRevMatch = pathname.match(/^\/api\/admin\/spa-profiles\/kyc\/([^/]+)\/review$/);
+    if (req.method === 'POST' && spaKycRevMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ADMIN', message: 'Chỉ Quản trị viên mới được thẩm định hồ sơ pháp lý Spa.' });
+      }
+      const accountId = decodeURIComponent(spaKycRevMatch[1]);
+      const body = await readBody(req);
+      const decision = String(body.decision || '').toUpperCase();
+      const statusMap = {
+        APPROVE: 'APPROVED',
+        NEEDS_REVISION: 'NEEDS_REVISION',
+        REJECT: 'REJECTED',
+        SUSPEND: 'SUSPENDED',
+      };
+      const nextStatus = statusMap[decision];
+      if (!nextStatus) {
+        return sendJson(res, 400, { code: 'INVALID_DECISION', message: 'Quyết định thẩm định không hợp lệ.' });
+      }
+      const inspectionMethod = ['DOCUMENT_ONLY', 'VIDEO_CALL', 'ONSITE_SURVEY'].includes(body.inspectionMethod)
+        ? body.inspectionMethod
+        : 'DOCUMENT_ONLY';
+
+      const txRes = await withTransactionLock(async () => {
+        const prof = state.spaKycProfiles.get(accountId);
+        if (!prof) return { status: 404, body: { code: 'NOT_FOUND', message: 'Không tìm thấy hồ sơ KYC Spa.' } };
+
+        prof.kycStatus = nextStatus;
+        prof.inspectionMethod = inspectionMethod;
+        prof.verifiedBadge = nextStatus === 'APPROVED' ? Boolean(body.verifiedBadge) : false;
+        prof.adminNote = sanitizeText(
+          body.adminNote ||
+            (nextStatus === 'APPROVED'
+              ? 'Đã thẩm định hồ sơ pháp lý & chứng chỉ đạt chuẩn Petosory.'
+              : nextStatus === 'SUSPENDED'
+              ? 'Tạm đình chỉ hoạt động do vi phạm điều kiện vệ sinh an toàn.'
+              : nextStatus === 'NEEDS_REVISION'
+              ? 'Vui lòng bổ sung chứng chỉ Grooming / sổ khử khuẩn rõ nét hơn.'
+              : 'Hồ sơ chưa đáp ứng điều kiện pháp lý mở bán.'),
+          400
+        );
+        prof.reviewedBy = auth.user.fullName || 'Quản trị viên Petosory';
+        prof.reviewedAt = formatNowVi();
+        await persistSpaKycProfileToSupabase(prof);
+
+        // Sync verifiedBadge onto linked Map spas so SpaDetailModal reflects Admin decision immediately
+        const linkedBranches = (state.spaBranches || []).filter((b) => b.spaAccountId === accountId);
+        linkedBranches.forEach((b) => {
+          if (b.linkedSpaId && state.spas.has(b.linkedSpaId)) {
+            const mapSpa = state.spas.get(b.linkedSpaId);
+            mapSpa.verified = prof.verifiedBadge;
+            if (nextStatus === 'SUSPENDED') mapSpa.approvalStatus = 'REJECTED';
+            else if (nextStatus === 'APPROVED') mapSpa.approvalStatus = 'APPROVED';
+          }
+        });
+
+        return { status: 200, body: { profile: prof } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // POST /api/spa-profiles/branches — Spa Owner creates a new branch on their account (auto-scans for off-platform phone/Zalo!)
+    if (req.method === 'POST' && pathname === '/api/spa-profiles/branches') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (!isSpaOwnerOrAdmin(auth.user)) {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Chủ Spa mới được thêm chi nhánh mới.' });
+      }
+      const body = await readBody(req);
+      const branchName = sanitizeText(body.branchName || '', 140);
+      const address = sanitizeText(body.address || '', 240);
+      if (branchName.length < 4 || address.length < 6) {
+        return sendJson(res, 400, { code: 'INVALID_BRANCH', message: 'Vui lòng nhập tên chi nhánh và địa chỉ đầy đủ.' });
+      }
+      const created = await withTransactionLock(async () => {
+        const spaAccountId = sanitizeText(body.spaAccountId || 'spa-acct-1', 60);
+        const description = sanitizeText(body.description || '', 800);
+        const sterilizationProtocol = sanitizeText(body.sterilizationProtocol || '', 300);
+        const equipmentSummary = sanitizeText(body.equipmentSummary || '', 300);
+        const scan = scanSpaOffPlatformContent(`${branchName} ${description} ${sterilizationProtocol} ${equipmentSummary}`);
+
+        const branch = {
+          id: `spb-${Date.now()}-${crypto.randomInt(10, 99)}`,
+          spaAccountId,
+          linkedSpaId: sanitizeText(body.linkedSpaId || '', 60) || null,
+          branchName,
+          address,
+          district: sanitizeText(body.district || 'Q. Đống Đa', 60),
+          openTime: sanitizeText(body.openTime || '08:00 - 20:30', 40),
+          description,
+          sterilizationProtocol: sterilizationProtocol || 'Khử khuẩn UV-C & dung dịch an toàn thú y sau mỗi ca',
+          sanitizationFrequency: sanitizeText(body.sanitizationFrequency || 'Sau mỗi lượt thú cưng & cuối ngày', 160),
+          hasCatSeparation: Boolean(body.hasCatSeparation),
+          hasCamera247: Boolean(body.hasCamera247),
+          hotelCageTiers: Array.isArray(body.hotelCageTiers)
+            ? body.hotelCageTiers.filter(Boolean).slice(0, 6)
+            : ['Chuồng Inox 304 tiêu chuẩn'],
+          equipmentSummary: equipmentSummary || 'Bồn tắm nước ấm cảm biến & máy sấy ion âm',
+          hygieneScore: Math.max(70, Math.min(100, Number(body.hygieneScore) || 94)),
+          contentModerationStatus: scan.hasViolation ? 'FLAGGED_OFF_PLATFORM' : 'APPROVED',
+          detectedViolations: scan.violations,
+          adminModerationNote: scan.hasViolation
+            ? 'Hệ thống tự động gắn cờ nghi vấn chèn SĐT/Zalo/link kéo khách ngoài sàn — chờ Admin hậu kiểm.'
+            : null,
+          isActive: true,
+          createdAt: formatNowVi(),
+        };
+        state.spaBranches = [branch, ...(state.spaBranches || [])];
+        await persistSpaBranchToSupabase(branch);
+        return branch;
+      });
+      return sendJson(res, 201, { branch: created });
+    }
+
+    // PUT /api/spa-profiles/branches/:id — Spa Owner edits branch space, hygiene standards & description (auto-scans off-platform leaks!)
+    const spaBrPutMatch = pathname.match(/^\/api\/spa-profiles\/branches\/([^/]+)$/);
+    if (req.method === 'PUT' && spaBrPutMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (!isSpaOwnerOrAdmin(auth.user)) {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Chủ Spa hoặc Admin mới được sửa chi nhánh.' });
+      }
+      const branchId = decodeURIComponent(spaBrPutMatch[1]);
+      const body = await readBody(req);
+      const txRes = await withTransactionLock(async () => {
+        const b = (state.spaBranches || []).find((item) => item.id === branchId);
+        if (!b) return { status: 404, body: { code: 'NOT_FOUND', message: 'Không tìm thấy chi nhánh Spa.' } };
+
+        if (body.branchName !== undefined) b.branchName = sanitizeText(body.branchName, 140) || b.branchName;
+        if (body.address !== undefined) b.address = sanitizeText(body.address, 240) || b.address;
+        if (body.district !== undefined) b.district = sanitizeText(body.district, 60) || b.district;
+        if (body.openTime !== undefined) b.openTime = sanitizeText(body.openTime, 40) || b.openTime;
+        if (body.description !== undefined) b.description = sanitizeText(body.description, 800);
+        if (body.sterilizationProtocol !== undefined) b.sterilizationProtocol = sanitizeText(body.sterilizationProtocol, 300);
+        if (body.sanitizationFrequency !== undefined) b.sanitizationFrequency = sanitizeText(body.sanitizationFrequency, 160);
+        if (body.hasCatSeparation !== undefined) b.hasCatSeparation = Boolean(body.hasCatSeparation);
+        if (body.hasCamera247 !== undefined) b.hasCamera247 = Boolean(body.hasCamera247);
+        if (Array.isArray(body.hotelCageTiers)) b.hotelCageTiers = body.hotelCageTiers.filter(Boolean).slice(0, 6);
+        if (body.equipmentSummary !== undefined) b.equipmentSummary = sanitizeText(body.equipmentSummary, 300);
+
+        const scan = scanSpaOffPlatformContent(
+          `${b.branchName} ${b.description} ${b.sterilizationProtocol} ${b.equipmentSummary}`
+        );
+        b.detectedViolations = scan.violations;
+        if (scan.hasViolation) {
+          b.contentModerationStatus = 'FLAGGED_OFF_PLATFORM';
+          b.adminModerationNote = 'Tự động phát hiện SĐT / Zalo / link ngoài sàn — đã ẩn mô tả chờ Admin kiểm duyệt.';
+        } else {
+          b.contentModerationStatus = 'APPROVED';
+          b.adminModerationNote = null;
+        }
+        await persistSpaBranchToSupabase(b);
+        return { status: 200, body: { branch: b } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // POST /api/spa-profiles/branches/:branchId/media — Spa Owner uploads categorized space photo (auto-scans & queues for Admin moderation)
+    const spaMedPostMatch = pathname.match(/^\/api\/spa-profiles\/branches\/([^/]+)\/media$/);
+    if (req.method === 'POST' && spaMedPostMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (!isSpaOwnerOrAdmin(auth.user)) {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Chủ Spa mới được đăng tải ảnh cơ sở.' });
+      }
+      const branchId = decodeURIComponent(spaMedPostMatch[1]);
+      const body = await readBody(req);
+      const title = sanitizeText(body.title || '', 120);
+      const caption = sanitizeText(body.caption || '', 300);
+      const imageUrl = String(body.imageUrl || '').trim();
+      if (title.length < 3 || !imageUrl) {
+        return sendJson(res, 400, { code: 'INVALID_MEDIA', message: 'Vui lòng nhập tiêu đề và chọn/dán hình ảnh cơ sở.' });
+      }
+
+      const txRes = await withTransactionLock(async () => {
+        const branch = (state.spaBranches || []).find((b) => b.id === branchId);
+        if (!branch) return { status: 404, body: { code: 'BRANCH_NOT_FOUND', message: 'Không tìm thấy chi nhánh.' } };
+        const category = ['BATH_DRY', 'EQUIPMENT', 'HOTEL_CAGE', 'STERILIZATION'].includes(body.category)
+          ? body.category
+          : 'BATH_DRY';
+        const scan = scanSpaOffPlatformContent(`${title} ${caption}`);
+
+        const mediaItem = {
+          id: `smed-${Date.now()}-${crypto.randomInt(10, 99)}`,
+          branchId: branch.id,
+          spaAccountId: branch.spaAccountId,
+          category,
+          title,
+          caption,
+          imageUrl: imageUrl.slice(0, 250000),
+          moderationStatus: 'PENDING', // Pre-moderated by Admin before public display on Customer gallery!
+          violationFlags: scan.violations,
+          adminNote: scan.hasViolation
+            ? `Cảnh báo tự động: ${scan.violations.join('; ')}`
+            : null,
+          reviewedBy: null,
+          reviewedAt: null,
+          createdAt: formatNowVi(),
+        };
+        state.spaBranchMedia = [mediaItem, ...(state.spaBranchMedia || [])];
+        await persistSpaBranchMediaToSupabase(mediaItem);
+        return { status: 201, body: { media: mediaItem } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // POST /api/admin/spa-profiles/branches/:id/moderate — Admin approves or flags branch content/description
+    const spaBrModMatch = pathname.match(/^\/api\/admin\/spa-profiles\/branches\/([^/]+)\/moderate$/);
+    if (req.method === 'POST' && spaBrModMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ADMIN', message: 'Chỉ Quản trị viên mới được hậu kiểm nội dung chi nhánh.' });
+      }
+      const branchId = decodeURIComponent(spaBrModMatch[1]);
+      const body = await readBody(req);
+      const nextStatus = body.decision === 'APPROVE' ? 'APPROVED' : 'FLAGGED_OFF_PLATFORM';
+      const txRes = await withTransactionLock(async () => {
+        const b = (state.spaBranches || []).find((item) => item.id === branchId);
+        if (!b) return { status: 404, body: { code: 'NOT_FOUND', message: 'Không tìm thấy chi nhánh.' } };
+        b.contentModerationStatus = nextStatus;
+        if (nextStatus === 'APPROVED') b.detectedViolations = [];
+        b.adminModerationNote = sanitizeText(
+          body.adminNote ||
+            (nextStatus === 'APPROVED'
+              ? 'Nội dung mô tả chi nhánh hợp lệ.'
+              : 'Đã ẩn mô tả do chèn thông tin liên hệ ngoài sàn / sai sự thật.'),
+          300
+        );
+        await persistSpaBranchToSupabase(b);
+        return { status: 200, body: { branch: b } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // POST /api/admin/spa-profiles/media/:mediaId/moderate — Admin approves or blocks fake/off-platform gallery photo
+    const spaMedModMatch = pathname.match(/^\/api\/admin\/spa-profiles\/media\/([^/]+)\/moderate$/);
+    if (req.method === 'POST' && spaMedModMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ADMIN', message: 'Chỉ Quản trị viên mới được kiểm duyệt hình ảnh cơ sở.' });
+      }
+      const mediaId = decodeURIComponent(spaMedModMatch[1]);
+      const body = await readBody(req);
+      const nextStatus = body.decision === 'APPROVE' ? 'APPROVED' : 'REJECTED';
+      const txRes = await withTransactionLock(async () => {
+        const m = (state.spaBranchMedia || []).find((item) => item.id === mediaId);
+        if (!m) return { status: 404, body: { code: 'NOT_FOUND', message: 'Không tìm thấy hình ảnh.' } };
+        m.moderationStatus = nextStatus;
+        m.adminNote = sanitizeText(
+          body.adminNote ||
+            (nextStatus === 'APPROVED'
+              ? 'Hình ảnh không gian thực tế đạt yêu cầu — cho phép hiển thị tới khách hàng.'
+              : 'Đã chặn ảnh do vi phạm (ảnh giả sai thực tế hoặc chèn SĐT/Zalo kéo khách ngoài sàn).'),
+          300
+        );
+        m.reviewedBy = auth.user.fullName || 'Quản trị viên Petosory';
+        m.reviewedAt = formatNowVi();
+        await persistSpaBranchMediaToSupabase(m);
+        return { status: 200, body: { media: m } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // PUT /api/spa-profiles/branches/:branchId/capacity — Spa Owner or Admin updates physical Capacity Setup & auto-close limit
+    const spaCapPutMatch = pathname.match(/^\/api\/spa-profiles\/branches\/([^/]+)\/capacity$/);
+    if (req.method === 'PUT' && spaCapPutMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (!isSpaOwnerOrAdmin(auth.user)) {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Chủ Spa hoặc Admin mới được cấu hình năng lực phục vụ.' });
+      }
+      const actor = extractSpaActor(req, auth.user);
+      if (actor.actorType === 'SUB_ACCOUNT') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_SUB_ROLE', message: 'Chỉ Chủ Spa gốc hoặc Admin mới được sửa năng lực phục vụ chi nhánh.' });
+      }
+      const branchId = decodeURIComponent(spaCapPutMatch[1]);
+      const body = await readBody(req);
+
+      const txRes = await withTransactionLock(async () => {
+        const branch = (state.spaBranches || []).find((b) => b.id === branchId);
+        if (!branch) return { status: 404, body: { code: 'NOT_FOUND', message: 'Không tìm thấy chi nhánh Spa.' } };
+
+        const prev = state.spaCapacities.get(branchId) || {
+          branchId,
+          spaAccountId: branch.spaAccountId,
+          groomingTables: 2,
+          bathTubs: 2,
+          standardCages: 6,
+          vipGlassRooms: 2,
+          catZoneCages: 2,
+          openHour: '08:00',
+          closeHour: '20:30',
+          autoCloseFullSlots: true,
+          adminMaxSlotCap: null,
+        };
+
+        const nextCap = {
+          branchId,
+          spaAccountId: branch.spaAccountId,
+          groomingTables: Math.max(1, Math.min(30, Math.floor(Number(body.groomingTables ?? prev.groomingTables) || 1))),
+          bathTubs: Math.max(1, Math.min(30, Math.floor(Number(body.bathTubs ?? prev.bathTubs) || 1))),
+          standardCages: Math.max(0, Math.min(100, Math.floor(Number(body.standardCages ?? prev.standardCages) || 0))),
+          vipGlassRooms: Math.max(0, Math.min(50, Math.floor(Number(body.vipGlassRooms ?? prev.vipGlassRooms) || 0))),
+          catZoneCages: Math.max(0, Math.min(50, Math.floor(Number(body.catZoneCages ?? prev.catZoneCages) || 0))),
+          openHour: /^\d{2}:\d{2}$/.test(String(body.openHour || '')) ? String(body.openHour) : prev.openHour,
+          closeHour: /^\d{2}:\d{2}$/.test(String(body.closeHour || '')) ? String(body.closeHour) : prev.closeHour,
+          autoCloseFullSlots:
+            auth.user.role === 'admin' && body.autoCloseFullSlots !== undefined
+              ? Boolean(body.autoCloseFullSlots)
+              : prev.autoCloseFullSlots !== false,
+          adminMaxSlotCap:
+            auth.user.role === 'admin' && body.adminMaxSlotCap !== undefined
+              ? body.adminMaxSlotCap === '' || body.adminMaxSlotCap === null || Number(body.adminMaxSlotCap) <= 0
+                ? null
+                : Math.max(1, Math.min(30, Math.floor(Number(body.adminMaxSlotCap))))
+              : prev.adminMaxSlotCap ?? null,
+        };
+
+        state.spaCapacities.set(branchId, nextCap);
+        branch.openTime = `${nextCap.openHour} - ${nextCap.closeHour}`;
+        await persistSpaCapacityToSupabase(nextCap);
+        await persistSpaBranchToSupabase(branch);
+
+        // Sync effective capacity & working hours onto linked map Spa immediately!
+        const effectiveSlotCap = computeBranchEffectiveSlotCap(nextCap);
+        if (branch.linkedSpaId && state.spas.has(branch.linkedSpaId)) {
+          const mapSpa = state.spas.get(branch.linkedSpaId);
+          mapSpa.openTime = branch.openTime;
+          mapSpa.slotCapacity = effectiveSlotCap;
+        }
+
+        await recordSpaAuditLog({
+          spaAccountId: branch.spaAccountId,
+          branchId,
+          actor,
+          action: 'UPDATE_CAPACITY_SETUP',
+          targetId: branchId,
+          detail: `Cập nhật năng lực ${branch.branchName}: ${nextCap.groomingTables} bàn cắt, ${nextCap.bathTubs} bồn tắm (Ngưỡng slot=${effectiveSlotCap}), chuồng thường=${nextCap.standardCages}, VIP=${nextCap.vipGlassRooms}, khu mèo=${nextCap.catZoneCages}, giờ ${branch.openTime}, autoClose=${nextCap.autoCloseFullSlots}`,
+        });
+
+        return { status: 200, body: { capacity: nextCap, effectiveSlotCap } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // POST /api/spa-profiles/sub-accounts — Spa Owner creates internal staff sub-account (RECEPTIONIST | GROOMER | ACCOUNTANT)
+    if (req.method === 'POST' && pathname === '/api/spa-profiles/sub-accounts') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (!isSpaOwnerOrAdmin(auth.user)) {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Chủ Spa gốc hoặc Admin mới được tạo tài khoản nhân viên.' });
+      }
+      const actor = extractSpaActor(req, auth.user);
+      if (actor.actorType === 'SUB_ACCOUNT') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_SUB_ROLE', message: 'Tài khoản phụ không được tạo thêm tài khoản nhân viên khác.' });
+      }
+      const body = await readBody(req);
+      const fullName = sanitizeText(body.fullName || '', 80);
+      const email = sanitizeText(body.email || '', 120).toLowerCase();
+      const staffRole = ['RECEPTIONIST', 'GROOMER', 'ACCOUNTANT'].includes(body.staffRole)
+        ? body.staffRole
+        : 'RECEPTIONIST';
+      if (fullName.length < 2 || !email.includes('@')) {
+        return sendJson(res, 400, { code: 'INVALID_SUB_ACCOUNT', message: 'Vui lòng nhập họ tên và email hợp lệ cho nhân viên.' });
+      }
+      const created = await withTransactionLock(async () => {
+        const spaAccountId = sanitizeText(body.spaAccountId || 'spa-acct-1', 60);
+        const sub = {
+          id: `ssub-${Date.now()}-${crypto.randomInt(10, 99)}`,
+          spaAccountId,
+          fullName,
+          email,
+          staffRole,
+          assignedBranchId: sanitizeText(body.assignedBranchId || 'spb-1', 60),
+          permissionsNote: sanitizeText(body.permissionsNote || '', 200),
+          status: 'ACTIVE',
+          createdAt: formatNowVi(),
+        };
+        state.spaSubAccounts = [sub, ...(state.spaSubAccounts || [])];
+        await persistSpaSubAccountToSupabase(sub);
+        await recordSpaAuditLog({
+          spaAccountId,
+          branchId: sub.assignedBranchId,
+          actor,
+          action: 'CREATE_SUB_ACCOUNT',
+          targetId: sub.id,
+          detail: `Tạo tài khoản phụ vai trò ${staffRole} cho ${fullName} (${email}) — không chia sẻ mật khẩu gốc`,
+        });
+        return sub;
+      });
+      return sendJson(res, 201, { subAccount: created });
+    }
+
+    // PATCH /api/spa-profiles/sub-accounts/:id — Toggle ACTIVE / DISABLED or update role/branch
+    const spaSubPatchMatch = pathname.match(/^\/api\/spa-profiles\/sub-accounts\/([^/]+)$/);
+    if (req.method === 'PATCH' && spaSubPatchMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (!isSpaOwnerOrAdmin(auth.user)) {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Không có quyền quản lý tài khoản phụ.' });
+      }
+      const actor = extractSpaActor(req, auth.user);
+      if (actor.actorType === 'SUB_ACCOUNT') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_SUB_ROLE', message: 'Chỉ Chủ Spa gốc hoặc Admin mới được khóa/mở tài khoản nhân viên.' });
+      }
+      const subId = decodeURIComponent(spaSubPatchMatch[1]);
+      const body = await readBody(req);
+      const txRes = await withTransactionLock(async () => {
+        const sub = (state.spaSubAccounts || []).find((s) => s.id === subId);
+        if (!sub) return { status: 404, body: { code: 'NOT_FOUND', message: 'Không tìm thấy tài khoản nhân viên.' } };
+        if (body.status === 'ACTIVE' || body.status === 'DISABLED') sub.status = body.status;
+        if (['RECEPTIONIST', 'GROOMER', 'ACCOUNTANT'].includes(body.staffRole)) sub.staffRole = body.staffRole;
+        if (body.assignedBranchId) sub.assignedBranchId = sanitizeText(body.assignedBranchId, 60);
+        await persistSpaSubAccountToSupabase(sub);
+        await recordSpaAuditLog({
+          spaAccountId: sub.spaAccountId,
+          branchId: sub.assignedBranchId,
+          actor,
+          action: 'UPDATE_SUB_ACCOUNT',
+          targetId: sub.id,
+          detail: `Cập nhật nhân viên ${sub.fullName} (${sub.staffRole}) → trạng thái ${sub.status}`,
+        });
+        return { status: 200, body: { subAccount: sub } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // POST /api/spa-profiles/bookings/:bookingId/assign-progress — Receptionist assigns Groomer OR Groomer updates pet progress (with strict RBAC & Admin Audit Log!)
+    const spaAsgMatch = pathname.match(/^\/api\/spa-profiles\/bookings\/([^/]+)\/assign-progress$/);
+    if (req.method === 'POST' && spaAsgMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (!isSpaOwnerOrAdmin(auth.user)) {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ nhân sự Spa hoặc Admin mới được thao tác phân công / tiến độ.' });
+      }
+      const actor = extractSpaActor(req, auth.user);
+      if (actor.disabled) {
+        return sendJson(res, 403, { code: 'SUB_ACCOUNT_DISABLED', message: 'Tài khoản nhân viên này đã bị khóa.' });
+      }
+      if (actor.staffRole === 'ACCOUNTANT') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_SUB_ROLE', message: 'Tài khoản Kế toán chỉ được xem ví & đối soát, không được phân công hay cập nhật tiến độ làm bé!' });
+      }
+
+      const bookingId = decodeURIComponent(spaAsgMatch[1]);
+      const body = await readBody(req);
+
+      const txRes = await withTransactionLock(async () => {
+        const prev = state.spaBookingAssignments.get(bookingId) || {
+          bookingId,
+          spaAccountId: 'spa-acct-1',
+          assignedGroomerId: null,
+          assignedGroomerName: null,
+          groomingStage: 'WAITING',
+          progressNote: '',
+          updatedBy: '',
+          updatedAt: formatNowVi(),
+        };
+
+        // Strict Groomer guard: Groomer cannot reassign another Groomer and can only update bookings assigned to themselves!
+        if (actor.staffRole === 'GROOMER') {
+          if (body.assignedGroomerId && body.assignedGroomerId !== actor.subAccountId) {
+            return {
+              status: 403,
+              body: { code: 'FORBIDDEN_GROOMER_REASSIGN', message: 'Thợ Groomer không được tự phân công lịch cho thợ khác.' },
+            };
+          }
+          if (prev.assignedGroomerId && prev.assignedGroomerId !== actor.subAccountId) {
+            return {
+              status: 403,
+              body: { code: 'FORBIDDEN_NOT_ASSIGNED', message: 'Thợ Groomer chỉ được cập nhật tiến độ cho lịch hẹn được gán cho chính mình.' },
+            };
+          }
+        }
+
+        const changes = [];
+        if (body.assignedGroomerId !== undefined && actor.staffRole !== 'GROOMER') {
+          const grm = (state.spaSubAccounts || []).find((s) => s.id === body.assignedGroomerId);
+          prev.assignedGroomerId = grm ? grm.id : null;
+          prev.assignedGroomerName = grm ? grm.fullName : null;
+          changes.push(`Gán thợ Groomer: ${prev.assignedGroomerName || 'Chưa gán'}`);
+        }
+        if (
+          body.groomingStage &&
+          ['WAITING', 'BATHING', 'DRYING', 'STYLING', 'READY_FOR_PICKUP'].includes(body.groomingStage)
+        ) {
+          prev.groomingStage = body.groomingStage;
+          changes.push(`Tiến độ làm bé → ${body.groomingStage}`);
+        }
+        if (body.progressNote !== undefined) {
+          prev.progressNote = sanitizeText(body.progressNote, 240);
+          if (prev.progressNote) changes.push(`Ghi chú: "${prev.progressNote}"`);
+        }
+
+        prev.updatedBy = `${actor.actorName} (${actor.staffRole})`;
+        prev.updatedAt = formatNowVi();
+        state.spaBookingAssignments.set(bookingId, prev);
+        await persistSpaBookingAssignmentToSupabase(prev);
+
+        await recordSpaAuditLog({
+          spaAccountId: prev.spaAccountId,
+          branchId: actor.branchId || 'spb-1',
+          actor,
+          action: body.assignedGroomerId !== undefined && actor.staffRole !== 'GROOMER'
+            ? 'ASSIGN_GROOMER'
+            : 'UPDATE_GROOMING_PROGRESS',
+          targetId: bookingId,
+          detail: `Lịch #${bookingId}: ${changes.join(' • ') || 'Cập nhật phân công/tiến độ'}`,
+        });
+
+        return { status: 200, body: { assignment: prev } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // ==================== SPA SECTION 2: SERVICE CATEGORIES, DYNAMIC PRICING MATRIX, DURATION/BUFFER & ADD-ONS/CAPS ====================
+
+    // GET /api/spa-pricing/state — Public + Governance view of master categories, dynamic packages, add-ons & Admin surcharge caps
+    if (req.method === 'GET' && pathname === '/api/spa-pricing/state') {
+      const vetLicenseBySpaId = {};
+      for (const s of state.spas.values()) {
+        vetLicenseBySpaId[s.id] = s.category === 'vet' && Boolean(s.businessLicense);
+      }
+      const packages = state.spaServicePackages || [];
+      return sendJson(res, 200, {
+        categories: (state.spaMasterCategories || []).slice().sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0)),
+        packages,
+        publicPackages: packages.filter((p) => p.approvalStatus === 'APPROVED' && p.isActive !== false),
+        addons: state.spaAddonsSurcharges || [],
+        adminCaps: state.spaSurchargeCaps || [],
+        vetLicenseBySpaId,
+      });
+    }
+
+    // POST /api/spa-pricing/packages & PUT /api/spa-pricing/packages/:id — Spa Owner creates/updates multi-dimensional pricing package
+    const spaPkgEditMatch = pathname.match(/^\/api\/spa-pricing\/packages\/([^/]+)$/);
+    if (
+      (req.method === 'POST' && pathname === '/api/spa-pricing/packages') ||
+      (req.method === 'PUT' && spaPkgEditMatch)
+    ) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (!isSpaOwnerOrAdmin(auth.user)) {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Chủ Spa hoặc Admin mới được thiết lập gói dịch vụ.' });
+      }
+      const actor = extractSpaActor(req, auth.user);
+      if (actor.actorType === 'SUB_ACCOUNT') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_SUB_ROLE', message: 'Chỉ Chủ Spa gốc mới được tạo/chỉnh sửa bảng giá dịch vụ.' });
+      }
+
+      const body = await readBody(req);
+      const name = sanitizeText(body.name || '', 140);
+      if (!name) {
+        return sendJson(res, 400, { code: 'VALIDATION_ERROR', message: 'Vui lòng nhập tên gói dịch vụ.' });
+      }
+      const description = sanitizeText(body.description || '', 500);
+      const categoryId = sanitizeText(body.categoryId || 'HYGIENE_BATH', 40);
+      const spaAccountId = sanitizeText(body.spaAccountId || 'spa-acct-1', 60);
+      const linkedSpaId = sanitizeText(body.linkedSpaId || 'real-pethealth-tqd', 80);
+      const applicableSpecies = ['dog', 'cat', 'both'].includes(body.applicableSpecies)
+        ? body.applicableSpecies
+        : 'both';
+      const defaultBufferMinutes = Math.max(0, Math.min(60, Number(body.defaultBufferMinutes) || 15));
+
+      const rawMatrix = Array.isArray(body.pricingMatrix) ? body.pricingMatrix : [];
+      if (rawMatrix.length === 0) {
+        return sendJson(res, 400, { code: 'VALIDATION_ERROR', message: 'Vui lòng cấu hình ít nhất 1 dòng ma trận giá (Loài × Cân nặng × Loại lông).' });
+      }
+      const pricingMatrix = rawMatrix.map((row) => ({
+        species: row.species === 'cat' ? 'cat' : 'dog',
+        weightBand: ['XS', 'SM', 'MD', 'LG'].includes(row.weightBand) ? row.weightBand : 'XS',
+        shortCoatPrice: Math.max(20000, Number(row.shortCoatPrice) || 150000),
+        longCoatPrice: Math.max(20000, Number(row.longCoatPrice ?? row.shortCoatPrice) || 180000),
+        durationMinutes: Math.max(30, Math.min(300, Number(row.durationMinutes) || 90)),
+        bufferMinutes: Math.max(0, Math.min(60, Number(row.bufferMinutes ?? defaultBufferMinutes) || 15)),
+      }));
+
+      // Automatic Medical Intervention Risk & Vet License Check
+      const riskScan = scanMedicalInterventionRisk({ name, description, categoryId });
+      const linkedSpa = state.spas.get(linkedSpaId);
+      const hasVetLicense = Boolean(body.hasVetLicense) || (linkedSpa?.category === 'vet' && Boolean(linkedSpa?.businessLicense));
+      // Every newly created or medical-flagged package goes to Admin approval queue!
+      const needsAdminApproval =
+        auth.user.role !== 'admin' && (riskScan.hasMedicalRisk || req.method === 'POST');
+      const approvalStatus = needsAdminApproval ? 'PENDING_REVIEW' : 'APPROVED';
+
+      const txRes = await withTransactionLock(async () => {
+        if (req.method === 'PUT' && spaPkgEditMatch) {
+          const pkgId = decodeURIComponent(spaPkgEditMatch[1]);
+          const existing = (state.spaServicePackages || []).find((p) => p.id === pkgId);
+          if (!existing) {
+            return { status: 404, body: { code: 'NOT_FOUND', message: 'Không tìm thấy gói dịch vụ.' } };
+          }
+          Object.assign(existing, {
+            categoryId,
+            linkedSpaId,
+            name,
+            description,
+            applicableSpecies,
+            defaultBufferMinutes,
+            pricingMatrix,
+            medicalRiskFlags: riskScan.flags,
+            approvalStatus: riskScan.hasMedicalRisk && auth.user.role !== 'admin' ? 'PENDING_REVIEW' : existing.approvalStatus,
+            adminNote:
+              riskScan.hasMedicalRisk && !hasVetLicense
+                ? 'Cảnh báo tự động: Phát hiện nội dung can thiệp y tế rủi ro cao — bắt buộc Admin kiểm duyệt giấy phép Thú y!'
+                : existing.adminNote,
+          });
+          await persistSpaPackageToSupabase(existing);
+          await recordSpaAuditLog({
+            spaAccountId,
+            branchId: 'spb-1',
+            actor,
+            action: 'UPDATE_SERVICE_PACKAGE',
+            targetId: existing.id,
+            detail: `Cập nhật gói "${existing.name}" (${pricingMatrix.length} bậc giá, đệm ${defaultBufferMinutes}p)`,
+          });
+          return { status: 200, body: { package: existing, medicalRisk: riskScan } };
+        }
+
+        const newPkg = {
+          id: `spkg-${Date.now().toString(36)}-${crypto.randomInt(10, 99)}`,
+          spaAccountId,
+          linkedSpaId,
+          categoryId,
+          name,
+          description,
+          applicableSpecies,
+          defaultBufferMinutes,
+          pricingMatrix,
+          approvalStatus,
+          medicalRiskFlags: riskScan.flags,
+          adminNote: riskScan.hasMedicalRisk
+            ? 'Cảnh báo rủi ro y tế: Phát hiện từ khóa can thiệp thú y — đang chờ Admin kiểm tra Giấy phép Phòng khám Thú y!'
+            : 'Gói mới đang chờ Admin duyệt hiển thị lên sàn.',
+          reviewedBy: approvalStatus === 'APPROVED' ? auth.user.fullName : null,
+          reviewedAt: approvalStatus === 'APPROVED' ? formatNowVi() : null,
+          isActive: true,
+        };
+        state.spaServicePackages = [newPkg, ...(state.spaServicePackages || [])];
+        await persistSpaPackageToSupabase(newPkg);
+        await recordSpaAuditLog({
+          spaAccountId,
+          branchId: 'spb-1',
+          actor,
+          action: 'CREATE_SERVICE_PACKAGE',
+          targetId: newPkg.id,
+          detail: `Tạo gói "${newPkg.name}" (${categoryId}) → trạng thái ${approvalStatus}${riskScan.hasMedicalRisk ? ` [RỦI RO Y TẾ: ${riskScan.flags.join('; ')}]` : ''}`,
+        });
+        return { status: 201, body: { package: newPkg, medicalRisk: riskScan } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // POST /api/admin/spa-pricing/packages/:id/review — Admin approves or blocks (medical risk) Spa service package
+    const adminPkgRevMatch = pathname.match(/^\/api\/admin\/spa-pricing\/packages\/([^/]+)\/review$/);
+    if (req.method === 'POST' && adminPkgRevMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Admin mới được kiểm duyệt gói dịch vụ Spa.' });
+      }
+      const pkgId = decodeURIComponent(adminPkgRevMatch[1]);
+      const body = await readBody(req);
+      const decision = String(body.decision || '').toUpperCase();
+      if (!['APPROVE', 'REJECT'].includes(decision)) {
+        return sendJson(res, 400, { code: 'VALIDATION_ERROR', message: 'Quyết định không hợp lệ (APPROVE | REJECT).' });
+      }
+      const adminNote = sanitizeText(body.adminNote || '', 300);
+      const txRes = await withTransactionLock(async () => {
+        const pkg = (state.spaServicePackages || []).find((p) => p.id === pkgId);
+        if (!pkg) return { status: 404, body: { code: 'NOT_FOUND', message: 'Không tìm thấy gói dịch vụ.' } };
+        pkg.approvalStatus = decision === 'APPROVE' ? 'APPROVED' : 'REJECTED';
+        pkg.adminNote =
+          adminNote ||
+          (decision === 'APPROVE'
+            ? 'Đã duyệt mở bán công khai trên Petosory.'
+            : 'Từ chối — Spa không có giấy phép Phòng khám Thú y, nghiêm cấm đăng dịch vụ can thiệp y tế rủi ro cao!');
+        pkg.reviewedBy = auth.user.fullName || 'Quản trị viên Petosory';
+        pkg.reviewedAt = formatNowVi();
+        await persistSpaPackageToSupabase(pkg);
+        await recordSpaAuditLog({
+          spaAccountId: pkg.spaAccountId,
+          branchId: 'spb-1',
+          actor: extractSpaActor(req, auth.user),
+          action: decision === 'APPROVE' ? 'ADMIN_APPROVE_PACKAGE' : 'ADMIN_BLOCK_MEDICAL_PACKAGE',
+          targetId: pkg.id,
+          detail: `${decision === 'APPROVE' ? 'Duyệt' : 'Chặn'} gói "${pkg.name}": ${pkg.adminNote}`,
+        });
+        return { status: 200, body: { package: pkg } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // POST /api/admin/spa-pricing/categories — Admin creates or toggles standard platform Spa service categories
+    if (req.method === 'POST' && pathname === '/api/admin/spa-pricing/categories') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Admin mới được quản lý bộ danh mục dịch vụ chuẩn toàn sàn.' });
+      }
+      const body = await readBody(req);
+      const txRes = await withTransactionLock(async () => {
+        if (body.id) {
+          const existing = (state.spaMasterCategories || []).find((c) => c.id === body.id);
+          if (existing) {
+            if (body.name) existing.name = sanitizeText(body.name, 80);
+            if (body.description !== undefined) existing.description = sanitizeText(body.description, 240);
+            if (body.requiresVetLicense !== undefined) existing.requiresVetLicense = Boolean(body.requiresVetLicense);
+            if (body.isActive !== undefined) existing.isActive = Boolean(body.isActive);
+            await persistSpaCategoryToSupabase(existing);
+            return { status: 200, body: { category: existing } };
+          }
+        }
+        const name = sanitizeText(body.name || '', 80);
+        if (!name) return { status: 400, body: { code: 'VALIDATION_ERROR', message: 'Vui lòng nhập tên danh mục chuẩn.' } };
+        const id = sanitizeText(body.id || `CAT_${Date.now().toString(36).toUpperCase()}`, 40);
+        const created = {
+          id,
+          name,
+          shortLabel: name,
+          description: sanitizeText(body.description || '', 240),
+          requiresVetLicense: Boolean(body.requiresVetLicense),
+          isActive: true,
+          sortOrder: (state.spaMasterCategories?.length || 0) + 1,
+        };
+        state.spaMasterCategories = [...(state.spaMasterCategories || []), created];
+        await persistSpaCategoryToSupabase(created);
+        return { status: 201, body: { category: created } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // PUT /api/spa-pricing/addons/:spaAccountId — Spa Owner saves Add-ons & Transparent Surcharges (strictly enforced against Admin ceilings!)
+    const spaAddonsMatch = pathname.match(/^\/api\/spa-pricing\/addons\/([^/]+)$/);
+    if (req.method === 'PUT' && spaAddonsMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (!isSpaOwnerOrAdmin(auth.user)) {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Chủ Spa hoặc Admin mới được cấu hình Add-ons & Phụ phí.' });
+      }
+      const actor = extractSpaActor(req, auth.user);
+      if (actor.actorType === 'SUB_ACCOUNT') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_SUB_ROLE', message: 'Chỉ Chủ Spa gốc mới được chỉnh sửa bảng phụ phí.' });
+      }
+
+      const spaAccountId = decodeURIComponent(spaAddonsMatch[1]);
+      const body = await readBody(req);
+      const items = Array.isArray(body.addons) ? body.addons : [];
+      const linkedSpaId = sanitizeText(body.linkedSpaId || 'real-pethealth-tqd', 80);
+
+      // Strict Server-Side Admin Surcharge Ceiling Enforcement (blocks bait-and-switch counter overcharging!)
+      const capsByCode = new Map((state.spaSurchargeCaps || []).map((c) => [c.code, c]));
+      const violations = [];
+      for (const item of items) {
+        const cap = capsByCode.get(item.code);
+        const val = Math.max(0, Number(item.priceValue) || 0);
+        if (cap && val > Number(cap.maxAllowedValue)) {
+          const unitStr =
+            cap.pricingUnit === 'PERCENT'
+              ? `${cap.maxAllowedValue}%`
+              : cap.pricingUnit === 'PER_KM'
+              ? `${Number(cap.maxAllowedValue).toLocaleString('vi-VN')}đ/km`
+              : `${Number(cap.maxAllowedValue).toLocaleString('vi-VN')}đ`;
+          violations.push(
+            `"${item.name || cap.label}" (${val.toLocaleString('vi-VN')}) vượt mức trần Admin quy định (tối đa ${unitStr})`
+          );
+        }
+      }
+      if (violations.length > 0 && auth.user.role !== 'admin') {
+        return sendJson(res, 422, {
+          code: 'SURCHARGE_EXCEEDS_ADMIN_CAP',
+          message: `Không thể lưu bảng phụ phí vì vượt mức trần kiểm duyệt của Admin: ${violations.join('; ')}`,
+          violations,
+        });
+      }
+
+      const updatedList = await withTransactionLock(async () => {
+        const others = (state.spaAddonsSurcharges || []).filter(
+          (a) => !(a.spaAccountId === spaAccountId && a.linkedSpaId === linkedSpaId)
+        );
+        const saved = items.map((item, idx) => {
+          const cap = capsByCode.get(item.code);
+          return {
+            id: item.id || `sadd-${spaAccountId}-${item.code || idx}`,
+            spaAccountId,
+            linkedSpaId,
+            code: sanitizeText(item.code || `CUSTOM_${idx}`, 50),
+            name: sanitizeText(item.name || cap?.label || 'Phụ phí', 120),
+            addonType: ['ADDON', 'SURCHARGE', 'PET_TAXI'].includes(item.addonType)
+              ? item.addonType
+              : cap?.addonType || 'ADDON',
+            pricingUnit: ['FIXED', 'PERCENT', 'PER_KM'].includes(item.pricingUnit)
+              ? item.pricingUnit
+              : cap?.pricingUnit || 'FIXED',
+            priceValue: Math.max(0, Number(item.priceValue) || 0),
+            durationMinutes: Math.max(0, Math.min(120, Number(item.durationMinutes) || 0)),
+            description: sanitizeText(item.description || '', 260),
+            isPublicDisclosed: cap?.requirePublicDisclosure ? true : item.isPublicDisclosed !== false,
+            isActive: item.isActive !== false,
+          };
+        });
+        state.spaAddonsSurcharges = [...others, ...saved];
+        for (const s of saved) await persistSpaAddonToSupabase(s);
+        await recordSpaAuditLog({
+          spaAccountId,
+          branchId: 'spb-1',
+          actor,
+          action: 'UPDATE_ADDONS_SURCHARGES',
+          targetId: linkedSpaId,
+          detail: `Cập nhật ${saved.length} mục Add-ons & Phụ phí minh bạch (đạt chuẩn mức trần Admin)`,
+        });
+        return saved;
+      });
+      return sendJson(res, 200, { addons: updatedList });
+    }
+
+    // PUT /api/admin/spa-pricing/caps — Admin updates platform surcharge ceilings & mandatory disclosure rules
+    if (req.method === 'PUT' && pathname === '/api/admin/spa-pricing/caps') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Admin mới được chỉnh sửa mức trần phụ phí toàn sàn.' });
+      }
+      const body = await readBody(req);
+      const capsInput = Array.isArray(body.caps) ? body.caps : [];
+      const savedCaps = await withTransactionLock(async () => {
+        const nextCaps = capsInput.map((c) => {
+          const prev = (state.spaSurchargeCaps || []).find((x) => x.code === c.code);
+          return {
+            code: c.code,
+            label: sanitizeText(c.label || prev?.label || c.code, 120),
+            addonType: prev?.addonType || c.addonType || 'ADDON',
+            pricingUnit: prev?.pricingUnit || c.pricingUnit || 'FIXED',
+            maxAllowedValue: Math.max(0, Number(c.maxAllowedValue) || 0),
+            requirePublicDisclosure: c.requirePublicDisclosure !== false,
+            updatedBy: auth.user.fullName || 'Admin',
+          };
+        });
+        state.spaSurchargeCaps = nextCaps;
+        for (const cap of nextCaps) await persistSpaSurchargeCapToSupabase(cap);
+        await recordSpaAuditLog({
+          spaAccountId: 'spa-acct-1',
+          branchId: null,
+          actor: extractSpaActor(req, auth.user),
+          action: 'ADMIN_UPDATE_SURCHARGE_CAPS',
+          targetId: 'PLATFORM_CAPS',
+          detail: `Admin cập nhật ${nextCaps.length} mức trần phụ phí minh bạch toàn sàn`,
+        });
+        return nextCaps;
+      });
+      return sendJson(res, 200, { adminCaps: savedCaps });
+    }
+
+    // ==================== SPA SECTION 3: GROOMER PORTFOLIO, SHIFTS, PROPOSALS, SLA & WALK-IN SYNC ====================
+
+    // GET /api/spa-scheduling/state — Groomers + live commissions, config/SLA/Ops score, complaints, proposals & Online vs Walk-in split
+    if (req.method === 'GET' && pathname === '/api/spa-scheduling/state') {
+      const groomers = state.spaGroomerProfiles || [];
+      const allBookings = Array.from(state.bookings.values());
+      const complaints = state.spaGroomerComplaints || [];
+
+      // Compute Online vs Walk-in/Phone split (Walk-in has 0% platform commission!)
+      let onlineCount = 0;
+      let walkInCount = 0;
+      let onlineRevenue = 0;
+      let walkInRevenue = 0;
+      let onlinePlatformCommission = 0;
+      let walkInPlatformCommission = 0;
+
+      for (const b of allBookings) {
+        if (b.status === 'CANCELLED') continue;
+        const isWalkIn = b.bookingSource === 'WALK_IN' || b.bookingSource === 'PHONE';
+        const rev = Number(b.listedPrice ?? b.price) || 0;
+        if (isWalkIn) {
+          walkInCount += 1;
+          walkInRevenue += rev;
+          walkInPlatformCommission += 0;
+        } else {
+          onlineCount += 1;
+          onlineRevenue += rev;
+          onlinePlatformCommission += Number(b.finance?.platformCommission) || Math.round(rev * 0.12);
+        }
+      }
+
+      // Compute live Groomer Commission report from assigned non-cancelled bookings
+      const groomerCommissions = groomers.map((g) => {
+        let completedOrActiveCount = 0;
+        let grossRevenue = 0;
+        for (const b of allBookings) {
+          if (b.status === 'CANCELLED') continue;
+          const asgn = state.spaBookingAssignments.get(b.id);
+          const matchesGroomer =
+            b.preferredGroomerId === g.id ||
+            asgn?.groomerProfileId === g.id ||
+            (g.subAccountId && asgn?.assignedGroomerId === g.subAccountId) ||
+            asgn?.assignedGroomerId === g.id;
+          if (matchesGroomer) {
+            completedOrActiveCount += 1;
+            grossRevenue += Number(b.listedPrice ?? b.price) || 0;
+          }
+        }
+        const rate = Number(g.commissionRatePercent) || 25;
+        const commissionEarned = Math.round((grossRevenue * rate) / 100);
+        const openComplaints = complaints.filter((c) => c.groomerId === g.id && c.status !== 'DISMISSED').length;
+        return {
+          groomerId: g.id,
+          fullName: g.fullName,
+          commissionRatePercent: rate,
+          assignedBookingsCount: completedOrActiveCount,
+          grossRevenue,
+          commissionEarned,
+          complaintCount: openComplaints,
+          status: g.status,
+        };
+      });
+
+      const cfg = state.spaSchedulingConfig || SEED_SCHEDULING_CONFIG;
+      cfg.operationalScore = computeSpaOperationalScore(cfg);
+
+      return sendJson(res, 200, {
+        groomers: groomers.map((g) => ({
+          ...g,
+          complaintCount: complaints.filter((c) => c.groomerId === g.id && c.status !== 'DISMISSED').length,
+        })),
+        config: cfg,
+        complaints,
+        proposals: state.spaBookingProposals || [],
+        walkInSummary: {
+          onlineCount,
+          walkInCount,
+          onlineRevenue,
+          walkInRevenue,
+          onlinePlatformCommission,
+          walkInPlatformCommission,
+        },
+        groomerCommissions,
+      });
+    }
+
+    // POST /api/spa-scheduling/groomers & PUT /api/spa-scheduling/groomers/:id — Create/Update Groomer Portfolio, Shifts & Commission %
+    const groomerEditMatch = pathname.match(/^\/api\/spa-scheduling\/groomers\/([^/]+)$/);
+    if (
+      (req.method === 'POST' && pathname === '/api/spa-scheduling/groomers') ||
+      (req.method === 'PUT' && groomerEditMatch)
+    ) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (!isSpaOwnerOrAdmin(auth.user)) {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Chủ Spa hoặc Admin mới được quản lý hồ sơ thợ Grooming.' });
+      }
+      const actor = extractSpaActor(req, auth.user);
+      const body = await readBody(req);
+      const fullName = sanitizeText(body.fullName || '', 100);
+      if (!fullName) return sendJson(res, 400, { code: 'VALIDATION_ERROR', message: 'Vui lòng nhập họ tên thợ Grooming.' });
+
+      const specialties = Array.isArray(body.specialties)
+        ? body.specialties.map((s) => sanitizeText(s, 80)).filter(Boolean)
+        : String(body.specialtiesText || '')
+            .split(',')
+            .map((s) => sanitizeText(s, 80))
+            .filter(Boolean);
+      const portfolioImages = Array.isArray(body.portfolioImages)
+        ? body.portfolioImages
+            .filter((img) => img && img.url)
+            .map((img) => ({
+              title: sanitizeText(img.title || 'Tác phẩm Grooming thực tế', 100),
+              url: sanitizeText(img.url, 400),
+            }))
+        : [];
+      const weeklySchedule =
+        body.weeklySchedule && typeof body.weeklySchedule === 'object'
+          ? body.weeklySchedule
+          : { MON: 'FULL', TUE: 'FULL', WED: 'FULL', THU: 'FULL', FRI: 'FULL', SAT: 'FULL', SUN: 'OFF' };
+
+      const txRes = await withTransactionLock(async () => {
+        if (req.method === 'PUT' && groomerEditMatch) {
+          const gid = decodeURIComponent(groomerEditMatch[1]);
+          const existing = (state.spaGroomerProfiles || []).find((g) => g.id === gid);
+          if (!existing) return { status: 404, body: { code: 'NOT_FOUND', message: 'Không tìm thấy hồ sơ thợ.' } };
+          Object.assign(existing, {
+            fullName,
+            avatarUrl: sanitizeText(body.avatarUrl || existing.avatarUrl || '', 400),
+            yearsExperience: Math.max(0, Math.min(30, Number(body.yearsExperience) || 1)),
+            specialties: specialties.length > 0 ? specialties : existing.specialties,
+            bio: sanitizeText(body.bio || existing.bio || '', 400),
+            portfolioImages: portfolioImages.length > 0 ? portfolioImages : existing.portfolioImages,
+            weeklySchedule,
+            commissionRatePercent: Math.max(5, Math.min(60, Number(body.commissionRatePercent) || 25)),
+          });
+          await persistSpaGroomerToSupabase(existing);
+          await recordSpaAuditLog({
+            actor,
+            action: 'UPDATE_GROOMER_PORTFOLIO',
+            targetId: existing.id,
+            detail: `Cập nhật hồ sơ & lịch trực tuần thợ ${existing.fullName} (hoa hồng ${existing.commissionRatePercent}%)`,
+          });
+          return { status: 200, body: { groomer: existing } };
+        }
+
+        const created = {
+          id: `grm-${Date.now().toString(36)}-${crypto.randomInt(10, 99)}`,
+          spaAccountId: sanitizeText(body.spaAccountId || 'spa-acct-1', 60),
+          linkedSpaId: sanitizeText(body.linkedSpaId || 'real-pethealth-tqd', 80),
+          subAccountId: body.subAccountId || null,
+          fullName,
+          avatarUrl:
+            sanitizeText(body.avatarUrl || '', 400) ||
+            'https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?auto=format&fit=crop&w=240&q=80',
+          yearsExperience: Math.max(0, Math.min(30, Number(body.yearsExperience) || 2)),
+          specialties: specialties.length > 0 ? specialties : ['Tắm sấy & Cắt tỉa cơ bản'],
+          bio: sanitizeText(body.bio || '', 400),
+          portfolioImages,
+          weeklySchedule,
+          blockedLeaves: [],
+          commissionRatePercent: Math.max(5, Math.min(60, Number(body.commissionRatePercent) || 25)),
+          rating: 5.0,
+          reviewCount: 0,
+          complaintCount: 0,
+          status: 'ACTIVE',
+          adminWarningNote: null,
+        };
+        state.spaGroomerProfiles = [created, ...(state.spaGroomerProfiles || [])];
+        await persistSpaGroomerToSupabase(created);
+        await recordSpaAuditLog({
+          actor,
+          action: 'CREATE_GROOMER_PORTFOLIO',
+          targetId: created.id,
+          detail: `Thêm thợ Grooming ${created.fullName} (${created.yearsExperience} năm KN, hoa hồng ${created.commissionRatePercent}%)`,
+        });
+        return { status: 201, body: { groomer: created } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // POST /api/spa-scheduling/groomers/:id/block-leave — Lock sudden emergency leave & surface impacted bookings!
+    const groomerLeaveMatch = pathname.match(/^\/api\/spa-scheduling\/groomers\/([^/]+)\/block-leave$/);
+    if (req.method === 'POST' && groomerLeaveMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (!isSpaOwnerOrAdmin(auth.user)) {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Chủ Spa hoặc Admin mới được khóa lịch nghỉ đột xuất.' });
+      }
+      const actor = extractSpaActor(req, auth.user);
+      const gid = decodeURIComponent(groomerLeaveMatch[1]);
+      const body = await readBody(req);
+      const date = sanitizeText(body.date || '', 20);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+        return sendJson(res, 400, { code: 'VALIDATION_ERROR', message: 'Vui lòng chọn ngày nghỉ hợp lệ (YYYY-MM-DD).' });
+      }
+      const reason = sanitizeText(body.reason || 'Nghỉ ốm / việc gia đình đột xuất', 200);
+
+      const txRes = await withTransactionLock(async () => {
+        const grm = (state.spaGroomerProfiles || []).find((g) => g.id === gid);
+        if (!grm) return { status: 404, body: { code: 'NOT_FOUND', message: 'Không tìm thấy thợ Grooming.' } };
+        grm.blockedLeaves = Array.isArray(grm.blockedLeaves) ? grm.blockedLeaves : [];
+        if (!grm.blockedLeaves.some((l) => l.date === date)) {
+          grm.blockedLeaves.push({ id: `lv-${Date.now().toString(36)}`, date, reason });
+        }
+        await persistSpaGroomerToSupabase(grm);
+
+        // Find all active bookings assigned to this groomer on the blocked date!
+        const affectedBookings = [];
+        for (const b of state.bookings.values()) {
+          if (b.status === 'CANCELLED' || b.bookingDate !== date) continue;
+          const asgn = state.spaBookingAssignments.get(b.id);
+          if (
+            b.preferredGroomerId === grm.id ||
+            asgn?.groomerProfileId === grm.id ||
+            (grm.subAccountId && asgn?.assignedGroomerId === grm.subAccountId)
+          ) {
+            affectedBookings.push({
+              id: b.id,
+              bookingCode: b.bookingCode,
+              contactName: b.contactName,
+              bookingTime: b.bookingTime,
+              petName: b.petName,
+            });
+          }
+        }
+
+        await recordSpaAuditLog({
+          actor,
+          action: 'BLOCK_GROOMER_SUDDEN_LEAVE',
+          targetId: grm.id,
+          detail: `Khóa lịch nghỉ đột xuất thợ ${grm.fullName} ngày ${date} (${reason}) — ${affectedBookings.length} ca bị ảnh hưởng`,
+        });
+
+        return { status: 200, body: { groomer: grm, affectedBookings } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // PUT /api/spa-scheduling/config — Toggle Auto-confirm (Spa Owner) & SLA / Customer Groomer Selection (Admin)
+    if (req.method === 'PUT' && pathname === '/api/spa-scheduling/config') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (!isSpaOwnerOrAdmin(auth.user)) {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Không có quyền cập nhật cài đặt lịch hẹn.' });
+      }
+      const actor = extractSpaActor(req, auth.user);
+      const body = await readBody(req);
+      const updated = await withTransactionLock(async () => {
+        const cfg = state.spaSchedulingConfig || structuredClone(SEED_SCHEDULING_CONFIG);
+        if (body.autoConfirmOnlineBookings !== undefined) {
+          cfg.autoConfirmOnlineBookings = Boolean(body.autoConfirmOnlineBookings);
+        }
+        if (auth.user.role === 'admin') {
+          if (body.allowCustomerGroomerSelection !== undefined) {
+            cfg.allowCustomerGroomerSelection = Boolean(body.allowCustomerGroomerSelection);
+          }
+          if (body.responseSlaHours !== undefined) {
+            cfg.responseSlaHours = Math.max(0.5, Math.min(48, Number(body.responseSlaHours) || 2));
+          }
+          if (body.maxComplaintsBeforeAlert !== undefined) {
+            cfg.maxComplaintsBeforeAlert = Math.max(1, Math.min(10, Number(body.maxComplaintsBeforeAlert) || 2));
+          }
+        }
+        cfg.operationalScore = computeSpaOperationalScore(cfg);
+        state.spaSchedulingConfig = cfg;
+        await persistSpaSchedulingConfigToSupabase(cfg);
+        await recordSpaAuditLog({
+          actor,
+          action: 'UPDATE_SCHEDULING_CONFIG',
+          targetId: cfg.spaAccountId,
+          detail: `AutoConfirm=${cfg.autoConfirmOnlineBookings}, SLA=${cfg.responseSlaHours}h, AllowPickGroomer=${cfg.allowCustomerGroomerSelection}`,
+        });
+        return cfg;
+      });
+      return sendJson(res, 200, { config: updated });
+    }
+
+
+    // POST /api/spa-scheduling/walk-in — Sync Walk-in / Phone Off-Platform Booking (0% Commission + Real-Time Slot Lock!)
+    if (req.method === 'POST' && pathname === '/api/spa-scheduling/walk-in') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (!isSpaOwnerOrAdmin(auth.user)) {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Chủ Spa / Lễ tân mới được đồng bộ lịch khách vãng lai.' });
+      }
+      const actor = extractSpaActor(req, auth.user);
+      if (actor.staffRole === 'ACCOUNTANT' || actor.staffRole === 'GROOMER') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_SUB_ROLE', message: 'Chỉ Chủ Spa hoặc Lễ tân mới được nhập lịch khách vãng lai.' });
+      }
+      const body = await readBody(req);
+      const spaId = sanitizeText(body.spaId || 'real-pethealth-tqd', 80);
+      const bookingDate = sanitizeText(body.bookingDate || '', 20);
+      const bookingTime = sanitizeText(body.bookingTime || '', 10);
+      const contactName = sanitizeText(body.contactName || 'Khách vãng lai', 100);
+      const contactPhone = sanitizeText(body.contactPhone || '0900000000', 30);
+      const petName = sanitizeText(body.petName || 'Bé cưng', 60);
+      const petType = body.petType === 'dog' ? 'dog' : 'cat';
+      const serviceName = sanitizeText(body.serviceName || 'Tắm sấy vãng lai tại quầy', 140);
+      const price = Math.max(0, Number(body.price) || 200000);
+      const durationMinutes = Math.max(30, Math.min(240, Number(body.durationMinutes) || 90));
+      const bufferMinutes = Math.max(0, Math.min(60, Number(body.bufferMinutes) || 15));
+      const totalBlockedMinutes = durationMinutes + bufferMinutes;
+      const bookingSource = body.bookingSource === 'PHONE' ? 'PHONE' : 'WALK_IN';
+      const preferredGroomerId = sanitizeText(body.preferredGroomerId || '', 60);
+
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(bookingDate) || !/^\d{2}:\d{2}$/.test(bookingTime)) {
+        return sendJson(res, 400, { code: 'VALIDATION_ERROR', message: 'Vui lòng nhập ngày và khung giờ hợp lệ.' });
+      }
+
+      const txRes = await withTransactionLock(async () => {
+        const liveSpa = state.spas.get(spaId);
+        if (!liveSpa) return { status: 404, body: { code: 'SPA_NOT_FOUND', message: 'Không tìm thấy cơ sở Spa.' } };
+
+        const liveCap = resolveLiveCapacityForSpa(liveSpa);
+        const slotMin = timeToMinutes(bookingTime);
+        const activeCount = computeMaxOverlapForWindow(
+          liveSpa.id,
+          bookingDate,
+          slotMin,
+          slotMin + totalBlockedMinutes
+        );
+        if (liveCap.autoCloseFullSlots && activeCount >= liveCap.capacity) {
+          return {
+            status: 409,
+            body: {
+              code: 'SLOT_FULL',
+              message: `Khung giờ ${bookingTime} ngày ${bookingDate} đã đạt ngưỡng sức chứa tối đa (${activeCount}/${liveCap.capacity}).`,
+            },
+          };
+        }
+
+        let maxSpaSeq = 0;
+        for (const existing of state.bookings.values()) {
+          const seq = Number(existing.spaSequence) || 0;
+          if (seq > maxSpaSeq) maxSpaSeq = seq;
+        }
+        const spaSequence = maxSpaSeq + 1;
+        const bookingCode = `WLK-${String(spaSequence).padStart(4, '0')}`;
+        const bookingId = 'WK-' + crypto.randomInt(100000, 999999);
+        const nowIso = new Date().toISOString();
+        const chosenGrm = preferredGroomerId
+          ? (state.spaGroomerProfiles || []).find((g) => g.id === preferredGroomerId)
+          : null;
+
+        const walkInBooking = {
+          id: bookingId,
+          bookingCode,
+          spaSequence,
+          bookingSource, // 'WALK_IN' | 'PHONE' — strictly 0% platform commission!
+          preferredGroomerId: chosenGrm ? chosenGrm.id : null,
+          preferredGroomerName: chosenGrm ? chosenGrm.fullName : null,
+          userId: 'walk-in-guest',
+          customerEmail: 'walkin@petosory.vn',
+          spaId: liveSpa.id,
+          spaName: liveSpa.name,
+          spaCategory: liveSpa.category || 'spa',
+          spaAddress: liveSpa.address,
+          spaPhone: liveSpa.phone || '1900 6868',
+          serviceName,
+          listedPrice: price,
+          price,
+          discountAmount: 0,
+          paymentMethod: 'AT_COUNTER_WALKIN',
+          paymentStatus: 'PAID',
+          settlementStatus: 'WALK_IN_EXEMPT', // 0% platform commission!
+          finance: {
+            listedPrice: price,
+            commissionRate: 0,
+            platformCommission: 0,
+            partnerPayout: price,
+            tierId: 'walk_in_0pct',
+          },
+          estimatedDurationMinutes: durationMinutes,
+          bufferMinutes,
+          totalBlockedMinutes,
+          petIds: [],
+          pets: [{ id: null, name: petName, type: petType, weightKg: Number(body.petWeightKg) || 5 }],
+          petName,
+          petType,
+          bookingDate,
+          bookingTime,
+          contactName,
+          contactPhone,
+          note: sanitizeText(body.note || (bookingSource === 'PHONE' ? 'Đặt qua điện thoại ngoài sàn' : 'Khách vãng lai đến trực tiếp'), 300),
+          status: 'CONFIRMED',
+          visitStatus: 'NOT_ARRIVED',
+          createdAt: nowIso,
+          history: [
+            {
+              action: 'WALK_IN_SYNCED',
+              at: nowIso,
+              summary: `Đồng bộ lịch ${bookingSource === 'PHONE' ? 'điện thoại' : 'khách vãng lai'} (0% hoa hồng sàn) — tự động khóa slot ${bookingTime}`,
+            },
+          ],
+        };
+
+        state.bookings.set(bookingId, walkInBooking);
+        if (chosenGrm) {
+          const asgn = {
+            bookingId,
+            spaAccountId: chosenGrm.spaAccountId || 'spa-acct-1',
+            assignedGroomerId: chosenGrm.subAccountId || chosenGrm.id,
+            assignedGroomerName: chosenGrm.fullName,
+            groomerProfileId: chosenGrm.id,
+            groomingStage: 'WAITING',
+            progressNote: 'Đồng bộ từ lịch khách vãng lai',
+            updatedBy: actor.actorName,
+            updatedAt: formatNowVi(),
+          };
+          state.spaBookingAssignments.set(bookingId, asgn);
+          await persistSpaBookingAssignmentToSupabase(asgn);
+        }
+
+        await recordSpaAuditLog({
+          actor,
+          action: 'SYNC_WALKIN_BOOKING',
+          targetId: bookingId,
+          detail: `Đồng bộ lịch ${bookingSource} (${contactName} • bé ${petName}) lúc ${bookingTime} ${bookingDate} (${totalBlockedMinutes}p) — 0% hoa hồng sàn`,
+        });
+
+        return { status: 201, body: { booking: walkInBooking } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // POST /api/spa-scheduling/bookings/:id/propose-change — Spa proposes Reschedule OR Groomer Swap (e.g. sudden leave) for Customer confirmation!
+    const proposeMatch = pathname.match(/^\/api\/spa-scheduling\/bookings\/([^/]+)\/propose-change$/);
+    if (req.method === 'POST' && proposeMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (!isSpaOwnerOrAdmin(auth.user)) {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Chủ Spa / Lễ tân mới được gửi đề xuất đổi giờ hoặc đổi thợ.' });
+      }
+      const actor = extractSpaActor(req, auth.user);
+      const bookingId = decodeURIComponent(proposeMatch[1]);
+      const body = await readBody(req);
+      const changeType = body.changeType === 'GROOMER_SWAP' ? 'GROOMER_SWAP' : 'RESCHEDULE_TIME';
+      const reason = sanitizeText(
+        body.reason || (changeType === 'GROOMER_SWAP' ? 'Thợ phụ trách nghỉ đột xuất — đề xuất đổi sang thợ tương đương' : 'Đề xuất điều chỉnh khung giờ thuận tiện hơn'),
+        300
+      );
+
+      const txRes = await withTransactionLock(async () => {
+        const booking = state.bookings.get(bookingId);
+        if (!booking) return { status: 404, body: { code: 'BOOKING_NOT_FOUND', message: 'Không tìm thấy lịch hẹn.' } };
+
+        const proposedGrm =
+          changeType === 'GROOMER_SWAP' && body.proposedGroomerId
+            ? (state.spaGroomerProfiles || []).find((g) => g.id === body.proposedGroomerId)
+            : null;
+
+        const apptTs = new Date(`${booking.bookingDate}T${booking.bookingTime || '09:00'}:00`).getTime();
+        const isLastMinute = !Number.isNaN(apptTs) && apptTs - Date.now() < 24 * 3600 * 1000;
+
+        const proposal = {
+          id: `prop-${Date.now().toString(36)}-${crypto.randomInt(10, 99)}`,
+          bookingId: booking.id,
+          spaAccountId: 'spa-acct-1',
+          changeType,
+          proposedDate: changeType === 'RESCHEDULE_TIME' ? sanitizeText(body.proposedDate || booking.bookingDate, 20) : booking.bookingDate,
+          proposedTime: changeType === 'RESCHEDULE_TIME' ? sanitizeText(body.proposedTime || '', 10) : booking.bookingTime,
+          proposedGroomerId: proposedGrm ? proposedGrm.id : null,
+          proposedGroomerName: proposedGrm ? proposedGrm.fullName : sanitizeText(body.proposedGroomerName || '', 80),
+          reason,
+          status: 'PENDING_CUSTOMER',
+          isLastMinute,
+          createdBy: actor.actorName,
+          createdAt: formatNowVi(),
+          respondedAt: null,
+        };
+
+        booking.pendingProposal = proposal;
+        state.spaBookingProposals = [proposal, ...(state.spaBookingProposals || [])];
+        await persistSpaProposalToSupabase(proposal);
+
+        if (isLastMinute && state.spaSchedulingConfig) {
+          state.spaSchedulingConfig.lateRescheduleCount =
+            (Number(state.spaSchedulingConfig.lateRescheduleCount) || 0) + 1;
+          state.spaSchedulingConfig.operationalScore = computeSpaOperationalScore(state.spaSchedulingConfig);
+          await persistSpaSchedulingConfigToSupabase(state.spaSchedulingConfig);
+        }
+
+        await recordSpaAuditLog({
+          actor,
+          action: changeType === 'GROOMER_SWAP' ? 'PROPOSE_GROOMER_SWAP' : 'PROPOSE_RESCHEDULE',
+          targetId: booking.id,
+          detail:
+            changeType === 'GROOMER_SWAP'
+              ? `Đề xuất đổi thợ sang ${proposal.proposedGroomerName} cho lịch #${booking.id} (${reason})`
+              : `Đề xuất dời lịch #${booking.id} sang ${proposal.proposedTime} ${proposal.proposedDate} (${reason})`,
+        });
+
+        return { status: 200, body: { proposal, booking } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // POST /api/spa-scheduling/bookings/:id/respond-proposal — Customer accepts or rejects Spa's reschedule/groomer-swap proposal!
+    const respondPropMatch = pathname.match(/^\/api\/spa-scheduling\/bookings\/([^/]+)\/respond-proposal$/);
+    if (req.method === 'POST' && respondPropMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      const bookingId = decodeURIComponent(respondPropMatch[1]);
+      const body = await readBody(req);
+      const accept = Boolean(body.accept);
+
+      const txRes = await withTransactionLock(async () => {
+        const booking = state.bookings.get(bookingId);
+        if (!booking || !booking.pendingProposal) {
+          return { status: 404, body: { code: 'PROPOSAL_NOT_FOUND', message: 'Không có đề xuất thay đổi nào đang chờ xác nhận.' } };
+        }
+        const prop = booking.pendingProposal;
+        prop.status = accept ? 'ACCEPTED' : 'REJECTED';
+        prop.respondedAt = formatNowVi();
+        await persistSpaProposalToSupabase(prop);
+
+        if (accept) {
+          if (prop.changeType === 'RESCHEDULE_TIME' && prop.proposedDate && prop.proposedTime) {
+            booking.bookingDate = prop.proposedDate;
+            booking.bookingTime = prop.proposedTime;
+          }
+          if (prop.changeType === 'GROOMER_SWAP' && prop.proposedGroomerId) {
+            booking.preferredGroomerId = prop.proposedGroomerId;
+            booking.preferredGroomerName = prop.proposedGroomerName;
+            const grm = (state.spaGroomerProfiles || []).find((g) => g.id === prop.proposedGroomerId);
+            const prevAsgn = state.spaBookingAssignments.get(booking.id) || { bookingId: booking.id, spaAccountId: 'spa-acct-1', groomingStage: 'WAITING' };
+            prevAsgn.assignedGroomerId = grm?.subAccountId || prop.proposedGroomerId;
+            prevAsgn.assignedGroomerName = prop.proposedGroomerName;
+            prevAsgn.groomerProfileId = prop.proposedGroomerId;
+            prevAsgn.updatedBy = auth.user.fullName || 'Khách hàng xác nhận';
+            prevAsgn.updatedAt = formatNowVi();
+            state.spaBookingAssignments.set(booking.id, prevAsgn);
+            await persistSpaBookingAssignmentToSupabase(prevAsgn);
+          }
+          booking.status = 'CONFIRMED';
+          booking.visitStatus = booking.visitStatus || 'NOT_ARRIVED';
+          booking.history = Array.isArray(booking.history) ? booking.history : [];
+          booking.history.push({
+            action: 'CUSTOMER_ACCEPTED_PROPOSAL',
+            at: new Date().toISOString(),
+            summary:
+              prop.changeType === 'GROOMER_SWAP'
+                ? `Khách hàng xác nhận đồng ý đổi sang thợ ${prop.proposedGroomerName}`
+                : `Khách hàng xác nhận đồng ý dời sang ${prop.proposedTime} ngày ${prop.proposedDate}`,
+          });
+        } else {
+          // Customer declines Spa's change -> Free cancellation + 100% deposit refund!
+          booking.status = 'CANCELLED';
+          booking.cancelledBy = 'SPA_PROPOSAL_DECLINED';
+          booking.cancelReason = `Khách không đồng ý đề xuất thay đổi của Spa (${prop.reason}) — Hoàn 100% cọc`;
+          booking.depositRefunded = true;
+          booking.refundAmount = Number(booking.depositAmount || booking.onlinePayableAmount || 0);
+          booking.history = Array.isArray(booking.history) ? booking.history : [];
+          booking.history.push({
+            action: 'CUSTOMER_DECLINED_PROPOSAL',
+            at: new Date().toISOString(),
+            summary: `Khách từ chối đề xuất thay đổi — Hủy miễn phí & hoàn 100% cọc`,
+          });
+        }
+        booking.pendingProposal = null;
+        return { status: 200, body: { booking, proposal: prop } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // POST /api/spa-scheduling/complaints — Customer reports groomer mistreatment / causing pain to pet
+    if (req.method === 'POST' && pathname === '/api/spa-scheduling/complaints') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      const body = await readBody(req);
+      const groomerId = sanitizeText(body.groomerId || '', 60);
+      const description = sanitizeText(body.description || '', 500);
+      if (!groomerId || description.length < 5) {
+        return sendJson(res, 400, { code: 'VALIDATION_ERROR', message: 'Vui lòng chọn nhân viên và mô tả sự việc tối thiểu 5 ký tự.' });
+      }
+      const created = await withTransactionLock(async () => {
+        const grm = (state.spaGroomerProfiles || []).find((g) => g.id === groomerId);
+        const complaint = {
+          id: `gcmp-${Date.now().toString(36)}-${crypto.randomInt(10, 99)}`,
+          spaAccountId: grm?.spaAccountId || 'spa-acct-1',
+          groomerId,
+          groomerName: grm?.fullName || sanitizeText(body.groomerName || groomerId, 80),
+          bookingId: sanitizeText(body.bookingId || '', 60) || null,
+          customerName: auth.user.fullName || 'Khách hàng',
+          customerEmail: auth.user.email || '',
+          severity: ['MEDIUM', 'HIGH', 'CRITICAL'].includes(body.severity) ? body.severity : 'HIGH',
+          category: ['ROUGH_HANDLING', 'PET_INJURY', 'BAD_ATTITUDE'].includes(body.category)
+            ? body.category
+            : 'ROUGH_HANDLING',
+          description,
+          status: 'OPEN',
+          adminActionNote: null,
+          reviewedBy: null,
+          createdAt: formatNowVi(),
+        };
+        state.spaGroomerComplaints = [complaint, ...(state.spaGroomerComplaints || [])];
+        if (grm) {
+          grm.complaintCount = (state.spaGroomerComplaints || []).filter(
+            (c) => c.groomerId === grm.id && c.status !== 'DISMISSED'
+          ).length;
+          await persistSpaGroomerToSupabase(grm);
+        }
+        await persistSpaComplaintToSupabase(complaint);
+        return complaint;
+      });
+      return sendJson(res, 201, { complaint: created });
+    }
+
+    // POST /api/admin/spa-scheduling/complaints/:id/action — Admin warns, suspends groomer, or dismisses complaint
+    const adminCmpMatch = pathname.match(/^\/api\/admin\/spa-scheduling\/complaints\/([^/]+)\/action$/);
+    if (req.method === 'POST' && adminCmpMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Admin mới được xử lý khiếu nại hành vi nhân viên Spa.' });
+      }
+      const cmpId = decodeURIComponent(adminCmpMatch[1]);
+      const body = await readBody(req);
+      const action = String(body.action || '').toUpperCase(); // 'WARN' | 'SUSPEND_GROOMER' | 'DISMISS'
+      if (!['WARN', 'SUSPEND_GROOMER', 'DISMISS'].includes(action)) {
+        return sendJson(res, 400, { code: 'VALIDATION_ERROR', message: 'Hành động xử lý không hợp lệ.' });
+      }
+      const note = sanitizeText(body.adminActionNote || '', 300);
+
+      const txRes = await withTransactionLock(async () => {
+        const cmp = (state.spaGroomerComplaints || []).find((c) => c.id === cmpId);
+        if (!cmp) return { status: 404, body: { code: 'NOT_FOUND', message: 'Không tìm thấy đơn khiếu nại.' } };
+        cmp.status = action === 'SUSPEND_GROOMER' ? 'SUSPENDED' : action === 'WARN' ? 'WARNED' : 'DISMISSED';
+        cmp.adminActionNote = note || (action === 'SUSPEND_GROOMER' ? 'Đình chỉ quyền nhận lịch trên sàn để bảo vệ an toàn thú cưng' : 'Đã gửi cảnh cáo đến Chủ Spa');
+        cmp.reviewedBy = auth.user.fullName || 'Quản trị viên Petosory';
+        await persistSpaComplaintToSupabase(cmp);
+
+        const grm = (state.spaGroomerProfiles || []).find((g) => g.id === cmp.groomerId);
+        if (grm) {
+          if (action === 'SUSPEND_GROOMER') {
+            grm.status = 'SUSPENDED';
+            grm.adminWarningNote = cmp.adminActionNote;
+          } else if (action === 'WARN' && grm.status !== 'SUSPENDED') {
+            grm.status = 'WARNED';
+            grm.adminWarningNote = cmp.adminActionNote;
+          }
+          await persistSpaGroomerToSupabase(grm);
+        }
+
+        await recordSpaAuditLog({
+          actor: extractSpaActor(req, auth.user),
+          action: `ADMIN_COMPLAINT_${action}`,
+          targetId: cmp.groomerId,
+          detail: `Xử lý khiếu nại #${cmp.id} về thợ ${cmp.groomerName}: ${action} — ${cmp.adminActionNote}`,
+        });
+        return { status: 200, body: { complaint: cmp, groomer: grm } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // POST /api/admin/spa-scheduling/enforce-sla — Auto-cancel overdue PENDING bookings, refund 100% deposit & record Spa SLA breach!
+    if (req.method === 'POST' && pathname === '/api/admin/spa-scheduling/enforce-sla') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Admin mới được chạy quét SLA phản hồi lịch hẹn.' });
+      }
+      const body = await readBody(req);
+      const simulateId = body.simulateOverdueBookingId ? String(body.simulateOverdueBookingId) : null;
+
+      const result = await withTransactionLock(async () => {
+        const cfg = state.spaSchedulingConfig || structuredClone(SEED_SCHEDULING_CONFIG);
+        const slaMs = (Number(cfg.responseSlaHours) || 2) * 3600 * 1000;
+        const nowMs = Date.now();
+        const breachedBookings = [];
+
+        for (const b of state.bookings.values()) {
+          if (b.status !== 'PENDING') continue;
+          const createdMs = new Date(b.createdAt).getTime();
+          const deadlineMs = b.responseSlaDeadline ? new Date(b.responseSlaDeadline).getTime() : createdMs + slaMs;
+          const isOverdue = nowMs > deadlineMs || (simulateId && b.id === simulateId);
+          if (!isOverdue) continue;
+
+          const refundAmount = Number(b.depositAmount || b.onlinePayableAmount || b.price || 0);
+          b.status = 'CANCELLED';
+          b.slaBreached = true;
+          b.cancelledBy = 'SYSTEM_SLA_BREACH';
+          b.cancelReason = `Spa quá hạn SLA phản hồi (${cfg.responseSlaHours} giờ) — Hệ thống tự hủy & hoàn 100% cọc (${refundAmount.toLocaleString('vi-VN')}₫)`;
+          b.depositRefunded = true;
+          b.refundAmount = refundAmount;
+          b.settlementStatus = 'REFUNDED_SLA_BREACH';
+          b.cancelledAt = new Date().toISOString();
+          b.history = Array.isArray(b.history) ? b.history : [];
+          b.history.push({
+            action: 'SLA_BREACH_AUTO_CANCEL_REFUND',
+            at: b.cancelledAt,
+            summary: b.cancelReason,
+          });
+          breachedBookings.push({
+            id: b.id,
+            bookingCode: b.bookingCode,
+            contactName: b.contactName,
+            refundAmount,
+          });
+        }
+
+        if (breachedBookings.length > 0) {
+          cfg.slaBreachCount = (Number(cfg.slaBreachCount) || 0) + breachedBookings.length;
+          cfg.operationalScore = computeSpaOperationalScore(cfg);
+          state.spaSchedulingConfig = cfg;
+          await persistSpaSchedulingConfigToSupabase(cfg);
+          await recordSpaAuditLog({
+            actor: extractSpaActor(req, auth.user),
+            action: 'SYSTEM_SLA_ENFORCE',
+            targetId: breachedBookings.map((x) => x.id).join(','),
+            detail: `Tự hủy ${breachedBookings.length} lịch quá hạn SLA (${cfg.responseSlaHours}h), hoàn 100% cọc & cập nhật điểm vận hành Spa còn ${cfg.operationalScore}/100`,
+          });
+        }
+
+        return { breachedBookings, config: cfg };
+      });
+      return sendJson(res, 200, result);
+    }
+
+    // ==================== SPA SECTION 4: DIGITAL CHECK-IN & IMMUTABLE WAIVER, ON-SITE UPSELL PRICE LOCK, LIVE STATUS & PET DIARY / CAMERA ====================
+
+    // GET /api/spa-ops/state — Scoped by caller role (strictly filters camera & sensitive records for non-owner customers!)
+    if (req.method === 'GET' && pathname === '/api/spa-ops/state') {
+      const auth = authenticateRequest(req);
+      const user = auth.ok ? auth.user : null;
+      const isPrivileged = user && (user.role === 'admin' || user.role === 'spa_owner');
+
+      const allCheckins = Array.from(state.spaDigitalCheckins.values());
+      const allAdjustments = state.spaOnsiteAdjustments || [];
+      const allDiary = state.spaPetDiaryLogs || [];
+      const allCameras = Array.from(state.spaBoardingCameras.values());
+      const allPetTaxi = Array.from(state.spaPetTaxiTrips.values());
+      const allCheckouts = Array.from(state.spaCheckoutHandovers.values());
+      const cfg = state.spaCareOpsConfig || SEED_CARE_OPS_CONFIG;
+
+      const ownedFilter = (item) => {
+        if (isPrivileged) return true;
+        if (!user) return false;
+        const b = state.bookings.get(item.bookingId);
+        return (
+          String(item.customerUserId) === String(user.id) ||
+          (b && (String(b.userId) === String(user.id) || b.customerEmail === user.email))
+        );
+      };
+
+      // Compute daily boarding Pet Diary compliance against Admin's minDailyDiaryUpdates!
+      const todayIso = getTodayIso();
+      const boardingCompliance = [];
+      for (const b of state.bookings.values()) {
+        if (b.status === 'CANCELLED') continue;
+        const isBoarding =
+          /lưu trú|khách sạn|hotel|boarding/i.test(String(b.serviceName || '')) ||
+          state.spaBoardingCameras.has(b.id) ||
+          allDiary.some((d) => d.bookingId === b.id);
+        if (!isBoarding) continue;
+        const todayCount = allDiary.filter((d) => d.bookingId === b.id && d.logDate === todayIso).length;
+        const totalCount = allDiary.filter((d) => d.bookingId === b.id).length;
+        const minReq = Number(cfg.minDailyDiaryUpdates) || 2;
+        boardingCompliance.push({
+          bookingId: b.id,
+          bookingCode: b.bookingCode,
+          petName: b.petName,
+          contactName: b.contactName,
+          visitStatus: b.visitStatus || 'NOT_ARRIVED',
+          todayDiaryCount: todayCount,
+          totalDiaryCount: totalCount,
+          minRequiredPerDay: minReq,
+          compliantToday: todayCount >= minReq,
+          hasCamera: state.spaBoardingCameras.has(b.id),
+        });
+      }
+
+      return sendJson(res, 200, {
+        checkins: allCheckins.filter(ownedFilter),
+        adjustments: allAdjustments.filter(ownedFilter),
+        diaryLogs: allDiary.filter(ownedFilter),
+        cameras: allCameras.filter(ownedFilter).map((cam) => {
+          const b = state.bookings.get(cam.bookingId);
+          const isStayActive = b && b.status === 'CONFIRMED' && b.visitStatus !== 'RETURNED';
+          return {
+            ...cam,
+            stayActive: Boolean(isStayActive),
+            canCustomerWatch: Boolean(isStayActive && cam.isLive && !cam.adminRevoked),
+          };
+        }),
+        petTaxiTrips: allPetTaxi.filter(ownedFilter),
+        checkouts: allCheckouts.filter(ownedFilter),
+        config: cfg,
+        boardingCompliance: isPrivileged ? boardingCompliance : [],
+      });
+    }
+
+    // POST /api/spa-ops/bookings/:id/checkin — Spa creates Digital Check-in health screening & e-Waiver (blocks edits once signed/immutable!)
+    const checkinCreateMatch = pathname.match(/^\/api\/spa-ops\/bookings\/([^/]+)\/checkin$/);
+    if (req.method === 'POST' && checkinCreateMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (!isSpaOwnerOrAdmin(auth.user)) {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ nhân sự Spa hoặc Admin mới được lập biên bản tiếp nhận.' });
+      }
+      const actor = extractSpaActor(req, auth.user);
+      const bookingId = decodeURIComponent(checkinCreateMatch[1]);
+      const body = await readBody(req);
+
+      const txRes = await withTransactionLock(async () => {
+        const booking = state.bookings.get(bookingId);
+        if (!booking) return { status: 404, body: { code: 'BOOKING_NOT_FOUND', message: 'Không tìm thấy lịch hẹn.' } };
+
+        const existing = state.spaDigitalCheckins.get(bookingId);
+        if (existing && existing.isImmutable) {
+          return {
+            status: 403,
+            body: {
+              code: 'IMMUTABLE_EVIDENCE_LOCKED',
+              message: `Biên bản tiếp nhận #${existing.id} đã được khách hàng ký điện tử và khóa lưu trữ bất biến trên Petosory (SHA-256: ${existing.evidenceHash.slice(0, 12)}...) — nghiêm cấm chỉnh sửa!`,
+            },
+          };
+        }
+
+        const skinCondition = sanitizeText(body.skinCondition || 'NORMAL', 40);
+        const coatCondition = sanitizeText(body.coatCondition || 'NORMAL', 40);
+        const parasiteStatus = sanitizeText(body.parasiteStatus || 'NONE', 40);
+        const preExistingConditions = Array.isArray(body.preExistingConditions)
+          ? body.preExistingConditions.map((x) => sanitizeText(x, 120)).filter(Boolean)
+          : [];
+        const evidenceMedia = Array.isArray(body.evidenceMedia)
+          ? body.evidenceMedia
+              .filter((m) => m && m.url)
+              .slice(0, 6)
+              .map((m) => ({
+                url: sanitizeText(m.url, 500),
+                mediaType: m.mediaType === 'video' ? 'video' : 'image',
+                caption: sanitizeText(m.caption || 'Ảnh hiện trạng tiếp nhận thú cưng', 140),
+              }))
+          : [];
+
+        const waiverClauses = buildWaiverClauses({
+          petName: booking.petName,
+          skinCondition,
+          coatCondition,
+          parasiteStatus,
+          preExistingConditions,
+        });
+
+        const rec = {
+          id: existing?.id || `chk-${Date.now().toString(36)}-${crypto.randomInt(10, 99)}`,
+          bookingId,
+          spaAccountId: 'spa-acct-1',
+          customerUserId: String(booking.userId || ''),
+          petName: booking.petName,
+          actualWeightKg: body.actualWeightKg ? Number(body.actualWeightKg) : null,
+          skinCondition,
+          coatCondition,
+          parasiteStatus,
+          vaccinationVerified: body.vaccinationVerified !== false,
+          vaccinationNote: sanitizeText(body.vaccinationNote || 'Đã kiểm tra sổ tiêm phòng hợp lệ', 200),
+          preExistingConditions,
+          healthNotes: sanitizeText(body.healthNotes || '', 400),
+          evidenceMedia,
+          waiverClauses,
+          status: 'PENDING_SIGNATURE',
+          customerSignatureName: null,
+          customerSignedAt: null,
+          isImmutable: false,
+          createdBy: actor.actorName,
+          createdAt: formatNowVi(),
+        };
+        rec.evidenceHash = computeCheckinIntegrityHash(rec);
+
+        state.spaDigitalCheckins.set(bookingId, rec);
+        await persistSpaCheckinToSupabase(rec);
+        await recordSpaAuditLog({
+          actor,
+          action: 'CREATE_DIGITAL_CHECKIN',
+          targetId: bookingId,
+          detail: `Lập biên bản sàng lọc & miễn trừ điện tử cho bé ${booking.petName} (${evidenceMedia.length} ảnh/video, hash ${rec.evidenceHash.slice(0, 10)}...)`,
+        });
+        return { status: 201, body: { checkin: rec } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // POST /api/spa-ops/bookings/:id/checkin/sign — Customer signs e-Waiver -> locks record IMMUTABLY with SHA-256 hash!
+    const checkinSignMatch = pathname.match(/^\/api\/spa-ops\/bookings\/([^/]+)\/checkin\/sign$/);
+    if (req.method === 'POST' && checkinSignMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      const bookingId = decodeURIComponent(checkinSignMatch[1]);
+      const body = await readBody(req);
+      const signatureName = sanitizeText(body.signatureName || auth.user.fullName || '', 100);
+      if (signatureName.length < 2) {
+        return sendJson(res, 400, { code: 'VALIDATION_ERROR', message: 'Vui lòng nhập họ tên chữ ký điện tử.' });
+      }
+
+      const txRes = await withTransactionLock(async () => {
+        const booking = state.bookings.get(bookingId);
+        const rec = state.spaDigitalCheckins.get(bookingId);
+        if (!booking || !rec) {
+          return { status: 404, body: { code: 'CHECKIN_NOT_FOUND', message: 'Không tìm thấy biên bản tiếp nhận để ký.' } };
+        }
+        // Strict ownership check: ONLY the pet owner customer can sign!
+        if (String(booking.userId) !== String(auth.user.id) && booking.customerEmail !== auth.user.email) {
+          return {
+            status: 403,
+            body: { code: 'FORBIDDEN_NOT_BOOKING_OWNER', message: 'Chỉ đúng chủ nuôi đặt lịch mới được ký xác nhận biên bản tiếp nhận.' },
+          };
+        }
+        if (rec.isImmutable) {
+          return { status: 200, body: { checkin: rec, booking } };
+        }
+
+        rec.customerSignatureName = signatureName;
+        rec.customerSignedAt = formatNowVi();
+        rec.status = 'SIGNED_IMMUTABLE';
+        rec.isImmutable = true;
+        rec.evidenceHash = computeCheckinIntegrityHash(rec);
+        await persistSpaCheckinToSupabase(rec);
+
+        if (booking.status === 'CONFIRMED' && (!booking.visitStatus || booking.visitStatus === 'NOT_ARRIVED')) {
+          booking.visitStatus = 'IN_PROGRESS';
+        }
+        booking.history = Array.isArray(booking.history) ? booking.history : [];
+        booking.history.push({
+          action: 'DIGITAL_CHECKIN_SIGNED',
+          at: new Date().toISOString(),
+          summary: `Khách hàng "${signatureName}" đã ký miễn trừ điện tử (Lưu trữ bất biến SHA-256: ${rec.evidenceHash.slice(0, 12)}...)`,
+        });
+
+        await recordSpaAuditLog({
+          actor: { actorType: 'CUSTOMER', subAccountId: null, actorName: signatureName, staffRole: 'CUSTOMER' },
+          action: 'SIGN_IMMUTABLE_WAIVER',
+          targetId: bookingId,
+          detail: `Khách hàng ký biên bản tiếp nhận #${rec.id} — khóa bất biến SHA-256: ${rec.evidenceHash.slice(0, 16)}...`,
+        });
+
+        return { status: 200, body: { checkin: rec, booking } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // PATCH /api/spa-ops/bookings/:id/direct-price — Admin Price Lock Guard! Strictly forbids Spa from modifying booking total without customer e-sign!
+    const directPriceMatch = pathname.match(/^\/api\/spa-ops\/bookings\/([^/]+)\/direct-price$/);
+    if (req.method === 'PATCH' && directPriceMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      return sendJson(res, 403, {
+        code: 'PRICE_LOCKED_NEEDS_CUSTOMER_SIGN',
+        message: 'Admin đã khóa quyền tự sửa tổng tiền từ phía Spa! Vui lòng tạo Phiếu điều chỉnh phụ phí tại chỗ kèm ảnh minh họa và chờ Khách hàng bấm Đồng ý điện tử.',
+      });
+    }
+
+    // POST /api/spa-ops/bookings/:id/adjustments — Spa proposes On-site Adjustment / Upsell with proof photo (total price stays locked until Customer agrees!)
+    const adjCreateMatch = pathname.match(/^\/api\/spa-ops\/bookings\/([^/]+)\/adjustments$/);
+    if (req.method === 'POST' && adjCreateMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (!isSpaOwnerOrAdmin(auth.user)) {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ nhân sự Spa mới được lập phiếu đề xuất phụ phí tại chỗ.' });
+      }
+      const actor = extractSpaActor(req, auth.user);
+      const bookingId = decodeURIComponent(adjCreateMatch[1]);
+      const body = await readBody(req);
+      const deltaAmount = Math.round(Number(body.deltaAmount) || 0);
+      if (deltaAmount <= 0) {
+        return sendJson(res, 400, { code: 'VALIDATION_ERROR', message: 'Số tiền chênh lệch phát sinh phải lớn hơn 0₫.' });
+      }
+      const title = sanitizeText(body.title || 'Phụ phí phát sinh tại chỗ', 140);
+
+      const txRes = await withTransactionLock(async () => {
+        const booking = state.bookings.get(bookingId);
+        if (!booking) return { status: 404, body: { code: 'BOOKING_NOT_FOUND', message: 'Không tìm thấy lịch hẹn.' } };
+
+        const originalPrice = Number(booking.listedPrice ?? booking.price) || 0;
+        const adj = {
+          id: `adj-${Date.now().toString(36)}-${crypto.randomInt(10, 99)}`,
+          bookingId,
+          spaAccountId: 'spa-acct-1',
+          customerUserId: String(booking.userId || ''),
+          reasonType: sanitizeText(body.reasonType || 'HEAVY_MATTING', 40),
+          title,
+          description: sanitizeText(body.description || '', 400),
+          proofImageUrl: sanitizeText(body.proofImageUrl || '', 500),
+          originalPrice,
+          deltaAmount,
+          proposedTotalPrice: originalPrice + deltaAmount,
+          status: 'PENDING_CUSTOMER',
+          customerRespondedAt: null,
+          customerNote: null,
+          createdBy: actor.actorName,
+          createdAt: formatNowVi(),
+        };
+
+        state.spaOnsiteAdjustments = [adj, ...(state.spaOnsiteAdjustments || [])];
+        await persistSpaAdjustmentToSupabase(adj);
+        await recordSpaAuditLog({
+          actor,
+          action: 'CREATE_ONSITE_ADJUSTMENT',
+          targetId: adj.id,
+          detail: `Lập phiếu đề xuất phụ phí +${deltaAmount.toLocaleString('vi-VN')}₫ cho lịch #${bookingId} ("${title}") — tổng tiền vẫn khóa chờ khách đồng ý`,
+        });
+        return { status: 201, body: { adjustment: adj } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // POST /api/spa-ops/adjustments/:adjId/respond — Strictly Customer-only electronic approval/rejection of On-site Adjustment!
+    const adjRespondMatch = pathname.match(/^\/api\/spa-ops\/adjustments\/([^/]+)\/respond$/);
+    if (req.method === 'POST' && adjRespondMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      const adjId = decodeURIComponent(adjRespondMatch[1]);
+      const body = await readBody(req);
+      const decision = String(body.decision || '').toUpperCase(); // 'ACCEPT' | 'REJECT_KEEP_BASE' | 'REJECT_CANCELLED'
+      if (!['ACCEPT', 'REJECT_KEEP_BASE', 'REJECT_CANCELLED'].includes(decision)) {
+        return sendJson(res, 400, { code: 'VALIDATION_ERROR', message: 'Quyết định không hợp lệ.' });
+      }
+
+      const txRes = await withTransactionLock(async () => {
+        const adj = (state.spaOnsiteAdjustments || []).find((a) => a.id === adjId);
+        if (!adj) return { status: 404, body: { code: 'NOT_FOUND', message: 'Không tìm thấy phiếu điều chỉnh giá.' } };
+        const booking = state.bookings.get(adj.bookingId);
+        if (!booking) return { status: 404, body: { code: 'BOOKING_NOT_FOUND', message: 'Không tìm thấy lịch hẹn.' } };
+
+        // Strict customer-only boundary: Spa Owner CANNOT self-approve an upsell!
+        if (String(booking.userId) !== String(auth.user.id) && booking.customerEmail !== auth.user.email) {
+          return {
+            status: 403,
+            body: { code: 'FORBIDDEN_CUSTOMER_ONLY', message: 'Chỉ khách hàng đặt lịch mới có quyền xác nhận đồng ý hoặc từ chối phiếu phụ phí phát sinh.' },
+          };
+        }
+        if (adj.status !== 'PENDING_CUSTOMER') {
+          return { status: 409, body: { code: 'ALREADY_RESPONDED', message: 'Phiếu điều chỉnh này đã được phản hồi.' } };
+        }
+
+        adj.status = decision === 'ACCEPT' ? 'ACCEPTED' : decision;
+        adj.customerRespondedAt = formatNowVi();
+        adj.customerNote = sanitizeText(body.customerNote || '', 240);
+        await persistSpaAdjustmentToSupabase(adj);
+
+        booking.history = Array.isArray(booking.history) ? booking.history : [];
+        if (decision === 'ACCEPT') {
+          booking.listedPrice = (Number(booking.listedPrice ?? booking.price) || 0) + adj.deltaAmount;
+          booking.price = (Number(booking.price) || 0) + adj.deltaAmount;
+          if (booking.paymentMethod === 'DEPOSIT_VIETQR') {
+            booking.payAtCounterAmount = (Number(booking.payAtCounterAmount) || 0) + adj.deltaAmount;
+          }
+          booking.approvedAdjustmentsTotal = (Number(booking.approvedAdjustmentsTotal) || 0) + adj.deltaAmount;
+          booking.history.push({
+            action: 'ONSITE_ADJUSTMENT_ACCEPTED',
+            at: new Date().toISOString(),
+            summary: `Khách hàng đã ký đồng ý phụ phí tại chỗ "${adj.title}" (+${adj.deltaAmount.toLocaleString('vi-VN')}₫) → Tổng mới: ${booking.price.toLocaleString('vi-VN')}₫`,
+          });
+        } else if (decision === 'REJECT_KEEP_BASE') {
+          booking.history.push({
+            action: 'ONSITE_ADJUSTMENT_REJECTED_BASE',
+            at: new Date().toISOString(),
+            summary: `Khách từ chối phụ phí "${adj.title}" — giữ nguyên gói cơ bản & tổng tiền ban đầu`,
+          });
+        } else {
+          booking.status = 'CANCELLED';
+          booking.cancelledBy = 'ONSITE_AGREEMENT_CANCEL';
+          booking.cancelReason = `Hủy lịch theo thỏa thuận tại tiệm sau khi từ chối phụ phí "${adj.title}"`;
+          booking.depositRefunded = true;
+          booking.refundAmount = Number(booking.depositAmount || booking.onlinePayableAmount || 0);
+          booking.history.push({
+            action: 'ONSITE_ADJUSTMENT_CANCELLED',
+            at: new Date().toISOString(),
+            summary: booking.cancelReason,
+          });
+        }
+
+        await recordSpaAuditLog({
+          actor: { actorType: 'CUSTOMER', subAccountId: null, actorName: auth.user.fullName || 'Khách hàng', staffRole: 'CUSTOMER' },
+          action: `CUSTOMER_ADJ_${decision}`,
+          targetId: adj.id,
+          detail: `Khách phản hồi phiếu phụ phí #${adj.id} (${adj.title}): ${decision}`,
+        });
+
+        return { status: 200, body: { adjustment: adj, booking } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // POST /api/spa-ops/bookings/:id/diary — Spa posts Boarding Pet Diary update (meal, intake, hygiene, walk, photo/video)
+    const diaryCreateMatch = pathname.match(/^\/api\/spa-ops\/bookings\/([^/]+)\/diary$/);
+    if (req.method === 'POST' && diaryCreateMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (!isSpaOwnerOrAdmin(auth.user)) {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ nhân sự Spa mới được đăng nhật ký lưu trú.' });
+      }
+      const actor = extractSpaActor(req, auth.user);
+      const bookingId = decodeURIComponent(diaryCreateMatch[1]);
+      const body = await readBody(req);
+
+      const txRes = await withTransactionLock(async () => {
+        const booking = state.bookings.get(bookingId);
+        if (!booking) return { status: 404, body: { code: 'BOOKING_NOT_FOUND', message: 'Không tìm thấy lịch hẹn.' } };
+
+        const log = {
+          id: `dry-${Date.now().toString(36)}-${crypto.randomInt(10, 99)}`,
+          bookingId,
+          spaAccountId: 'spa-acct-1',
+          customerUserId: String(booking.userId || ''),
+          logDate: sanitizeText(body.logDate || getTodayIso(), 20),
+          mealTime: sanitizeText(body.mealTime || '08:30', 30),
+          foodIntake: sanitizeText(body.foodIntake || 'Ăn hết 100% khẩu phần', 120),
+          hygieneNote: sanitizeText(body.hygieneNote || 'Đi vệ sinh bình thường, phân khuôn tốt', 200),
+          walkNote: sanitizeText(body.walkNote || 'Đi dạo sân chơi 20 phút, bé vui vẻ', 200),
+          caption: sanitizeText(body.caption || '', 300),
+          mediaUrl: sanitizeText(body.mediaUrl || '', 500),
+          mediaType: body.mediaType === 'video' ? 'video' : 'image',
+          createdBy: actor.actorName,
+          createdAt: formatNowVi(),
+        };
+        state.spaPetDiaryLogs = [log, ...(state.spaPetDiaryLogs || [])];
+        await persistSpaDiaryLogToSupabase(log);
+        await recordSpaAuditLog({
+          actor,
+          action: 'ADD_PET_DIARY_LOG',
+          targetId: bookingId,
+          detail: `Đăng nhật ký lưu trú bé ${booking.petName} (${log.mealTime} · ${log.foodIntake})`,
+        });
+        return { status: 201, body: { log } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // PUT /api/spa-ops/bookings/:id/camera — Spa enables Boarding Cage Camera OR Admin revokes/restores camera access
+    const camUpsertMatch = pathname.match(/^\/api\/spa-ops\/bookings\/([^/]+)\/camera$/);
+    if (req.method === 'PUT' && camUpsertMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (!isSpaOwnerOrAdmin(auth.user)) {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Không có quyền quản lý đường truyền camera chuồng.' });
+      }
+      const actor = extractSpaActor(req, auth.user);
+      const bookingId = decodeURIComponent(camUpsertMatch[1]);
+      const body = await readBody(req);
+
+      const txRes = await withTransactionLock(async () => {
+        const booking = state.bookings.get(bookingId);
+        if (!booking) return { status: 404, body: { code: 'BOOKING_NOT_FOUND', message: 'Không tìm thấy lịch hẹn.' } };
+
+        const prev = state.spaBoardingCameras.get(bookingId);
+        const nextCam = {
+          bookingId,
+          spaAccountId: 'spa-acct-1',
+          customerUserId: String(booking.userId || ''),
+          cageLabel: sanitizeText(body.cageLabel || prev?.cageLabel || 'Phòng Kính VIP #03 — Khu điều hòa', 100),
+          streamPreviewUrl:
+            sanitizeText(body.streamPreviewUrl || prev?.streamPreviewUrl || '', 500) ||
+            'https://images.unsplash.com/photo-1548767797-d8c844163c4c?auto=format&fit=crop&w=900&q=80',
+          isLive: body.isLive !== undefined ? Boolean(body.isLive) : prev ? prev.isLive : true,
+          adminRevoked:
+            auth.user.role === 'admin' && body.adminRevoked !== undefined
+              ? Boolean(body.adminRevoked)
+              : prev?.adminRevoked || false,
+          adminRevokeReason:
+            auth.user.role === 'admin' && body.adminRevokeReason !== undefined
+              ? sanitizeText(body.adminRevokeReason, 240)
+              : prev?.adminRevokeReason || null,
+          updatedBy: actor.actorName,
+          updatedAt: formatNowVi(),
+        };
+        state.spaBoardingCameras.set(bookingId, nextCam);
+        await persistSpaCameraToSupabase(nextCam);
+        await recordSpaAuditLog({
+          actor,
+          action: auth.user.role === 'admin' && body.adminRevoked !== undefined ? 'ADMIN_CAMERA_ACCESS_UPDATE' : 'UPDATE_BOARDING_CAMERA',
+          targetId: bookingId,
+          detail: `Camera ${nextCam.cageLabel}: isLive=${nextCam.isLive}, adminRevoked=${nextCam.adminRevoked}`,
+        });
+        return { status: 200, body: { camera: nextCam } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // GET /api/spa-ops/bookings/:id/camera-stream — STRICT OWNER-ONLY & ACTIVE-STAY CAMERA AUTHORIZATION (Prevents IDOR!)
+    const camStreamMatch = pathname.match(/^\/api\/spa-ops\/bookings\/([^/]+)\/camera-stream$/);
+    if (req.method === 'GET' && camStreamMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      const bookingId = decodeURIComponent(camStreamMatch[1]);
+      const booking = state.bookings.get(bookingId);
+      const cam = state.spaBoardingCameras.get(bookingId);
+      if (!booking || !cam) {
+        return sendJson(res, 404, { code: 'CAMERA_NOT_FOUND', message: 'Chưa có luồng camera chuồng cho lịch lưu trú này.' });
+      }
+
+      const isAdminOrSpa = auth.user.role === 'admin' || auth.user.role === 'spa_owner';
+      const isExactPetOwner =
+        String(booking.userId) === String(auth.user.id) ||
+        (booking.customerEmail && booking.customerEmail === auth.user.email);
+
+      if (!isAdminOrSpa && !isExactPetOwner) {
+        return sendJson(res, 403, {
+          code: 'FORBIDDEN_CAMERA_OWNER_ONLY',
+          message: 'Truy cập bị từ chối! Đường truyền camera chuồng được Admin phân quyền bảo mật — chỉ đúng chủ thú cưng của lịch lưu trú này mới được xem.',
+        });
+      }
+      if (cam.adminRevoked) {
+        return sendJson(res, 403, {
+          code: 'CAMERA_REVOKED_BY_ADMIN',
+          message: `Admin đã tạm thu hồi luồng camera này (${cam.adminRevokeReason || 'Kiểm tra bảo mật'}).`,
+        });
+      }
+      if (!isAdminOrSpa && (booking.status !== 'CONFIRMED' || booking.visitStatus === 'RETURNED')) {
+        return sendJson(res, 403, {
+          code: 'CAMERA_STAY_ENDED',
+          message: 'Thú cưng đã hoàn tất lưu trú và trả về chủ — quyền xem camera chuồng đã tự động đóng.',
+        });
+      }
+      if (!cam.isLive) {
+        return sendJson(res, 409, { code: 'CAMERA_OFFLINE', message: 'Camera chuồng hiện đang tạm tắt.' });
+      }
+
+      return sendJson(res, 200, {
+        bookingId,
+        petName: booking.petName,
+        cageLabel: cam.cageLabel,
+        streamPreviewUrl: cam.streamPreviewUrl,
+        isLive: true,
+        authorizedViewer: auth.user.fullName || auth.user.email,
+        sessionTokenPreview: `CAM-${crypto.randomBytes(6).toString('hex').toUpperCase()}`,
+        checkedAt: formatNowVi(),
+      });
+    }
+
+    // PUT /api/spa-ops/bookings/:id/pet-taxi — Spa assigns Pet Taxi driver, updates transit status & uploads doorstep pickup/dropoff evidence photos
+    const petTaxiUpsertMatch = pathname.match(/^\/api\/spa-ops\/bookings\/([^/]+)\/pet-taxi$/);
+    if (req.method === 'PUT' && petTaxiUpsertMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (!isSpaOwnerOrAdmin(auth.user)) {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ nhân sự Spa hoặc Admin mới được điều phối Pet Taxi.' });
+      }
+      const actor = extractSpaActor(req, auth.user);
+      const bookingId = decodeURIComponent(petTaxiUpsertMatch[1]);
+      const body = await readBody(req);
+      const allowedStatuses = [
+        'ASSIGNED',
+        'EN_ROUTE_PICKUP',
+        'PICKED_UP_AT_DOOR',
+        'ARRIVED_SPA',
+        'EN_ROUTE_RETURN',
+        'RETURNED_AT_DOOR',
+      ];
+      const nextStatus = sanitizeText(body.status || 'ASSIGNED', 40).toUpperCase();
+      if (!allowedStatuses.includes(nextStatus)) {
+        return sendJson(res, 400, { code: 'VALIDATION_ERROR', message: 'Trạng thái Pet Taxi không hợp lệ.' });
+      }
+
+      const txRes = await withTransactionLock(async () => {
+        const booking = state.bookings.get(bookingId);
+        if (!booking) return { status: 404, body: { code: 'BOOKING_NOT_FOUND', message: 'Không tìm thấy lịch hẹn.' } };
+
+        const prev = state.spaPetTaxiTrips.get(bookingId);
+        const driverName = sanitizeText(body.driverName || prev?.driverName || '', 100);
+        if (driverName.length < 2) {
+          return { status: 400, body: { code: 'VALIDATION_ERROR', message: 'Vui lòng nhập tên nhân viên đưa đón Pet Taxi.' } };
+        }
+
+        const nowLabel = formatNowVi();
+        const pickupPhotoUrl = body.pickupPhotoUrl ? sanitizeText(body.pickupPhotoUrl, 500) : prev?.pickupPhotoUrl || null;
+        const dropoffPhotoUrl = body.dropoffPhotoUrl ? sanitizeText(body.dropoffPhotoUrl, 500) : prev?.dropoffPhotoUrl || null;
+
+        if (nextStatus === 'PICKED_UP_AT_DOOR' && !pickupPhotoUrl) {
+          return {
+            status: 400,
+            body: { code: 'PHOTO_REQUIRED', message: 'Vui lòng chụp/đính kèm ảnh lúc nhận bé tại cửa nhà khách để lưu bằng chứng.' },
+          };
+        }
+        if (nextStatus === 'RETURNED_AT_DOOR' && !dropoffPhotoUrl) {
+          return {
+            status: 400,
+            body: { code: 'PHOTO_REQUIRED', message: 'Vui lòng chụp/đính kèm ảnh lúc bàn giao trả bé tại cửa nhà khách.' },
+          };
+        }
+
+        const timeline = Array.isArray(prev?.timeline) ? [...prev.timeline] : [];
+        const stepPhoto =
+          nextStatus === 'PICKED_UP_AT_DOOR'
+            ? pickupPhotoUrl
+            : nextStatus === 'RETURNED_AT_DOOR'
+            ? dropoffPhotoUrl
+            : null;
+        timeline.push({
+          action: 'SPA_TAXI_STATUS_UPDATE',
+          status: nextStatus,
+          actorName: `${actor.actorName} (Tài xế: ${driverName})`,
+          photoUrl: stepPhoto,
+          note: sanitizeText(body.stepNote || body.pickupNote || body.dropoffNote || `Cập nhật trạng thái ${nextStatus}`, 240),
+          at: nowLabel,
+          isoAt: new Date().toISOString(),
+        });
+
+        const trip = {
+          bookingId,
+          spaAccountId: 'spa-acct-1',
+          customerUserId: String(booking.userId || ''),
+          petName: booking.petName,
+          driverName,
+          driverPhone: sanitizeText(body.driverPhone ?? prev?.driverPhone ?? '0904 555 888', 40),
+          vehicleInfo: sanitizeText(body.vehicleInfo ?? prev?.vehicleInfo ?? 'Xe Pet Taxi chuyên dụng lồng kín', 120),
+          pickupAddress: sanitizeText(body.pickupAddress ?? prev?.pickupAddress ?? booking.customerAddress ?? 'Quận Đống Đa, Hà Nội', 240),
+          status: nextStatus,
+          pickupPhotoUrl,
+          pickupNote: sanitizeText(body.pickupNote ?? prev?.pickupNote ?? '', 240),
+          pickedUpAt: nextStatus === 'PICKED_UP_AT_DOOR' ? prev?.pickedUpAt || nowLabel : prev?.pickedUpAt || null,
+          customerConfirmedPickup: Boolean(prev?.customerConfirmedPickup),
+          customerPickupConfirmedAt: prev?.customerPickupConfirmedAt || null,
+          dropoffPhotoUrl,
+          dropoffNote: sanitizeText(body.dropoffNote ?? prev?.dropoffNote ?? '', 240),
+          droppedOffAt: nextStatus === 'RETURNED_AT_DOOR' ? prev?.droppedOffAt || nowLabel : prev?.droppedOffAt || null,
+          customerConfirmedDropoff: Boolean(prev?.customerConfirmedDropoff),
+          customerDropoffConfirmedAt: prev?.customerDropoffConfirmedAt || null,
+          timeline,
+          updatedBy: actor.actorName,
+          updatedAt: nowLabel,
+        };
+        trip.handoverHash = computePetTaxiIntegrityHash(trip);
+        state.spaPetTaxiTrips.set(bookingId, trip);
+        await persistSpaPetTaxiToSupabase(trip);
+
+        await recordSpaAuditLog({
+          actor,
+          action: `PET_TAXI_${nextStatus}`,
+          targetId: bookingId,
+          detail: `Pet Taxi (${driverName}) cập nhật ${nextStatus} cho bé ${booking.petName} (Hash: ${trip.handoverHash.slice(0, 10)}...)`,
+        });
+        return { status: 200, body: { trip } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // POST /api/spa-ops/bookings/:id/pet-taxi/confirm — Strictly Booking-Owner Customer confirms safe Pet Taxi handover (PICKUP or DROPOFF)
+    const petTaxiConfirmMatch = pathname.match(/^\/api\/spa-ops\/bookings\/([^/]+)\/pet-taxi\/confirm$/);
+    if (req.method === 'POST' && petTaxiConfirmMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      const bookingId = decodeURIComponent(petTaxiConfirmMatch[1]);
+      const body = await readBody(req);
+      const leg = String(body.leg || '').toUpperCase();
+      if (!['PICKUP', 'DROPOFF'].includes(leg)) {
+        return sendJson(res, 400, { code: 'VALIDATION_ERROR', message: 'Mốc xác nhận Pet Taxi phải là PICKUP hoặc DROPOFF.' });
+      }
+
+      const txRes = await withTransactionLock(async () => {
+        const booking = state.bookings.get(bookingId);
+        const trip = state.spaPetTaxiTrips.get(bookingId);
+        if (!booking || !trip) {
+          return { status: 404, body: { code: 'TAXI_TRIP_NOT_FOUND', message: 'Chưa có chuyến điều phối Pet Taxi cho lịch này.' } };
+        }
+        if (String(booking.userId) !== String(auth.user.id) && booking.customerEmail !== auth.user.email) {
+          return {
+            status: 403,
+            body: { code: 'FORBIDDEN_NOT_BOOKING_OWNER', message: 'Chỉ đúng chủ nuôi đặt lịch mới được xác nhận đã giao/đã nhận bé Pet Taxi.' },
+          };
+        }
+
+        const nowLabel = formatNowVi();
+        if (leg === 'PICKUP') {
+          trip.customerConfirmedPickup = true;
+          trip.customerPickupConfirmedAt = nowLabel;
+        } else {
+          trip.customerConfirmedDropoff = true;
+          trip.customerDropoffConfirmedAt = nowLabel;
+        }
+        trip.timeline = Array.isArray(trip.timeline) ? trip.timeline : [];
+        trip.timeline.push({
+          action: leg === 'PICKUP' ? 'CUSTOMER_CONFIRMED_PICKUP' : 'CUSTOMER_CONFIRMED_DROPOFF',
+          status: trip.status,
+          actorName: auth.user.fullName || booking.contactName || 'Khách hàng',
+          photoUrl: leg === 'PICKUP' ? trip.pickupPhotoUrl : trip.dropoffPhotoUrl,
+          note:
+            sanitizeText(body.note || '', 240) ||
+            (leg === 'PICKUP'
+              ? 'Khách hàng xác nhận đã giao bé an toàn cho nhân viên Pet Taxi tại cửa nhà'
+              : 'Khách hàng xác nhận đã nhận bé về nhà an toàn từ nhân viên Pet Taxi'),
+          at: nowLabel,
+          isoAt: new Date().toISOString(),
+        });
+        trip.updatedAt = nowLabel;
+        trip.handoverHash = computePetTaxiIntegrityHash(trip);
+        await persistSpaPetTaxiToSupabase(trip);
+
+        await recordSpaAuditLog({
+          actor: { actorType: 'CUSTOMER', subAccountId: null, actorName: auth.user.fullName || 'Khách hàng', staffRole: 'CUSTOMER' },
+          action: `CUSTOMER_PET_TAXI_CONFIRM_${leg}`,
+          targetId: bookingId,
+          detail: `Chủ nuôi xác nhận ${leg} Pet Taxi an toàn cho bé ${booking.petName} (Hash: ${trip.handoverHash.slice(0, 12)}...)`,
+        });
+        return { status: 200, body: { trip } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // POST /api/spa-ops/bookings/:id/checkout — Spa uploads Before/After photos, confirms stable pet condition & finalizes authoritative invoice!
+    const checkoutCreateMatch = pathname.match(/^\/api\/spa-ops\/bookings\/([^/]+)\/checkout$/);
+    if (req.method === 'POST' && checkoutCreateMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (!isSpaOwnerOrAdmin(auth.user)) {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ nhân sự Spa mới được lập biên bản bàn giao Check-out.' });
+      }
+      const actor = extractSpaActor(req, auth.user);
+      const bookingId = decodeURIComponent(checkoutCreateMatch[1]);
+      const body = await readBody(req);
+
+      const txRes = await withTransactionLock(async () => {
+        const booking = state.bookings.get(bookingId);
+        if (!booking) return { status: 404, body: { code: 'BOOKING_NOT_FOUND', message: 'Không tìm thấy lịch hẹn.' } };
+
+        const existing = state.spaCheckoutHandovers.get(bookingId);
+        if (existing?.customerConfirmedSafe) {
+          return {
+            status: 403,
+            body: { code: 'CHECKOUT_ALREADY_CONFIRMED', message: 'Khách đã xác nhận bàn giao Check-out & khởi động ký quỹ — không thể sửa hóa đơn.' },
+          };
+        }
+
+        const checkin = state.spaDigitalCheckins.get(bookingId);
+        const beforePhotoUrl =
+          sanitizeText(body.beforePhotoUrl || '', 500) || checkin?.evidenceMedia?.[0]?.url || '';
+        const afterPhotoUrl = sanitizeText(body.afterPhotoUrl || '', 500);
+        if (!beforePhotoUrl || !afterPhotoUrl) {
+          return {
+            status: 400,
+            body: { code: 'PHOTOS_REQUIRED', message: 'Vui lòng đính kèm đủ cả ảnh Before và ảnh thành phẩm After khi Check-out.' },
+          };
+        }
+        if (body.petConditionStable === false) {
+          return {
+            status: 400,
+            body: { code: 'UNSTABLE_PET_CONDITION', message: 'Cần xác nhận thú cưng trong tình trạng ổn định trước khi chốt Check-out.' },
+          };
+        }
+
+        // Authoritative invoice calculation on server (idempotent if Spa updates Check-out before Customer confirms!)
+        const approvedUpsellsTotal = (state.spaOnsiteAdjustments || [])
+          .filter((a) => a.bookingId === bookingId && a.status === 'ACCEPTED')
+          .reduce((sum, a) => sum + (Number(a.deltaAmount) || 0), 0);
+        const prevTaxiFee = Number(existing?.petTaxiFee) || 0;
+        const currentTotal = Math.max(0, (Number(booking.price) || 0) - prevTaxiFee);
+        const baseServicePrice = Math.max(0, currentTotal - approvedUpsellsTotal);
+        const petTaxiFee = Math.max(0, Math.round(Number(body.petTaxiFee) || 0));
+        const finalInvoiceTotal = currentTotal + petTaxiFee;
+        const depositPaidAmount =
+          booking.paymentStatus === 'PAID'
+            ? Number(booking.depositAmount || booking.onlinePayableAmount || 0)
+            : 0;
+        const remainingDueAmount = Math.max(0, finalInvoiceTotal - depositPaidAmount);
+        const cfg = state.spaCareOpsConfig || SEED_CARE_OPS_CONFIG;
+        const holdHours = Math.max(1, Number(cfg.escrowHoldHours) || 72);
+        const commissionRate = Number(booking.finance?.commissionRate) || 0.1;
+        const platformCommissionAmount = Math.round(finalInvoiceTotal * commissionRate);
+        const netPayoutToSpa = Math.max(0, finalInvoiceTotal - platformCommissionAmount);
+
+        const nowLabel = formatNowVi();
+        const co = {
+          bookingId,
+          spaAccountId: 'spa-acct-1',
+          customerUserId: String(booking.userId || ''),
+          petName: booking.petName,
+          beforePhotoUrl,
+          afterPhotoUrl,
+          petConditionStable: true,
+          handoverNotes: sanitizeText(body.handoverNotes || 'Bé khỏe mạnh, lông thơm mượt, đã hướng dẫn chủ chăm sóc tại nhà.', 400),
+          baseServicePrice,
+          approvedUpsellsTotal,
+          petTaxiFee,
+          finalInvoiceTotal,
+          depositPaidAmount,
+          remainingDueAmount,
+          remainingPaid: remainingDueAmount === 0,
+          remainingPaymentMethod: remainingDueAmount === 0 ? 'PREPAID_FULL' : null,
+          remainingPaidAt: remainingDueAmount === 0 ? nowLabel : null,
+          spaCheckedOutBy: actor.actorName,
+          spaCheckedOutAt: nowLabel,
+          customerConfirmedSafe: false,
+          customerConfirmedAt: null,
+          customerReviewRating: null,
+          customerReviewComment: '',
+          customerReviewedAt: null,
+          escrowStatus: 'AWAITING_CUSTOMER_CONFIRM',
+          escrowHoldHours: holdHours,
+          escrowStartedAt: null,
+          escrowReleaseAt: null,
+          platformCommissionAmount,
+          netPayoutToSpa,
+          escrowSettledAt: null,
+          escrowAdminNote: null,
+        };
+        co.checkoutHash = computeCheckoutIntegrityHash(co);
+        state.spaCheckoutHandovers.set(bookingId, co);
+        await persistSpaCheckoutToSupabase(co);
+
+        // Mark booking returned (auto-closes boarding camera!) and sync authoritative final invoice
+        booking.visitStatus = 'RETURNED';
+        booking.price = finalInvoiceTotal;
+        booking.payAtCounterAmount = remainingDueAmount;
+        booking.history = Array.isArray(booking.history) ? booking.history : [];
+        booking.history.push({
+          action: 'SPA_CHECKOUT_FINALIZED',
+          at: new Date().toISOString(),
+          summary: `Spa chụp ảnh Before/After & chốt hóa đơn Check-out (${finalInvoiceTotal.toLocaleString('vi-VN')}₫, còn thanh toán ${remainingDueAmount.toLocaleString('vi-VN')}₫)`,
+        });
+
+        await recordSpaAuditLog({
+          actor,
+          action: 'SPA_CHECKOUT_FINALIZED',
+          targetId: bookingId,
+          detail: `Chốt Check-out Before/After bé ${booking.petName} — tổng ${finalInvoiceTotal.toLocaleString('vi-VN')}₫ (chờ khách xác nhận để bắt đầu ký quỹ ${holdHours}h)`,
+        });
+
+        return { status: 201, body: { checkout: co, booking } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // POST /api/spa-ops/bookings/:id/checkout/customer-confirm — Strictly Customer confirms safe pickup (STARTS Admin Escrow Countdown!), pays remaining balance & submits review!
+    const checkoutConfirmMatch = pathname.match(/^\/api\/spa-ops\/bookings\/([^/]+)\/checkout\/customer-confirm$/);
+    if (req.method === 'POST' && checkoutConfirmMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      const bookingId = decodeURIComponent(checkoutConfirmMatch[1]);
+      const body = await readBody(req);
+
+      const txRes = await withTransactionLock(async () => {
+        const booking = state.bookings.get(bookingId);
+        const co = state.spaCheckoutHandovers.get(bookingId);
+        if (!booking || !co) {
+          return { status: 404, body: { code: 'CHECKOUT_NOT_FOUND', message: 'Spa chưa lập phiếu bàn giao Check-out cho lịch này.' } };
+        }
+        if (String(booking.userId) !== String(auth.user.id) && booking.customerEmail !== auth.user.email) {
+          return {
+            status: 403,
+            body: { code: 'FORBIDDEN_NOT_BOOKING_OWNER', message: 'Chỉ đúng chủ nuôi đặt lịch mới có quyền xác nhận đón bé an toàn & đánh giá.' },
+          };
+        }
+
+        const nowMs = Date.now();
+        const nowIso = new Date(nowMs).toISOString();
+        const nowLabel = formatNowVi();
+
+        // 1. Safe pickup confirmation -> triggers Admin Escrow Hold Countdown!
+        if (body.confirmSafe && !co.customerConfirmedSafe) {
+          const cfg = state.spaCareOpsConfig || SEED_CARE_OPS_CONFIG;
+          const holdHours = Math.max(1, Number(cfg.escrowHoldHours) || co.escrowHoldHours || 72);
+          co.customerConfirmedSafe = true;
+          co.customerConfirmedAt = nowLabel;
+          co.escrowHoldHours = holdHours;
+          co.escrowStartedAt = nowIso;
+          co.escrowReleaseAt = new Date(nowMs + holdHours * 3600 * 1000).toISOString();
+          co.escrowStatus = 'HOLDING_ESCROW';
+
+          booking.history = Array.isArray(booking.history) ? booking.history : [];
+          booking.history.push({
+            action: 'CUSTOMER_CHECKOUT_CONFIRMED_ESCROW_STARTED',
+            at: nowIso,
+            summary: `Khách xác nhận đã đón bé an toàn — Admin bắt đầu đếm ngược giữ tiền ký quỹ ${holdHours} giờ trước khi giải ngân cho Spa`,
+          });
+        }
+
+        // 2. Remaining payment settlement (optional or combined)
+        if (body.payRemaining && !co.remainingPaid) {
+          co.remainingPaid = true;
+          co.remainingPaymentMethod = sanitizeText(body.paymentMethod || 'VIETQR', 40).toUpperCase();
+          co.remainingPaidAt = nowLabel;
+          booking.paymentStatus = 'PAID';
+          booking.payAtCounterAmount = 0;
+        }
+
+        // 3. Review submission (1..5 stars + comment)
+        if (body.rating !== undefined && body.rating !== null) {
+          const rating = Math.max(1, Math.min(5, Math.round(Number(body.rating) || 5)));
+          co.customerReviewRating = rating;
+          co.customerReviewComment = sanitizeText(body.reviewComment || '', 500);
+          co.customerReviewedAt = nowLabel;
+        }
+
+        co.checkoutHash = computeCheckoutIntegrityHash(co);
+        await persistSpaCheckoutToSupabase(co);
+
+        await recordSpaAuditLog({
+          actor: { actorType: 'CUSTOMER', subAccountId: null, actorName: auth.user.fullName || 'Khách hàng', staffRole: 'CUSTOMER' },
+          action: 'CUSTOMER_CHECKOUT_CONFIRM',
+          targetId: bookingId,
+          detail: `Khách xác nhận Check-out (safe=${co.customerConfirmedSafe}, paid=${co.remainingPaid}, rating=${co.customerReviewRating || '-'}) → Escrow: ${co.escrowStatus}`,
+        });
+
+        return { status: 200, body: { checkout: co, booking } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // POST /api/admin/spa-ops/escrow/:bookingId — Strictly Admin releases or freezes Spa Escrow Hold!
+    const adminEscrowMatch = pathname.match(/^\/api\/admin\/spa-ops\/escrow\/([^/]+)$/);
+    if (req.method === 'POST' && adminEscrowMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Admin mới có quyền giải ngân hoặc đóng băng tiền ký quỹ Spa.' });
+      }
+      const bookingId = decodeURIComponent(adminEscrowMatch[1]);
+      const body = await readBody(req);
+      const action = String(body.action || '').toUpperCase();
+      if (!['RELEASE', 'FREEZE', 'UNFREEZE'].includes(action)) {
+        return sendJson(res, 400, { code: 'VALIDATION_ERROR', message: 'Thao tác ký quỹ phải là RELEASE, FREEZE hoặc UNFREEZE.' });
+      }
+
+      const txRes = await withTransactionLock(async () => {
+        const co = state.spaCheckoutHandovers.get(bookingId);
+        if (!co) return { status: 404, body: { code: 'CHECKOUT_NOT_FOUND', message: 'Không tìm thấy hồ sơ ký quỹ cho lịch này.' } };
+        if (action === 'RELEASE' && !co.customerConfirmedSafe) {
+          return {
+            status: 409,
+            body: { code: 'CHECKOUT_NOT_CONFIRMED_BY_CUSTOMER', message: 'Chưa thể giải ngân khi Khách hàng chưa xác nhận đón bé an toàn!' },
+          };
+        }
+
+        const nowLabel = formatNowVi();
+        if (action === 'RELEASE') {
+          co.escrowStatus = 'RELEASED';
+          co.escrowSettledAt = nowLabel;
+          co.escrowAdminNote = sanitizeText(body.note || 'Admin xác nhận hết thời gian ký quỹ & giải ngân ròng cho Spa', 240);
+          const booking = state.bookings.get(bookingId);
+          if (booking) {
+            booking.settlementStatus = 'SETTLED';
+            booking.settledAt = new Date().toISOString();
+          }
+        } else if (action === 'FREEZE') {
+          co.escrowStatus = 'FROZEN_DISPUTE';
+          co.escrowAdminNote = sanitizeText(body.note || 'Admin tạm đóng băng ký quỹ do đang xử lý khiếu nại khách hàng', 240);
+        } else {
+          co.escrowStatus = 'HOLDING_ESCROW';
+          co.escrowAdminNote = sanitizeText(body.note || 'Admin gỡ đóng băng, tiếp tục đếm ngược ký quỹ', 240);
+        }
+        co.checkoutHash = computeCheckoutIntegrityHash(co);
+        await persistSpaCheckoutToSupabase(co);
+
+        await recordSpaAuditLog({
+          actor: { actorType: 'ADMIN', subAccountId: null, actorName: auth.user.fullName || 'Admin', staffRole: 'ADMIN' },
+          action: `ADMIN_ESCROW_${action}`,
+          targetId: bookingId,
+          detail: `Admin thực hiện ${action} ký quỹ cho lịch #${bookingId} (Ròng: ${co.netPayoutToSpa.toLocaleString('vi-VN')}₫)`,
+        });
+        return { status: 200, body: { checkout: co } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // PUT /api/admin/spa-ops/config — Admin updates minimum daily boarding diary SLA, escrow hold hours & security policies
+    if (req.method === 'PUT' && pathname === '/api/admin/spa-ops/config') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Admin mới được cấu hình quy chuẩn nhật ký, ký quỹ & bảo mật camera.' });
+      }
+      const body = await readBody(req);
+      const updated = await withTransactionLock(async () => {
+        const cfg = state.spaCareOpsConfig || structuredClone(SEED_CARE_OPS_CONFIG);
+        if (body.minDailyDiaryUpdates !== undefined) {
+          cfg.minDailyDiaryUpdates = Math.max(1, Math.min(10, Number(body.minDailyDiaryUpdates) || 2));
+        }
+        if (body.escrowHoldHours !== undefined) {
+          cfg.escrowHoldHours = Math.max(1, Math.min(336, Number(body.escrowHoldHours) || 72));
+        }
+        if (body.enforcePriceLock !== undefined) cfg.enforcePriceLock = Boolean(body.enforcePriceLock);
+        if (body.requireOwnerOnlyCamera !== undefined) cfg.requireOwnerOnlyCamera = Boolean(body.requireOwnerOnlyCamera);
+        cfg.updatedBy = auth.user.fullName || 'Admin';
+        state.spaCareOpsConfig = cfg;
+        await persistSpaCareOpsConfigToSupabase(cfg);
+        return cfg;
+      });
+      return sendJson(res, 200, { config: updated });
+    }
+
+    // ==================== SPA SECTION 5: SHARED PET PASSPORT, PREPAID COMBO ESCROW & PET CRM ====================
+
+    // GET /api/spa-crm/state — Strict role-based consent & PII phone-masking projection!
+    if (req.method === 'GET' && pathname === '/api/spa-crm/state') {
+      const auth = authenticateRequest(req);
+      const user = auth.ok ? auth.user : null;
+      const role = user?.role || 'guest';
+      const isAdmin = role === 'admin';
+      const isSpa = role === 'spa_owner';
+      const isShop = role === 'shop_owner';
+      const cfg = state.spaCrmConfig || SEED_SPA_CRM_CONFIG;
+
+      const allPassports = Array.from(state.spaPetPassports.values());
+      const allCheckouts = Array.from(state.spaCheckoutHandovers.values());
+      const allBookingsList = Array.from(state.bookings.values());
+
+      // Check whether a customer currently has an active (non-returned, non-cancelled) booking at Spa
+      const hasActiveSpaBooking = (custUserId, custEmail) =>
+        allBookingsList.some(
+          (b) =>
+            (String(b.userId) === String(custUserId) || (custEmail && b.customerEmail === custEmail)) &&
+            b.status !== 'CANCELLED' &&
+            b.visitStatus !== 'RETURNED'
+        );
+
+      // Attach Before/After timeline entries from Section 4 Check-outs to each pet passport!
+      const enrichPassport = (pp) => {
+        const beforeAfterTimeline = allCheckouts
+          .filter(
+            (co) =>
+              String(co.customerUserId) === String(pp.customerUserId) &&
+              String(co.petName || '').toLowerCase() === String(pp.petName || '').toLowerCase()
+          )
+          .map((co) => ({
+            bookingId: co.bookingId,
+            beforePhotoUrl: co.beforePhotoUrl,
+            afterPhotoUrl: co.afterPhotoUrl,
+            handoverNotes: co.handoverNotes,
+            at: co.spaCheckedOutAt,
+          }));
+
+        const isOwnerSelf =
+          user &&
+          (String(pp.customerUserId) === String(user.id) ||
+            (pp.customerEmail && pp.customerEmail === user.email));
+        const activeNow = hasActiveSpaBooking(pp.customerUserId, pp.customerEmail);
+
+        // PII Masking Rule:
+        // - Admin & Customer (self) see real phone
+        // - Shop Owner ALWAYS gets masked phone
+        // - Spa Owner gets masked phone whenever Admin's maskPhoneAfterService is ON and customer has no active ongoing booking!
+        const shouldMaskPhone =
+          !isAdmin &&
+          !isOwnerSelf &&
+          (isShop || (isSpa && cfg.maskPhoneAfterService && !activeNow));
+
+        return {
+          ...pp,
+          ownerPhone: shouldMaskPhone ? maskRealPhone(pp.ownerPhone) : pp.ownerPhone,
+          phoneMasked: shouldMaskPhone,
+          hasActiveBookingNow: activeNow,
+          beforeAfterTimeline,
+        };
+      };
+
+      let visiblePassports = [];
+      if (isAdmin || isSpa) {
+        visiblePassports = allPassports.map(enrichPassport);
+      } else if (isShop) {
+        // STRICT CONSENT BOUNDARY: Shop Owner ONLY receives passports explicitly opted into shareWithShops!
+        visiblePassports = allPassports.filter((pp) => Boolean(pp.shareWithShops)).map(enrichPassport);
+      } else if (user) {
+        visiblePassports = allPassports
+          .filter(
+            (pp) =>
+              String(pp.customerUserId) === String(user.id) ||
+              (pp.customerEmail && pp.customerEmail === user.email)
+          )
+          .map(enrichPassport);
+      }
+
+      const allPasses = Array.from(state.spaCustomerPasses.values());
+      const visiblePasses =
+        isAdmin || isSpa
+          ? allPasses
+          : user
+          ? allPasses.filter(
+              (ps) =>
+                String(ps.customerUserId) === String(user.id) ||
+                (ps.customerEmail && ps.customerEmail === user.email)
+            )
+          : [];
+
+      const visibleReminderLogs =
+        isAdmin || isSpa
+          ? state.spaReminderLogs || []
+          : user
+          ? (state.spaReminderLogs || []).filter(
+              (l) =>
+                String(l.customerUserId) === String(user.id) ||
+                (l.customerEmail && l.customerEmail === user.email)
+            )
+          : [];
+
+      // Internal customer flags are NEVER exposed to customers or shop owners — only Spa & Admin!
+      const visibleFlags = isAdmin
+        ? state.spaInternalFlags || []
+        : isSpa
+        ? (state.spaInternalFlags || []).filter((f) => f.moderationStatus !== 'REMOVED_SUBJECTIVE')
+        : [];
+
+      return sendJson(res, 200, {
+        passports: visiblePassports,
+        combos: state.spaPrepaidCombos || [],
+        passes: visiblePasses,
+        reminderRules: state.spaReminderRules || [],
+        reminderLogs: visibleReminderLogs,
+        internalFlags: visibleFlags,
+        twoWayReviews: state.spaTwoWayReviews || [],
+        config: cfg,
+      });
+    }
+
+    // POST /api/spa-crm/passports — Customer creates/updates their Pet Passport & Shop sharing consent
+    if (req.method === 'POST' && pathname === '/api/spa-crm/passports') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      const body = await readBody(req);
+      const petName = sanitizeText(body.petName || '', 80);
+      if (petName.length < 1) {
+        return sendJson(res, 400, { code: 'VALIDATION_ERROR', message: 'Vui lòng nhập tên thú cưng.' });
+      }
+
+      const txRes = await withTransactionLock(async () => {
+        const existing = body.id ? state.spaPetPassports.get(body.id) : null;
+        if (
+          existing &&
+          auth.user.role !== 'admin' &&
+          String(existing.customerUserId) !== String(auth.user.id) &&
+          existing.customerEmail !== auth.user.email
+        ) {
+          return {
+            status: 403,
+            body: { code: 'FORBIDDEN_NOT_PASSPORT_OWNER', message: 'Bạn không có quyền chỉnh sửa Hộ chiếu thú cưng của khách hàng khác.' },
+          };
+        }
+
+        const ppId = existing?.id || `pp-${Date.now().toString(36)}-${crypto.randomInt(10, 99)}`;
+        const pp = {
+          id: ppId,
+          customerUserId: existing?.customerUserId || String(auth.user.id),
+          customerEmail: existing?.customerEmail || auth.user.email,
+          ownerName: existing?.ownerName || auth.user.fullName || 'Khách hàng',
+          ownerPhone: existing?.ownerPhone || auth.user.phone || '0912345678',
+          petName,
+          species: body.species === 'cat' ? 'cat' : 'dog',
+          breed: sanitizeText(body.breed ?? existing?.breed ?? '', 80),
+          weightKg: Math.max(0.2, Number(body.weightKg ?? existing?.weightKg ?? 5) || 5),
+          allergies: Array.isArray(body.allergies)
+            ? body.allergies.map((a) => sanitizeText(a, 120)).filter(Boolean)
+            : existing?.allergies || [],
+          vaccinationHistory: Array.isArray(body.vaccinationHistory)
+            ? body.vaccinationHistory
+            : existing?.vaccinationHistory || [],
+          temperamentTraits: Array.isArray(body.temperamentTraits)
+            ? body.temperamentTraits.map((t) => sanitizeText(t, 120)).filter(Boolean)
+            : existing?.temperamentTraits || [],
+          sensitivityLevel: sanitizeText(body.sensitivityLevel || existing?.sensitivityLevel || 'LOW', 20),
+          shareWithShops:
+            body.shareWithShops !== undefined ? Boolean(body.shareWithShops) : Boolean(existing?.shareWithShops),
+          styleReferencePhotos: existing?.styleReferencePhotos || [],
+          spaProfessionalNotes: existing?.spaProfessionalNotes || [],
+          updatedAt: formatNowVi(),
+        };
+        state.spaPetPassports.set(ppId, pp);
+        await persistSpaPetPassportToSupabase(pp);
+        return { status: existing ? 200 : 201, body: { passport: pp } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // POST /api/spa-crm/passports/:id/spa-note — Spa Owner appends grooming note, sensitivity level & style reference photo to Pet Passport
+    const ppSpaNoteMatch = pathname.match(/^\/api\/spa-crm\/passports\/([^/]+)\/spa-note$/);
+    if (req.method === 'POST' && ppSpaNoteMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (!isSpaOwnerOrAdmin(auth.user)) {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ nhân sự Spa mới được cập nhật ghi chú chuyên môn vào Hộ chiếu thú cưng.' });
+      }
+      const actor = extractSpaActor(req, auth.user);
+      const ppId = decodeURIComponent(ppSpaNoteMatch[1]);
+      const body = await readBody(req);
+      const noteText = sanitizeText(body.note || '', 400);
+      if (noteText.length < 3) {
+        return sendJson(res, 400, { code: 'VALIDATION_ERROR', message: 'Vui lòng nhập ghi chú chuyên môn chăm sóc.' });
+      }
+
+      const txRes = await withTransactionLock(async () => {
+        const pp = state.spaPetPassports.get(ppId);
+        if (!pp) return { status: 404, body: { code: 'PASSPORT_NOT_FOUND', message: 'Không tìm thấy Hộ chiếu thú cưng.' } };
+
+        const nowLabel = formatNowVi();
+        if (['LOW', 'MEDIUM', 'HIGH'].includes(String(body.sensitivityLevel || '').toUpperCase())) {
+          pp.sensitivityLevel = String(body.sensitivityLevel).toUpperCase();
+        }
+        pp.spaProfessionalNotes = [
+          {
+            id: `pn-${Date.now().toString(36)}`,
+            spaName: 'Petosory Flagship Spa & Pet Hotel',
+            note: noteText,
+            sensitivityLevel: pp.sensitivityLevel,
+            addedBy: actor.actorName,
+            at: nowLabel,
+          },
+          ...(pp.spaProfessionalNotes || []),
+        ];
+        if (body.stylePhotoUrl) {
+          pp.styleReferencePhotos = [
+            {
+              url: sanitizeText(body.stylePhotoUrl, 500),
+              caption: sanitizeText(body.styleCaption || 'Ảnh kiểu cắt mẫu tham chiếu', 160),
+              addedBy: actor.actorName,
+              at: nowLabel,
+            },
+            ...(pp.styleReferencePhotos || []),
+          ];
+        }
+        pp.updatedAt = nowLabel;
+        await persistSpaPetPassportToSupabase(pp);
+        await recordSpaAuditLog({
+          actor,
+          action: 'SPA_APPEND_PASSPORT_NOTE',
+          targetId: ppId,
+          detail: `Cập nhật ghi chú chuyên môn & độ nhạy cảm (${pp.sensitivityLevel}) vào Hộ chiếu bé ${pp.petName}`,
+        });
+        return { status: 200, body: { passport: pp } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // POST /api/spa-crm/combos — Spa creates a Prepaid Combo Package / Treatment Card
+    if (req.method === 'POST' && pathname === '/api/spa-crm/combos') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (!isSpaOwnerOrAdmin(auth.user)) {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Chủ Spa mới được mở bán gói liệu trình trả trước.' });
+      }
+      const body = await readBody(req);
+      const title = sanitizeText(body.title || '', 140);
+      const paidSessions = Math.max(1, Math.round(Number(body.paidSessions) || 5));
+      const bonusSessions = Math.max(0, Math.round(Number(body.bonusSessions) || 0));
+      const totalPrice = Math.max(50000, Math.round(Number(body.totalPrice) || 0));
+      const validityDays = Math.max(7, Math.min(365, Math.round(Number(body.validityDays) || 90)));
+      if (title.length < 4) {
+        return sendJson(res, 400, { code: 'VALIDATION_ERROR', message: 'Vui lòng nhập tên gói combo liệu trình.' });
+      }
+
+      const cmb = await withTransactionLock(async () => {
+        const rec = {
+          id: `cmb-${Date.now().toString(36)}-${crypto.randomInt(10, 99)}`,
+          spaAccountId: 'spa-acct-1',
+          spaName: 'Petosory Flagship Spa & Pet Hotel',
+          title,
+          description: sanitizeText(body.description || 'Gói liệu trình trả trước bảo vệ bằng tài khoản ký quỹ Admin — giải ngân từng buổi.', 360),
+          paidSessions,
+          bonusSessions,
+          totalSessions: paidSessions + bonusSessions,
+          totalPrice,
+          validityDays,
+          isActive: true,
+          createdAt: formatNowVi(),
+        };
+        state.spaPrepaidCombos = [rec, ...(state.spaPrepaidCombos || [])];
+        await persistSpaPrepaidComboToSupabase(rec);
+        return rec;
+      });
+      return sendJson(res, 201, { combo: cmb });
+    }
+
+    // POST /api/spa-crm/combos/:id/purchase — Customer buys Prepaid Combo -> 100% funds locked in Admin Combo Escrow + generates unique QR token!
+    const comboBuyMatch = pathname.match(/^\/api\/spa-crm\/combos\/([^/]+)\/purchase$/);
+    if (req.method === 'POST' && comboBuyMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      const comboId = decodeURIComponent(comboBuyMatch[1]);
+      const body = await readBody(req);
+
+      const txRes = await withTransactionLock(async () => {
+        const combo = (state.spaPrepaidCombos || []).find((c) => c.id === comboId && c.isActive !== false);
+        if (!combo) return { status: 404, body: { code: 'COMBO_NOT_FOUND', message: 'Không tìm thấy gói combo trả trước.' } };
+
+        const petPassport = body.petPassportId ? state.spaPetPassports.get(body.petPassportId) : null;
+        const petName = sanitizeText(body.petName || petPassport?.petName || 'Mochi', 80);
+        const totalSessions = Number(combo.totalSessions) || 1;
+        const totalPaid = Number(combo.totalPrice) || 0;
+        const perSessionValue = Math.round(totalPaid / totalSessions);
+        const expiresIso = new Date(Date.now() + (Number(combo.validityDays) || 90) * 86400 * 1000)
+          .toISOString()
+          .slice(0, 10);
+
+        const pass = {
+          id: `pass-${Date.now().toString(36)}-${crypto.randomInt(10, 99)}`,
+          comboId: combo.id,
+          comboTitle: combo.title,
+          spaAccountId: combo.spaAccountId,
+          spaName: combo.spaName,
+          customerUserId: String(auth.user.id),
+          customerEmail: auth.user.email,
+          customerName: auth.user.fullName || 'Khách hàng',
+          petPassportId: petPassport?.id || null,
+          petName,
+          totalSessions,
+          usedSessions: 0,
+          remainingSessions: totalSessions,
+          totalPaid,
+          perSessionValue,
+          escrowHeldAmount: totalPaid,
+          escrowReleasedAmount: 0,
+          platformCommissionEarned: 0,
+          escrowFrozen: false,
+          escrowFreezeReason: null,
+          qrToken: `PTK-${crypto.randomBytes(4).toString('hex').toUpperCase()}`,
+          status: 'ACTIVE',
+          expiresAt: expiresIso,
+          redemptionHistory: [],
+          purchasedAt: formatNowVi(),
+        };
+        state.spaCustomerPasses.set(pass.id, pass);
+        await persistSpaCustomerPassToSupabase(pass);
+        await recordSpaAuditLog({
+          actor: { actorType: 'CUSTOMER', subAccountId: null, actorName: pass.customerName, staffRole: 'CUSTOMER' },
+          action: 'PURCHASE_PREPAID_COMBO_ESCROW',
+          targetId: pass.id,
+          detail: `Mua "${combo.title}" (${totalPaid.toLocaleString('vi-VN')}₫ vào Ký quỹ Admin • QR: ${pass.qrToken})`,
+        });
+        return { status: 201, body: { pass } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // POST /api/spa-crm/passes/redeem-qr — Spa scans Customer's QR token -> deducts 1 session & releases 1 session progressively from Admin Escrow!
+    if (req.method === 'POST' && pathname === '/api/spa-crm/passes/redeem-qr') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (!isSpaOwnerOrAdmin(auth.user)) {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ nhân sự Spa mới được quét mã QR trừ buổi liệu trình.' });
+      }
+      const actor = extractSpaActor(req, auth.user);
+      const body = await readBody(req);
+      const qrToken = sanitizeText(body.qrToken || '', 40).toUpperCase();
+      if (!qrToken) {
+        return sendJson(res, 400, { code: 'VALIDATION_ERROR', message: 'Vui lòng quét hoặc nhập mã QR liệu trình của khách.' });
+      }
+
+      const txRes = await withTransactionLock(async () => {
+        const pass = Array.from(state.spaCustomerPasses.values()).find(
+          (ps) => String(ps.qrToken || '').toUpperCase() === qrToken
+        );
+        if (!pass) {
+          return { status: 404, body: { code: 'INVALID_QR_TOKEN', message: 'Mã QR liệu trình không tồn tại hoặc không hợp lệ.' } };
+        }
+        if (pass.escrowFrozen || pass.status === 'FROZEN') {
+          return {
+            status: 403,
+            body: { code: 'COMBO_ESCROW_FROZEN', message: `Admin đang tạm đóng băng quỹ gói combo này (${pass.escrowFreezeReason || 'Rà soát an toàn'}).` },
+          };
+        }
+        if (pass.remainingSessions <= 0 || pass.status === 'COMPLETED') {
+          return { status: 409, body: { code: 'NO_REMAINING_SESSIONS', message: 'Thẻ liệu trình này đã sử dụng hết số buổi.' } };
+        }
+
+        const cfg = state.spaCrmConfig || SEED_SPA_CRM_CONFIG;
+        const rate = Number(cfg.comboCommissionRate) || 0.1;
+        pass.usedSessions += 1;
+        pass.remainingSessions = Math.max(0, pass.totalSessions - pass.usedSessions);
+
+        // Progressive per-session escrow release (final session clears any rounding remainder)
+        const sessionGross =
+          pass.remainingSessions === 0
+            ? pass.escrowHeldAmount
+            : Math.min(pass.escrowHeldAmount, pass.perSessionValue);
+        const sessionCommission = Math.round(sessionGross * rate);
+        const sessionNetToSpa = Math.max(0, sessionGross - sessionCommission);
+
+        pass.escrowHeldAmount = Math.max(0, pass.escrowHeldAmount - sessionGross);
+        pass.escrowReleasedAmount += sessionNetToSpa;
+        pass.platformCommissionEarned += sessionCommission;
+        if (pass.remainingSessions === 0) pass.status = 'COMPLETED';
+
+        const entry = {
+          sessionNumber: pass.usedSessions,
+          grossValue: sessionGross,
+          platformCommission: sessionCommission,
+          netReleasedToSpa: sessionNetToSpa,
+          remainingAfter: pass.remainingSessions,
+          note: sanitizeText(body.note || `Check-in sử dụng buổi #${pass.usedSessions}/${pass.totalSessions}`, 200),
+          redeemedBy: actor.actorName,
+          at: formatNowVi(),
+        };
+        pass.redemptionHistory = [entry, ...(pass.redemptionHistory || [])];
+        await persistSpaCustomerPassToSupabase(pass);
+        await recordSpaAuditLog({
+          actor,
+          action: 'REDEEM_COMBO_QR_ESCROW_RELEASE',
+          targetId: pass.id,
+          detail: `Quét QR ${qrToken} trừ buổi #${pass.usedSessions}/${pass.totalSessions} (Còn ${pass.remainingSessions}) → Giải ngân dần +${sessionNetToSpa.toLocaleString('vi-VN')}₫ cho Spa (Quỹ còn giữ: ${pass.escrowHeldAmount.toLocaleString('vi-VN')}₫)`,
+        });
+        return { status: 200, body: { pass, redemption: entry } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // POST /api/admin/spa-crm/passes/:passId/escrow-freeze — Admin freezes/unfreezes prepaid combo escrow
+    const comboFreezeMatch = pathname.match(/^\/api\/admin\/spa-crm\/passes\/([^/]+)\/escrow-freeze$/);
+    if (req.method === 'POST' && comboFreezeMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Admin mới có quyền đóng băng ký quỹ gói combo.' });
+      }
+      const passId = decodeURIComponent(comboFreezeMatch[1]);
+      const body = await readBody(req);
+      const freeze = Boolean(body.freeze);
+
+      const txRes = await withTransactionLock(async () => {
+        const pass = state.spaCustomerPasses.get(passId);
+        if (!pass) return { status: 404, body: { code: 'PASS_NOT_FOUND', message: 'Không tìm thấy thẻ liệu trình.' } };
+        pass.escrowFrozen = freeze;
+        pass.escrowFreezeReason = freeze
+          ? sanitizeText(body.reason || 'Admin tạm đóng băng quỹ gói combo để bảo vệ tiền khách hàng', 240)
+          : null;
+        pass.status = freeze ? 'FROZEN' : pass.remainingSessions > 0 ? 'ACTIVE' : 'COMPLETED';
+        await persistSpaCustomerPassToSupabase(pass);
+        return { status: 200, body: { pass } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // POST /api/spa-crm/reminder-rules — Spa creates recurring care-cycle auto-reminder script
+    if (req.method === 'POST' && pathname === '/api/spa-crm/reminder-rules') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (!isSpaOwnerOrAdmin(auth.user)) {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Chủ Spa mới được tạo kịch bản nhắc lịch tự động.' });
+      }
+      const body = await readBody(req);
+      const title = sanitizeText(body.title || '', 140);
+      const cycleDays = Math.max(7, Math.min(90, Math.round(Number(body.cycleDays) || 21)));
+      if (title.length < 4) {
+        return sendJson(res, 400, { code: 'VALIDATION_ERROR', message: 'Vui lòng nhập tên kịch bản nhắc lịch.' });
+      }
+      const rule = await withTransactionLock(async () => {
+        const rec = {
+          id: `rem-rule-${Date.now().toString(36)}`,
+          spaAccountId: 'spa-acct-1',
+          title,
+          cycleDays,
+          promoCode: sanitizeText(body.promoCode || 'KHACHQUEN15', 30).toUpperCase(),
+          promoOffer: sanitizeText(body.promoOffer || 'Giảm 15% ưu đãi khách quen đặt lại', 180),
+          messageTemplate: sanitizeText(body.messageTemplate || `Đã đến chu kỳ ${cycleDays} ngày chăm sóc bé — đặt lịch lại ngay để nhận ưu đãi!`, 360),
+          isActive: true,
+          createdAt: formatNowVi(),
+        };
+        state.spaReminderRules = [rec, ...(state.spaReminderRules || [])];
+        await persistSpaReminderRuleToSupabase(rec);
+        return rec;
+      });
+      return sendJson(res, 201, { rule });
+    }
+
+    // POST /api/spa-crm/reminders/send — Spa sends cycle reminder (STRICTLY rate-limited by Admin maxAutoRemindersPerWeek!)
+    if (req.method === 'POST' && pathname === '/api/spa-crm/reminders/send') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (!isSpaOwnerOrAdmin(auth.user)) {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Chủ Spa mới được gửi nhắc lịch tự động.' });
+      }
+      const body = await readBody(req);
+
+      const txRes = await withTransactionLock(async () => {
+        const rule = (state.spaReminderRules || []).find((r) => r.id === body.ruleId) || state.spaReminderRules?.[0];
+        const pp = body.petPassportId ? state.spaPetPassports.get(body.petPassportId) : null;
+        const customerUserId = String(body.customerUserId || pp?.customerUserId || 'usr-101');
+        const customerEmail = sanitizeText(body.customerEmail || pp?.customerEmail || 'customer@petosory.vn', 120);
+        const petName = sanitizeText(body.petName || pp?.petName || 'Mochi', 80);
+
+        const cfg = state.spaCrmConfig || SEED_SPA_CRM_CONFIG;
+        const maxPerWeek = Math.max(1, Number(cfg.maxAutoRemindersPerWeek) || 2);
+        const sevenDaysAgo = Date.now() - 7 * 86400 * 1000;
+        const recentSentCount = (state.spaReminderLogs || []).filter(
+          (l) =>
+            String(l.customerUserId) === customerUserId &&
+            new Date(l.isoSentAt || 0).getTime() >= sevenDaysAgo
+        ).length;
+
+        if (recentSentCount >= maxPerWeek) {
+          return {
+            status: 429,
+            body: {
+              code: 'REMINDER_RATE_LIMIT_EXCEEDED',
+              message: `Vượt giới hạn chống làm phiền của Admin! Khách này đã nhận ${recentSentCount}/${maxPerWeek} tin nhắc lịch trong 7 ngày qua.`,
+            },
+          };
+        }
+
+        const log = {
+          id: `rem-log-${Date.now().toString(36)}-${crypto.randomInt(10, 99)}`,
+          ruleId: rule?.id || 'custom',
+          spaAccountId: 'spa-acct-1',
+          spaName: 'Petosory Flagship Spa & Pet Hotel',
+          customerUserId,
+          customerEmail,
+          petName,
+          cycleDays: rule?.cycleDays || 21,
+          promoCode: rule?.promoCode || 'KHACHQUEN15',
+          promoOffer: rule?.promoOffer || 'Giảm 15% ưu đãi khách quen',
+          message: sanitizeText(body.customMessage || rule?.messageTemplate || `Đã đến chu kỳ làm đẹp cho bé ${petName}!`, 360),
+          sentAt: formatNowVi(),
+          isoSentAt: new Date().toISOString(),
+        };
+        state.spaReminderLogs = [log, ...(state.spaReminderLogs || [])];
+        await persistSpaReminderLogToSupabase(log);
+        return { status: 201, body: { reminder: log, sentThisWeek: recentSentCount + 1, maxPerWeek } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // POST /api/spa-crm/internal-flags — Spa adds internal pet note or late/no-show customer flag (subject to Admin moderation!)
+    if (req.method === 'POST' && pathname === '/api/spa-crm/internal-flags') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (!isSpaOwnerOrAdmin(auth.user)) {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ nhân sự Spa mới được ghi nhận ghi chú nội bộ.' });
+      }
+      const actor = extractSpaActor(req, auth.user);
+      const body = await readBody(req);
+      const note = sanitizeText(body.note || '', 360);
+      if (note.length < 4) {
+        return sendJson(res, 400, { code: 'VALIDATION_ERROR', message: 'Vui lòng mô tả cụ thể, khách quan nội dung ghi chú/đánh dấu.' });
+      }
+      const flagType = ['PET_CARE_NOTE', 'LATE_ARRIVAL', 'NO_SHOW_HISTORY'].includes(String(body.flagType || '').toUpperCase())
+        ? String(body.flagType).toUpperCase()
+        : 'PET_CARE_NOTE';
+
+      const flag = await withTransactionLock(async () => {
+        const pp = body.petPassportId ? state.spaPetPassports.get(body.petPassportId) : null;
+        const rec = {
+          id: `flg-${Date.now().toString(36)}-${crypto.randomInt(10, 99)}`,
+          spaAccountId: 'spa-acct-1',
+          petPassportId: pp?.id || null,
+          customerUserId: String(body.customerUserId || pp?.customerUserId || 'usr-101'),
+          customerName: sanitizeText(body.customerName || pp?.ownerName || 'Nguyễn Thị Hương', 100),
+          petName: sanitizeText(body.petName || pp?.petName || 'Mochi', 80),
+          flagType,
+          note,
+          moderationStatus: 'ACTIVE',
+          adminModerationReason: null,
+          createdBy: actor.actorName,
+          createdAt: formatNowVi(),
+        };
+        state.spaInternalFlags = [rec, ...(state.spaInternalFlags || [])];
+        await persistSpaInternalFlagToSupabase(rec);
+        return rec;
+      });
+      return sendJson(res, 201, { flag });
+    }
+
+    // POST /api/admin/spa-crm/internal-flags/:flagId/moderate — Admin moderates Spa internal notes/flags (prevents subjective/unfair labeling!)
+    const flagModMatch = pathname.match(/^\/api\/admin\/spa-crm\/internal-flags\/([^/]+)\/moderate$/);
+    if (req.method === 'POST' && flagModMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Admin mới được kiểm duyệt nhãn đánh dấu khách hàng.' });
+      }
+      const flagId = decodeURIComponent(flagModMatch[1]);
+      const body = await readBody(req);
+      const status = String(body.status || '').toUpperCase();
+      if (!['APPROVED', 'REMOVED_SUBJECTIVE'].includes(status)) {
+        return sendJson(res, 400, { code: 'VALIDATION_ERROR', message: 'Trạng thái kiểm duyệt phải là APPROVED hoặc REMOVED_SUBJECTIVE.' });
+      }
+      const txRes = await withTransactionLock(async () => {
+        const flag = (state.spaInternalFlags || []).find((f) => f.id === flagId);
+        if (!flag) return { status: 404, body: { code: 'FLAG_NOT_FOUND', message: 'Không tìm thấy ghi chú/nhãn nội bộ.' } };
+        flag.moderationStatus = status;
+        flag.adminModerationReason = sanitizeText(
+          body.reason || (status === 'REMOVED_SUBJECTIVE' ? 'Nhãn mang tính cảm tính / thiếu bằng chứng khách quan — Admin đã gỡ bỏ' : 'Ghi chú chuyên môn khách quan hợp lệ'),
+          240
+        );
+        await persistSpaInternalFlagToSupabase(flag);
+        return { status: 200, body: { flag } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // POST /api/spa-crm/reviews — Customer submits Two-Way Review rating BOTH Spa quality AND Groomer quality!
+    if (req.method === 'POST' && pathname === '/api/spa-crm/reviews') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      const body = await readBody(req);
+      const spaRating = Math.max(1, Math.min(5, Math.round(Number(body.spaRating) || 5)));
+      const groomerRating = Math.max(1, Math.min(5, Math.round(Number(body.groomerRating) || 5)));
+
+      const review = await withTransactionLock(async () => {
+        const rec = {
+          id: `rv2-${Date.now().toString(36)}-${crypto.randomInt(10, 99)}`,
+          bookingId: body.bookingId ? sanitizeText(body.bookingId, 60) : null,
+          spaAccountId: 'spa-acct-1',
+          spaName: sanitizeText(body.spaName || 'Petosory Flagship Spa & Pet Hotel', 140),
+          groomerName: sanitizeText(body.groomerName || 'Lê Minh Thư (Master Groomer)', 100),
+          customerUserId: String(auth.user.id),
+          customerName: auth.user.fullName || 'Khách hàng',
+          petName: sanitizeText(body.petName || 'Mochi', 80),
+          spaRating,
+          groomerRating,
+          comment: sanitizeText(body.comment || '', 450),
+          createdAt: formatNowVi(),
+        };
+        state.spaTwoWayReviews = [rec, ...(state.spaTwoWayReviews || [])];
+        await persistSpaTwoWayReviewToSupabase(rec);
+        return rec;
+      });
+      return sendJson(res, 201, { review });
+    }
+
+    // PUT /api/admin/spa-crm/config — Admin configures Phone Masking after service & Weekly Auto-Reminder Frequency Cap!
+    if (req.method === 'PUT' && pathname === '/api/admin/spa-crm/config') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Admin mới được cấu hình bảo mật SĐT và tần suất nhắc lịch.' });
+      }
+      const body = await readBody(req);
+      const updated = await withTransactionLock(async () => {
+        const cfg = state.spaCrmConfig || structuredClone(SEED_SPA_CRM_CONFIG);
+        if (body.maskPhoneAfterService !== undefined) cfg.maskPhoneAfterService = Boolean(body.maskPhoneAfterService);
+        if (body.maxAutoRemindersPerWeek !== undefined) {
+          cfg.maxAutoRemindersPerWeek = Math.max(1, Math.min(10, Math.round(Number(body.maxAutoRemindersPerWeek) || 2)));
+        }
+        cfg.updatedBy = auth.user.fullName || 'Admin';
+        state.spaCrmConfig = cfg;
+        await persistSpaCrmConfigToSupabase(cfg);
+        return cfg;
+      });
+      return sendJson(res, 200, { config: updated });
+    }
+
+    // ==================== SECTION 6: SHOP <-> SPA CROSS-ECOSYSTEM (AFFILIATE, B2B WHOLESALE, CO-MARKETING) ====================
+
+    // GET /api/ecosystem/state — Strict role isolation (B2B wholesale prices are NEVER exposed to retail customers!)
+    if (req.method === 'GET' && pathname === '/api/ecosystem/state') {
+      const auth = authenticateRequest(req);
+      const user = auth.ok ? auth.user : null;
+      const role = user?.role || 'guest';
+      const isB2BPartnerOrAdmin = role === 'spa_owner' || role === 'shop_owner' || role === 'admin';
+
+      const allAff = state.ecoAffiliateCarts || [];
+      const visibleAff = isB2BPartnerOrAdmin
+        ? allAff
+        : user
+        ? allAff.filter(
+            (c) =>
+              String(c.customerUserId) === String(user.id) ||
+              (c.customerEmail && c.customerEmail === user.email)
+          )
+        : [];
+
+      const allComkt = state.ecoComarketing || [];
+      const visibleComkt = isB2BPartnerOrAdmin
+        ? allComkt
+        : allComkt.filter((c) => c.status === 'ACTIVE');
+
+      const allCc = state.ecoClickCollectParcels || [];
+      const visibleCc = isB2BPartnerOrAdmin
+        ? allCc
+        : user
+        ? allCc.filter(
+            (p) =>
+              String(p.customerUserId) === String(user.id) ||
+              (p.customerEmail && p.customerEmail === user.email)
+          )
+        : [];
+
+      return sendJson(res, 200, {
+        affiliateCarts: visibleAff,
+        spaAffiliateWallet:
+          role === 'spa_owner' || role === 'admin'
+            ? state.ecoSpaAffiliateWallet || { balance: 0, totalEarned: 0, ledger: [] }
+            : { balance: 0, totalEarned: 0, ledger: [] },
+        // STRICT B2B PRIVACY: Wholesale prices & B2B orders only visible to Spa Owner, Shop Owner & Admin!
+        b2bCatalog: isB2BPartnerOrAdmin ? state.ecoB2BCatalog || [] : [],
+        b2bOrders: isB2BPartnerOrAdmin ? state.ecoB2BOrders || [] : [],
+        b2bVerifications: isB2BPartnerOrAdmin ? state.ecoB2BVerifications || [] : [],
+        comarketingCampaigns: visibleComkt,
+        clickCollectParcels: visibleCc,
+        config: state.ecoConfig || SEED_ECO_CONFIG,
+      });
+    }
+
+    // POST /api/ecosystem/affiliate-carts — Spa creates a Shop Product Recommended Cart for a Customer with Affiliate Tracking!
+    if (req.method === 'POST' && pathname === '/api/ecosystem/affiliate-carts') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (!isSpaOwnerOrAdmin(auth.user)) {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Chủ Spa mới được tạo Giỏ hàng gợi ý sản phẩm gửi khách.' });
+      }
+      const actor = extractSpaActor(req, auth.user);
+      const body = await readBody(req);
+      const rawItems = Array.isArray(body.items) ? body.items : [];
+      if (rawItems.length === 0) {
+        return sendJson(res, 400, { code: 'VALIDATION_ERROR', message: 'Vui lòng chọn ít nhất 1 sản phẩm trên sàn để gợi ý.' });
+      }
+      const clinicalReason = sanitizeText(body.clinicalReason || '', 360);
+      if (clinicalReason.length < 4) {
+        return sendJson(res, 400, { code: 'VALIDATION_ERROR', message: 'Vui lòng ghi rõ lý do gợi ý sản phẩm cho bé.' });
+      }
+
+      const txRes = await withTransactionLock(async () => {
+        const items = [];
+        for (const it of rawItems) {
+          const prod = state.products.get(it.productId || it.id);
+          if (!prod) continue;
+          const qty = Math.max(1, Math.min(10, Math.round(Number(it.quantity) || 1)));
+          items.push({
+            id: prod.id,
+            name: prod.name,
+            price: Number(prod.price) || 0,
+            quantity: qty,
+            image: prod.image || '',
+          });
+        }
+        if (items.length === 0) {
+          return { status: 400, body: { code: 'PRODUCT_NOT_FOUND', message: 'Không tìm thấy sản phẩm hợp lệ trên sàn.' } };
+        }
+
+        const subtotal = items.reduce((s, it) => s + it.price * it.quantity, 0);
+        const cfg = state.ecoConfig || SEED_ECO_CONFIG;
+        const rate = Number(cfg.affiliateCommissionRate) || 0.08;
+        const commissionAmount = Math.round(subtotal * rate);
+        const pp = body.petPassportId ? state.spaPetPassports.get(body.petPassportId) : null;
+
+        const cart = {
+          id: `aff-cart-${Date.now().toString(36)}-${crypto.randomInt(10, 99)}`,
+          trackingCode: `AFF-${crypto.randomBytes(3).toString('hex').toUpperCase()}`,
+          spaAccountId: 'spa-acct-1',
+          spaName: 'Petosory Flagship Spa & Pet Hotel',
+          shopId: 'shop-flagship',
+          shopName: 'Petosory Flagship Store',
+          customerUserId: String(body.customerUserId || pp?.customerUserId || 'usr-101'),
+          customerEmail: sanitizeText(body.customerEmail || pp?.customerEmail || 'customer@petosory.vn', 120),
+          customerName: sanitizeText(body.customerName || pp?.ownerName || 'Nguyễn Thị Hương', 100),
+          petName: sanitizeText(body.petName || pp?.petName || 'Mochi', 80),
+          clinicalReason,
+          items,
+          subtotal,
+          commissionRate: rate,
+          commissionAmount,
+          status: 'SENT',
+          linkedOrderId: null,
+          purchasedAt: null,
+          createdBy: actor.actorName,
+          createdAt: formatNowVi(),
+        };
+
+        state.ecoAffiliateCarts = [cart, ...(state.ecoAffiliateCarts || [])];
+        await persistEcoAffiliateCartToSupabase(cart);
+        return { status: 201, body: { cart } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // POST /api/ecosystem/affiliate-carts/:id/buy — Customer buys Spa's Recommended Cart in 1 click -> Creates REAL Shop Order + Auto-credits Spa Affiliate Wallet!
+    const affBuyMatch = pathname.match(/^\/api\/ecosystem\/affiliate-carts\/([^/]+)\/buy$/);
+    if (req.method === 'POST' && affBuyMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      const cartId = decodeURIComponent(affBuyMatch[1]);
+
+      const txRes = await withTransactionLock(async () => {
+        const cart = (state.ecoAffiliateCarts || []).find((c) => c.id === cartId);
+        if (!cart) return { status: 404, body: { code: 'CART_NOT_FOUND', message: 'Không tìm thấy giỏ hàng gợi ý.' } };
+        if (
+          auth.user.role !== 'admin' &&
+          String(cart.customerUserId) !== String(auth.user.id) &&
+          cart.customerEmail !== auth.user.email
+        ) {
+          return { status: 403, body: { code: 'FORBIDDEN_NOT_TARGET_CUSTOMER', message: 'Giỏ hàng gợi ý này thuộc về khách hàng khác.' } };
+        }
+        if (cart.status === 'PURCHASED') {
+          return { status: 409, body: { code: 'ALREADY_PURCHASED', message: 'Bạn đã đặt mua giỏ hàng gợi ý này rồi.' } };
+        }
+
+        // Deduct real product stock & create REAL Order so Shop Owner sees it immediately in OrderManagement!
+        for (const it of cart.items) {
+          const prod = state.products.get(it.id);
+          if (prod && prod.stock >= it.quantity) {
+            prod.stock -= it.quantity;
+            await persistProductToSupabase(prod);
+          }
+        }
+
+        const orderId = `ORD-AFF-${crypto.randomInt(100000, 999999)}`;
+        const nowIso = new Date().toISOString();
+        const nowLabel = formatNowVi();
+        const realOrder = {
+          id: orderId,
+          userId: String(auth.user.id),
+          customerEmail: auth.user.email,
+          shopId: cart.shopId,
+          shopName: cart.shopName,
+          items: cart.items.map((it) => ({ ...it })),
+          subtotal: cart.subtotal,
+          shippingFee: 0,
+          discount: 0,
+          total: cart.subtotal,
+          paymentMethod: 'COD',
+          paymentStatus: 'PENDING_COD',
+          status: 'PENDING',
+          shippingInfo: {
+            fullName: auth.user.fullName || cart.customerName,
+            phone: auth.user.phone || '0912345678',
+            address: 'Số 15 Ngõ 91 Nguyễn Chí Thanh, Đống Đa, Hà Nội',
+            note: `Mua từ Giỏ gợi ý Spa (${cart.trackingCode} — Bé ${cart.petName})`,
+          },
+          affiliateTracking: {
+            cartId: cart.id,
+            trackingCode: cart.trackingCode,
+            spaAccountId: cart.spaAccountId,
+            spaName: cart.spaName,
+            commissionRate: cart.commissionRate,
+            commissionAmount: cart.commissionAmount,
+          },
+          createdAt: nowIso,
+          timeline: [
+            {
+              status: 'PENDING',
+              label: `Đặt hàng 1 chạm từ Giỏ gợi ý Spa (${cart.spaName} • Ref: ${cart.trackingCode})`,
+              at: nowLabel,
+            },
+          ],
+        };
+        state.orders.set(orderId, realOrder);
+        await persistOrderToSupabase(realOrder);
+
+        // Update Affiliate Cart & Auto-credit Spa Owner's Affiliate Commission Wallet!
+        cart.status = 'PURCHASED';
+        cart.linkedOrderId = orderId;
+        cart.purchasedAt = nowLabel;
+        await persistEcoAffiliateCartToSupabase(cart);
+
+        const wallet = state.ecoSpaAffiliateWallet || { balance: 0, totalEarned: 0, ledger: [] };
+        wallet.balance += cart.commissionAmount;
+        wallet.totalEarned += cart.commissionAmount;
+        wallet.ledger = [
+          {
+            id: `aff-tx-${Date.now().toString(36)}`,
+            trackingCode: cart.trackingCode,
+            orderId,
+            shopName: cart.shopName,
+            customerName: cart.customerName,
+            orderSubtotal: cart.subtotal,
+            commissionRate: cart.commissionRate,
+            commissionAmount: cart.commissionAmount,
+            at: nowLabel,
+          },
+          ...(wallet.ledger || []),
+        ];
+        state.ecoSpaAffiliateWallet = wallet;
+
+        return { status: 201, body: { cart, order: realOrder, spaAffiliateWallet: wallet } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // POST /api/ecosystem/b2b-catalog — Shop Owner creates/updates B2B Wholesale Consumable listing (ONLY visible to Spa Owners!)
+    if (req.method === 'POST' && pathname === '/api/ecosystem/b2b-catalog') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'shop_owner' && auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Chủ Shop hoặc Admin mới được thiết lập bảng giá sỉ B2B.' });
+      }
+      const body = await readBody(req);
+      const name = sanitizeText(body.name || '', 160);
+      if (name.length < 4) {
+        return sendJson(res, 400, { code: 'VALIDATION_ERROR', message: 'Vui lòng nhập tên vật tư tiêu hao bán sỉ.' });
+      }
+      const retailPrice = Math.max(10000, Math.round(Number(body.retailPrice) || 500000));
+      const wholesalePrice = Math.max(10000, Math.round(Number(body.wholesalePrice) || 350000));
+      const minOrderQty = Math.max(1, Math.round(Number(body.minOrderQty) || 2));
+      const tier2Qty = Math.max(minOrderQty + 1, Math.round(Number(body.tier2Qty) || 5));
+      const tier2Price = Math.max(10000, Math.round(Number(body.tier2Price) || Math.round(wholesalePrice * 0.9)));
+
+      const item = await withTransactionLock(async () => {
+        const rec = {
+          id: `b2b-${Date.now().toString(36)}-${crypto.randomInt(10, 99)}`,
+          shopId: 'shop-flagship',
+          shopName: 'Petosory Flagship Store',
+          sku: sanitizeText(body.sku || `B2B-${crypto.randomInt(100, 999)}`, 40).toUpperCase(),
+          name,
+          category: sanitizeText(body.category || 'Vật tư tiêu hao Spa', 80),
+          unitLabel: sanitizeText(body.unitLabel || 'Can / Thùng', 40),
+          image: sanitizeText(body.image || 'https://images.unsplash.com/photo-1583511655857-d19b40a7a54e?auto=format&fit=crop&w=600&q=80', 500),
+          retailPrice,
+          wholesalePrice,
+          minOrderQty,
+          tier2Qty,
+          tier2Price,
+          stock: Math.max(1, Math.round(Number(body.stock) || 50)),
+          isActive: true,
+          createdAt: formatNowVi(),
+        };
+        state.ecoB2BCatalog = [rec, ...(state.ecoB2BCatalog || [])];
+        await persistEcoB2BCatalogToSupabase(rec);
+        return rec;
+      });
+      return sendJson(res, 201, { item });
+    }
+
+    // POST /api/ecosystem/b2b-orders — Strictly Verified Spa Owner places B2B Consumable Wholesale Order!
+    if (req.method === 'POST' && pathname === '/api/ecosystem/b2b-orders') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (!isSpaOwnerOrAdmin(auth.user)) {
+        return sendJson(res, 403, { code: 'FORBIDDEN_B2B_ONLY', message: 'Kênh nhập sỉ B2B chỉ dành riêng cho tài khoản đối tác Spa Owner đã xác minh.' });
+      }
+      const body = await readBody(req);
+      const rawItems = Array.isArray(body.items) ? body.items : [];
+      if (rawItems.length === 0) {
+        return sendJson(res, 400, { code: 'VALIDATION_ERROR', message: 'Vui lòng chọn ít nhất 1 vật tư sỉ.' });
+      }
+
+      const txRes = await withTransactionLock(async () => {
+        // Admin B2B Verification Gate!
+        const spaVer = (state.ecoB2BVerifications || []).find((v) => v.accountId === 'spa-acct-1');
+        if (!spaVer || spaVer.status !== 'VERIFIED') {
+          return {
+            status: 403,
+            body: {
+              code: 'B2B_ACCOUNT_NOT_VERIFIED',
+              message: 'Tài khoản B2B của Spa chưa được Admin xác minh (hoặc đang tạm đình chỉ) — chưa thể đặt nhập sỉ!',
+            },
+          };
+        }
+
+        const items = [];
+        for (const it of rawItems) {
+          const catItem = (state.ecoB2BCatalog || []).find((c) => c.id === it.itemId);
+          if (!catItem) continue;
+          const qty = Math.max(1, Math.round(Number(it.quantity) || 1));
+          if (qty < catItem.minOrderQty) {
+            return {
+              status: 400,
+              body: {
+                code: 'MOQ_NOT_MET',
+                message: `Vật tư "${catItem.name}" yêu cầu đặt sỉ tối thiểu ${catItem.minOrderQty} ${catItem.unitLabel}.`,
+              },
+            };
+          }
+          const unitPrice = resolveB2BUnitPrice(catItem, qty);
+          items.push({
+            itemId: catItem.id,
+            sku: catItem.sku,
+            name: catItem.name,
+            unitLabel: catItem.unitLabel,
+            quantity: qty,
+            unitPrice,
+            lineTotal: unitPrice * qty,
+            appliedTier2: qty >= catItem.tier2Qty,
+          });
+        }
+        if (items.length === 0) {
+          return { status: 400, body: { code: 'ITEM_NOT_FOUND', message: 'Không tìm thấy vật tư sỉ hợp lệ.' } };
+        }
+
+        const subtotal = items.reduce((s, it) => s + it.lineTotal, 0);
+        const cfg = state.ecoConfig || SEED_ECO_CONFIG;
+        const b2bFeeRate = Number(cfg.b2bPlatformFeeRate) || 0.025;
+        const b2bPlatformFee = Math.round(subtotal * b2bFeeRate);
+        const vatAmount = Math.round(subtotal * 0.08);
+        const totalPayable = subtotal + vatAmount;
+        const netPayoutToShop = Math.max(0, subtotal - b2bPlatformFee);
+        const nowLabel = formatNowVi();
+
+        const ord = {
+          id: `B2B-${crypto.randomInt(100000, 999999)}`,
+          spaAccountId: 'spa-acct-1',
+          spaName: 'Petosory Flagship Spa & Pet Hotel',
+          shopId: 'shop-flagship',
+          shopName: 'Petosory Flagship Store',
+          items,
+          subtotal,
+          b2bFeeRate,
+          b2bPlatformFee,
+          vatAmount,
+          totalPayable,
+          netPayoutToShop,
+          restockCycleDays: Math.max(0, Math.round(Number(body.restockCycleDays) || 0)),
+          status: 'PENDING_SHOP',
+          invoiceCode: null,
+          invoiceIssuedAt: null,
+          note: sanitizeText(body.note || '', 300),
+          createdAt: nowLabel,
+          updatedAt: nowLabel,
+        };
+        state.ecoB2BOrders = [ord, ...(state.ecoB2BOrders || [])];
+        await persistEcoB2BOrderToSupabase(ord);
+        return { status: 201, body: { order: ord } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // PATCH /api/ecosystem/b2b-orders/:id/status — Shop Owner approves & fulfills B2B wholesale order!
+    const b2bStatusMatch = pathname.match(/^\/api\/ecosystem\/b2b-orders\/([^/]+)\/status$/);
+    if (req.method === 'PATCH' && b2bStatusMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'shop_owner' && auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Chủ Shop hoặc Admin mới được duyệt & giao đơn sỉ.' });
+      }
+      const orderId = decodeURIComponent(b2bStatusMatch[1]);
+      const body = await readBody(req);
+      const nextStatus = String(body.status || '').toUpperCase();
+      if (!['APPROVED', 'SHIPPING', 'DELIVERED', 'CANCELLED'].includes(nextStatus)) {
+        return sendJson(res, 400, { code: 'VALIDATION_ERROR', message: 'Trạng thái đơn sỉ không hợp lệ.' });
+      }
+      const txRes = await withTransactionLock(async () => {
+        const ord = (state.ecoB2BOrders || []).find((o) => o.id === orderId);
+        if (!ord) return { status: 404, body: { code: 'ORDER_NOT_FOUND', message: 'Không tìm thấy đơn nhập sỉ.' } };
+        ord.status = nextStatus;
+        ord.updatedAt = formatNowVi();
+        await persistEcoB2BOrderToSupabase(ord);
+        return { status: 200, body: { order: ord } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // POST /api/admin/ecosystem/b2b-verify — Admin verifies or suspends B2B partner eligibility
+    if (req.method === 'POST' && pathname === '/api/admin/ecosystem/b2b-verify') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Admin mới được xác minh tư cách B2B.' });
+      }
+      const body = await readBody(req);
+      const accountId = sanitizeText(body.accountId || '', 60);
+      const status = String(body.status || '').toUpperCase();
+      if (!accountId || !['VERIFIED', 'SUSPENDED', 'PENDING'].includes(status)) {
+        return sendJson(res, 400, { code: 'VALIDATION_ERROR', message: 'Thiếu mã tài khoản hoặc trạng thái B2B không hợp lệ.' });
+      }
+      const txRes = await withTransactionLock(async () => {
+        const list = state.ecoB2BVerifications || [];
+        const ver = list.find((v) => v.accountId === accountId);
+        if (!ver) return { status: 404, body: { code: 'NOT_FOUND', message: 'Không tìm thấy hồ sơ B2B.' } };
+        ver.status = status;
+        ver.adminNote = sanitizeText(
+          body.adminNote || (status === 'VERIFIED' ? 'Admin xác minh đủ tư cách mua/bán sỉ B2B' : 'Admin tạm đình chỉ quyền giao dịch sỉ B2B'),
+          240
+        );
+        ver.verifiedAt = formatNowVi();
+        await persistEcoB2BVerificationToSupabase(ver);
+        return { status: 200, body: { verification: ver } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // POST /api/admin/ecosystem/b2b-orders/:id/invoice — Admin issues dedicated B2B VAT Invoice & Reconciliation!
+    const b2bInvMatch = pathname.match(/^\/api\/admin\/ecosystem\/b2b-orders\/([^/]+)\/invoice$/);
+    if (req.method === 'POST' && b2bInvMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Admin mới được xuất hóa đơn VAT đối soát B2B.' });
+      }
+      const orderId = decodeURIComponent(b2bInvMatch[1]);
+      const txRes = await withTransactionLock(async () => {
+        const ord = (state.ecoB2BOrders || []).find((o) => o.id === orderId);
+        if (!ord) return { status: 404, body: { code: 'ORDER_NOT_FOUND', message: 'Không tìm thấy đơn B2B.' } };
+        ord.invoiceCode = ord.invoiceCode || `INV-B2B-${Date.now().toString().slice(-6)}`;
+        ord.invoiceIssuedAt = formatNowVi();
+        await persistEcoB2BOrderToSupabase(ord);
+        return { status: 200, body: { order: ord } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // POST /api/ecosystem/comarketing — Spa Owner or Shop Owner proposes a Cross-Partner Co-marketing Voucher!
+    if (req.method === 'POST' && pathname === '/api/ecosystem/comarketing') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (!['spa_owner', 'shop_owner', 'admin'].includes(auth.user.role)) {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Chủ Spa hoặc Chủ Shop mới được đề xuất chiến dịch Voucher chéo.' });
+      }
+      const body = await readBody(req);
+      const title = sanitizeText(body.title || '', 180);
+      const voucherCode = sanitizeText(body.voucherCode || '', 30).toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+      if (title.length < 4 || voucherCode.length < 4) {
+        return sendJson(res, 400, { code: 'VALIDATION_ERROR', message: 'Vui lòng nhập tên chiến dịch và mã voucher (tối thiểu 4 ký tự).' });
+      }
+
+      const camp = await withTransactionLock(async () => {
+        const direction = body.direction === 'SHOP_TO_SPA' ? 'SHOP_TO_SPA' : 'SPA_TO_SHOP';
+        const rec = {
+          id: `comkt-${Date.now().toString(36)}-${crypto.randomInt(10, 99)}`,
+          title,
+          direction,
+          initiatorRole: auth.user.role,
+          spaAccountId: 'spa-acct-1',
+          spaName: 'Petosory Flagship Spa & Pet Hotel',
+          shopId: 'shop-flagship',
+          shopName: 'Petosory Flagship Store',
+          voucherCode,
+          discountType: body.discountType === 'percent' ? 'percent' : 'fixed',
+          discountValue: Math.max(5, Math.round(Number(body.discountValue) || 50000)),
+          minTriggerAmount: Math.max(0, Math.round(Number(body.minTriggerAmount) || 200000)),
+          minRedeemAmount: Math.max(0, Math.round(Number(body.minRedeemAmount) || 200000)),
+          areaTag: sanitizeText(body.areaTag || 'Quận Đống Đa, Hà Nội', 100),
+          status: 'PROPOSED',
+          acceptedBy: null,
+          acceptedAt: null,
+          claimedByUsers: [],
+          redeemedCount: 0,
+          attributedGmv: 0,
+          createdAt: formatNowVi(),
+        };
+        state.ecoComarketing = [rec, ...(state.ecoComarketing || [])];
+        await persistEcoComarketingToSupabase(rec);
+        return rec;
+      });
+      return sendJson(res, 201, { campaign: camp });
+    }
+
+    // POST /api/ecosystem/comarketing/:id/accept — Counterpart Partner shakes hands & activates Co-marketing Voucher (registers into real state.vouchers!)
+    const comktAcceptMatch = pathname.match(/^\/api\/ecosystem\/comarketing\/([^/]+)\/accept$/);
+    if (req.method === 'POST' && comktAcceptMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (!['spa_owner', 'shop_owner', 'admin'].includes(auth.user.role)) {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Không có quyền duyệt chiến dịch bắt tay chéo.' });
+      }
+      const campId = decodeURIComponent(comktAcceptMatch[1]);
+      const txRes = await withTransactionLock(async () => {
+        const camp = (state.ecoComarketing || []).find((c) => c.id === campId);
+        if (!camp) return { status: 404, body: { code: 'CAMPAIGN_NOT_FOUND', message: 'Không tìm thấy chiến dịch.' } };
+        if (auth.user.role !== 'admin' && auth.user.role === camp.initiatorRole) {
+          return {
+            status: 403,
+            body: { code: 'COUNTERPART_REQUIRED', message: 'Cần bên đối tác còn lại xác nhận bắt tay để kích hoạt voucher chéo!' },
+          };
+        }
+        camp.status = 'ACTIVE';
+        camp.acceptedBy = auth.user.fullName || auth.user.role;
+        camp.acceptedAt = formatNowVi();
+        await persistEcoComarketingToSupabase(camp);
+
+        // Register real usable voucher into state.vouchers (booking for SHOP_TO_SPA, shopping for SPA_TO_SHOP!)
+        state.vouchers.set(camp.voucherCode, {
+          code: camp.voucherCode,
+          category: camp.direction === 'SHOP_TO_SPA' ? 'booking' : 'shopping',
+          type: camp.discountType,
+          value: camp.discountValue,
+          maxDiscount: camp.discountType === 'percent' ? 150000 : camp.discountValue,
+          minOrderValue: camp.minRedeemAmount,
+          usageLimit: 500,
+          usedCount: 0,
+          isActive: true,
+          isComarketing: true,
+          campaignId: camp.id,
+        });
+        return { status: 200, body: { campaign: camp } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // POST /api/ecosystem/comarketing/:id/claim — Customer claims active Co-marketing Voucher
+    const comktClaimMatch = pathname.match(/^\/api\/ecosystem\/comarketing\/([^/]+)\/claim$/);
+    if (req.method === 'POST' && comktClaimMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      const campId = decodeURIComponent(comktClaimMatch[1]);
+      const txRes = await withTransactionLock(async () => {
+        const camp = (state.ecoComarketing || []).find((c) => c.id === campId && c.status === 'ACTIVE');
+        if (!camp) return { status: 404, body: { code: 'CAMPAIGN_NOT_ACTIVE', message: 'Chiến dịch voucher chéo chưa kích hoạt.' } };
+        camp.claimedByUsers = Array.isArray(camp.claimedByUsers) ? camp.claimedByUsers : [];
+        if (!camp.claimedByUsers.includes(String(auth.user.id))) {
+          camp.claimedByUsers.push(String(auth.user.id));
+          await persistEcoComarketingToSupabase(camp);
+        }
+        return { status: 200, body: { campaign: camp } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // POST /api/ecosystem/comarketing/:id/redeem — Customer redeems Co-marketing Voucher (enforces Admin Stacking Rule!)
+    const comktRedeemMatch = pathname.match(/^\/api\/ecosystem\/comarketing\/([^/]+)\/redeem$/);
+    if (req.method === 'POST' && comktRedeemMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      const campId = decodeURIComponent(comktRedeemMatch[1]);
+      const body = await readBody(req);
+      const txRes = await withTransactionLock(async () => {
+        const camp = (state.ecoComarketing || []).find((c) => c.id === campId && c.status === 'ACTIVE');
+        if (!camp) return { status: 404, body: { code: 'CAMPAIGN_NOT_ACTIVE', message: 'Chiến dịch voucher chéo không hoạt động.' } };
+        const cfg = state.ecoConfig || SEED_ECO_CONFIG;
+        if (body.stackWithOtherVoucher && !cfg.allowComarketingStacking) {
+          return {
+            status: 409,
+            body: {
+              code: 'VOUCHER_STACKING_BLOCKED',
+              message: 'Quy tắc Admin hiện đang tắt cộng dồn mã khuyến mãi chéo với mã giảm giá khác!',
+            },
+          };
+        }
+        const orderValue = Math.max(camp.minRedeemAmount || 250000, Number(body.orderValue) || 350000);
+        camp.redeemedCount = (Number(camp.redeemedCount) || 0) + 1;
+        camp.attributedGmv = (Number(camp.attributedGmv) || 0) + orderValue;
+        await persistEcoComarketingToSupabase(camp);
+        return { status: 200, body: { campaign: camp, appliedDiscount: camp.discountValue } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // PUT /api/admin/ecosystem/config — Admin configures Affiliate Commission %, B2B Fee % & Co-marketing Voucher Stacking Rule!
+    if (req.method === 'PUT' && pathname === '/api/admin/ecosystem/config') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Admin mới được cấu hình chính sách hệ sinh thái.' });
+      }
+      const body = await readBody(req);
+      const updated = await withTransactionLock(async () => {
+        const cfg = state.ecoConfig || structuredClone(SEED_ECO_CONFIG);
+        if (body.affiliateCommissionRate !== undefined) {
+          cfg.affiliateCommissionRate = Math.max(0.01, Math.min(0.3, Number(body.affiliateCommissionRate)));
+        }
+        if (body.b2bPlatformFeeRate !== undefined) {
+          cfg.b2bPlatformFeeRate = Math.max(0, Math.min(0.15, Number(body.b2bPlatformFeeRate)));
+        }
+        if (body.allowComarketingStacking !== undefined) {
+          cfg.allowComarketingStacking = Boolean(body.allowComarketingStacking);
+        }
+        cfg.updatedBy = auth.user.fullName || 'Admin';
+        state.ecoConfig = cfg;
+        await persistEcoConfigToSupabase(cfg);
+        return cfg;
+      });
+      return sendJson(res, 200, { config: updated });
+    }
+
+    // --- CLICK & COLLECT / BOARDING SUPPLY CUSTODY CHAIN (Customer -> Shop -> Spa Branch -> Customer | Admin Liability) ---
+
+    // POST /api/ecosystem/click-collect — Customer creates Click & Collect / Boarding Supply parcel delivered straight to Spa Branch!
+    if (req.method === 'POST' && pathname === '/api/ecosystem/click-collect') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      const body = await readBody(req);
+
+      const txRes = await withTransactionLock(async () => {
+        const spaId = sanitizeText(body.spaId || 'real-pethealth-tqd', 80);
+        const spaObj = state.spas.get(spaId) || Array.from(state.spas.values())[0];
+        const spaName = sanitizeText(body.spaName || spaObj?.name || 'Bệnh viện Thú y PetHealth – 55 Trần Quang Diệu', 160);
+        const spaBranchAddress = sanitizeText(
+          body.spaBranchAddress || spaObj?.address || '55 Trần Quang Diệu, Ô Chợ Dừa, Đống Đa, Hà Nội',
+          240
+        );
+        const booking = body.bookingId ? state.bookings.get(body.bookingId) : null;
+        const bookingCode = sanitizeText(body.bookingCode || booking?.bookingCode || 'SPA-0001', 40);
+        const petName = sanitizeText(body.petName || booking?.petName || 'Mochi', 80);
+        const purpose = body.purpose === 'USE_FOR_BOARDING' ? 'USE_FOR_BOARDING' : 'COLLECT_AT_SPA';
+
+        // Resolve items either from explicit productIds/items or existing Checkout order
+        let items = [];
+        const rawItems = Array.isArray(body.items) ? body.items : [];
+        for (const it of rawItems) {
+          const prod = state.products.get(it.productId || it.id);
+          if (prod) {
+            const qty = Math.max(1, Math.min(20, Math.round(Number(it.quantity) || 1)));
+            items.push({ id: prod.id, name: prod.name, price: Number(prod.price) || 0, quantity: qty, image: prod.image || '' });
+          } else if (it.name) {
+            items.push({
+              id: sanitizeText(it.id || `itm-${crypto.randomInt(100, 999)}`, 60),
+              name: sanitizeText(it.name, 140),
+              price: Math.max(0, Number(it.price) || 0),
+              quantity: Math.max(1, Math.round(Number(it.quantity) || 1)),
+              image: sanitizeText(it.image || '', 500),
+            });
+          }
+        }
+        if (items.length === 0) {
+          return { status: 400, body: { code: 'VALIDATION_ERROR', message: 'Vui lòng chọn ít nhất 1 sản phẩm để giao tới Chi nhánh Spa.' } };
+        }
+
+        const subtotal = items.reduce((s, it) => s + it.price * it.quantity, 0);
+        const nowLabel = formatNowVi();
+        let orderId = sanitizeText(body.orderId || '', 60);
+
+        // If initiated directly from /bookings (not via CheckoutPage), create a real linked Shop Order too!
+        if (!orderId) {
+          orderId = `ORD-CC-${crypto.randomInt(100000, 999999)}`;
+          const newOrd = {
+            id: orderId,
+            userId: String(auth.user.id),
+            customerEmail: auth.user.email,
+            shopId: 'shop-flagship',
+            shopName: 'Petosory Flagship Store',
+            items,
+            subtotal,
+            shippingFee: 0,
+            discount: 0,
+            total: subtotal,
+            paymentMethod: 'COD',
+            paymentStatus: 'PENDING_COD',
+            status: 'PENDING',
+            shippingInfo: {
+              fullName: `${auth.user.fullName || 'Khách hàng'} (Nhận hộ tại ${spaName})`,
+              phone: auth.user.phone || '0912345678',
+              address: spaBranchAddress,
+              note: `[CLICK & COLLECT • ${purpose}] Mã lịch: ${bookingCode} • Bé: ${petName}`,
+            },
+            clickCollectMeta: { spaId, spaName, spaBranchAddress, bookingId: booking?.id || null, bookingCode, petName, purpose },
+            createdAt: new Date().toISOString(),
+            timeline: [
+              {
+                status: 'PENDING',
+                label: `Đặt giao tới điểm nhận kết hợp ${spaName} (Mã lịch ${bookingCode} • Bé ${petName})`,
+                at: nowLabel,
+              },
+            ],
+          };
+          state.orders.set(orderId, newOrd);
+          await persistOrderToSupabase(newOrd);
+        }
+
+        const parcel = {
+          id: `cc-${Date.now().toString(36)}-${crypto.randomInt(10, 99)}`,
+          parcelCode: `PKG-${crypto.randomBytes(3).toString('hex').toUpperCase()}`,
+          orderId,
+          bookingId: booking?.id || (body.bookingId ? sanitizeText(body.bookingId, 60) : null),
+          bookingCode,
+          customerUserId: String(auth.user.id),
+          customerEmail: auth.user.email,
+          customerName: auth.user.fullName || 'Khách hàng',
+          petName,
+          shopId: 'shop-flagship',
+          shopName: 'Petosory Flagship Store',
+          spaId,
+          spaName,
+          spaBranchAddress,
+          purpose,
+          items,
+          subtotal,
+          status: 'ORDER_PLACED',
+          currentCustodian: 'SHOP_OWNER',
+          shopDispatchNote: null,
+          shopDispatchPhotoUrl: null,
+          shopDispatchedAt: null,
+          spaReceiveNote: null,
+          spaReceivePhotoUrl: null,
+          spaReceivedAt: null,
+          spaUsageNote: null,
+          spaUsagePhotoUrl: null,
+          spaUsedAt: null,
+          spaHandoverNote: null,
+          spaHandoverPhotoUrl: null,
+          spaHandedOverAt: null,
+          customerConfirmedHandover: false,
+          customerConfirmedAt: null,
+          issueType: null,
+          issueNote: null,
+          adminLiabilityParty: null,
+          adminResolutionNote: null,
+          adminResolvedAt: null,
+          custodyTimeline: [
+            {
+              stage: 'ORDER_PLACED',
+              custodian: 'SHOP_OWNER',
+              actor: auth.user.fullName || 'Khách hàng',
+              note: `Đặt giao thẳng tới ${spaName} (${spaBranchAddress}) • Mã lịch ${bookingCode} • Bé ${petName} • Mục đích: ${purpose}`,
+              photoUrl: null,
+              at: nowLabel,
+            },
+          ],
+          createdAt: nowLabel,
+          updatedAt: nowLabel,
+        };
+        parcel.custodyHash = computeCustodyHash(parcel);
+        state.ecoClickCollectParcels = [parcel, ...(state.ecoClickCollectParcels || [])];
+        await persistEcoClickCollectToSupabase(parcel);
+        return { status: 201, body: { parcel } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // PATCH /api/ecosystem/click-collect/:id/shop-dispatch — Shop Owner dispatches parcel to exact Spa branch address labeled with booking code & pet name!
+    const ccShopMatch = pathname.match(/^\/api\/ecosystem\/click-collect\/([^/]+)\/shop-dispatch$/);
+    if (req.method === 'PATCH' && ccShopMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'shop_owner' && auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Chủ Shop mới được xác nhận giao kiện hàng đến Chi nhánh Spa.' });
+      }
+      const parcelId = decodeURIComponent(ccShopMatch[1]);
+      const body = await readBody(req);
+
+      const txRes = await withTransactionLock(async () => {
+        const p = (state.ecoClickCollectParcels || []).find((x) => x.id === parcelId);
+        if (!p) return { status: 404, body: { code: 'PARCEL_NOT_FOUND', message: 'Không tìm thấy kiện hàng Click & Collect.' } };
+
+        const nowLabel = formatNowVi();
+        const note = sanitizeText(
+          body.note || `Đã dán tem mã lịch ${p.bookingCode} & tên bé ${p.petName}, giao thẳng tới ${p.spaName} (${p.spaBranchAddress})`,
+          300
+        );
+        const photoUrl = sanitizeText(
+          body.photoUrl || 'https://images.unsplash.com/photo-1583511655857-d19b40a7a54e?auto=format&fit=crop&w=700&q=80',
+          500
+        );
+        p.status = 'SHOP_DISPATCHED_TO_SPA';
+        p.currentCustodian = 'SHOP_OWNER';
+        p.shopDispatchNote = note;
+        p.shopDispatchPhotoUrl = photoUrl;
+        p.shopDispatchedAt = nowLabel;
+        p.updatedAt = nowLabel;
+        p.custodyTimeline.push({
+          stage: 'SHOP_DISPATCHED_TO_SPA',
+          custodian: 'SHOP_OWNER',
+          actor: auth.user.fullName || 'Shop Owner',
+          note,
+          photoUrl,
+          at: nowLabel,
+        });
+        p.custodyHash = computeCustodyHash(p);
+        await persistEcoClickCollectToSupabase(p);
+        return { status: 200, body: { parcel: p } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // PATCH /api/ecosystem/click-collect/:id/spa-action — Spa Owner confirms proxy receipt (custody shifts Shop -> Spa!), boarding usage, or handover to Customer!
+    const ccSpaMatch = pathname.match(/^\/api\/ecosystem\/click-collect\/([^/]+)\/spa-action$/);
+    if (req.method === 'PATCH' && ccSpaMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (!isSpaOwnerOrAdmin(auth.user)) {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Chủ Spa mới được xác nhận nhận hộ / sử dụng / bàn giao kiện hàng.' });
+      }
+      const actor = extractSpaActor(req, auth.user);
+      const parcelId = decodeURIComponent(ccSpaMatch[1]);
+      const body = await readBody(req);
+      const action = String(body.action || '').toUpperCase();
+      if (!['RECEIVE_PROXY', 'USE_FOR_BOARDING', 'HANDOVER_TO_CUSTOMER'].includes(action)) {
+        return sendJson(res, 400, { code: 'VALIDATION_ERROR', message: 'Thao tác Spa phải là RECEIVE_PROXY, USE_FOR_BOARDING hoặc HANDOVER_TO_CUSTOMER.' });
+      }
+
+      const txRes = await withTransactionLock(async () => {
+        const p = (state.ecoClickCollectParcels || []).find((x) => x.id === parcelId);
+        if (!p) return { status: 404, body: { code: 'PARCEL_NOT_FOUND', message: 'Không tìm thấy kiện hàng.' } };
+
+        if (action === 'RECEIVE_PROXY' && p.status === 'ORDER_PLACED') {
+          return {
+            status: 409,
+            body: { code: 'PARCEL_NOT_DISPATCHED_YET', message: 'Shop chưa xác nhận gửi kiện hàng tới chi nhánh Spa!' },
+          };
+        }
+
+        const nowLabel = formatNowVi();
+        const photoUrl = sanitizeText(body.photoUrl || '', 500) || null;
+
+        if (action === 'RECEIVE_PROXY') {
+          p.status = 'SPA_RECEIVED_PROXY';
+          p.currentCustodian = 'SPA_OWNER'; // LIABILITY TRANSFERS FROM SHOP -> SPA!
+          p.spaReceiveNote = sanitizeText(body.note || `Quầy lễ tân Spa đã kiểm tra nguyên vẹn tem ${p.parcelCode} và lưu kho riêng cho bé ${p.petName}`, 300);
+          p.spaReceivePhotoUrl = photoUrl || 'https://images.unsplash.com/photo-1548199973-03cce0bbc87b?auto=format&fit=crop&w=700&q=80';
+          p.spaReceivedAt = nowLabel;
+          p.custodyTimeline.push({
+            stage: 'SPA_RECEIVED_PROXY',
+            custodian: 'SPA_OWNER',
+            actor: actor.actorName,
+            note: p.spaReceiveNote,
+            photoUrl: p.spaReceivePhotoUrl,
+            at: nowLabel,
+          });
+        } else if (action === 'USE_FOR_BOARDING') {
+          p.status = 'SPA_USED_FOR_BOARDING';
+          p.currentCustodian = 'SPA_OWNER';
+          p.spaUsageNote = sanitizeText(body.note || `Đã mở đúng khẩu phần thức ăn/đồ chơi riêng khách gửi cho bé ${p.petName} trong ca lưu trú`, 300);
+          p.spaUsagePhotoUrl = photoUrl || 'https://images.unsplash.com/photo-1587300003388-59208cc962cb?auto=format&fit=crop&w=700&q=80';
+          p.spaUsedAt = nowLabel;
+          p.custodyTimeline.push({
+            stage: 'SPA_USED_FOR_BOARDING',
+            custodian: 'SPA_OWNER',
+            actor: actor.actorName,
+            note: p.spaUsageNote,
+            photoUrl: p.spaUsagePhotoUrl,
+            at: nowLabel,
+          });
+        } else {
+          p.status = 'HANDED_TO_CUSTOMER';
+          p.currentCustodian = 'CUSTOMER';
+          p.spaHandoverNote = sanitizeText(body.note || `Đã bàn giao tận tay kiện hàng ${p.parcelCode} cùng bé ${p.petName} cho khách lúc đón bé`, 300);
+          p.spaHandoverPhotoUrl = photoUrl || 'https://images.unsplash.com/photo-1537151608828-ea2b11777ee8?auto=format&fit=crop&w=700&q=80';
+          p.spaHandedOverAt = nowLabel;
+          p.custodyTimeline.push({
+            stage: 'HANDED_TO_CUSTOMER',
+            custodian: 'CUSTOMER',
+            actor: actor.actorName,
+            note: p.spaHandoverNote,
+            photoUrl: p.spaHandoverPhotoUrl,
+            at: nowLabel,
+          });
+        }
+        p.updatedAt = nowLabel;
+        p.custodyHash = computeCustodyHash(p);
+        await persistEcoClickCollectToSupabase(p);
+        return { status: 200, body: { parcel: p } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // POST /api/ecosystem/click-collect/:id/customer-confirm — Strictly Parcel Owner confirms handover OR reports missing/wrong item!
+    const ccCustMatch = pathname.match(/^\/api\/ecosystem\/click-collect\/([^/]+)\/customer-confirm$/);
+    if (req.method === 'POST' && ccCustMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      const parcelId = decodeURIComponent(ccCustMatch[1]);
+      const body = await readBody(req);
+      const action = String(body.action || 'CONFIRM_RECEIVED').toUpperCase();
+
+      const txRes = await withTransactionLock(async () => {
+        const p = (state.ecoClickCollectParcels || []).find((x) => x.id === parcelId);
+        if (!p) return { status: 404, body: { code: 'PARCEL_NOT_FOUND', message: 'Không tìm thấy kiện hàng.' } };
+        if (String(p.customerUserId) !== String(auth.user.id) && p.customerEmail !== auth.user.email) {
+          return {
+            status: 403,
+            body: { code: 'FORBIDDEN_NOT_PARCEL_OWNER', message: 'Chỉ đúng chủ đơn hàng mới được xác nhận nhận kiện hoặc báo thất lạc.' },
+          };
+        }
+
+        const nowLabel = formatNowVi();
+        if (action === 'REPORT_ISSUE') {
+          p.status = 'DISPUTE_FLAGGED';
+          p.issueType = sanitizeText(body.issueType || 'MISSING_PARCEL', 40);
+          p.issueNote = sanitizeText(body.note || 'Báo cáo thiếu đồ / nhầm kiện hàng gửi tại điểm nhận Spa', 320);
+          p.custodyTimeline.push({
+            stage: 'DISPUTE_FLAGGED',
+            custodian: p.currentCustodian,
+            actor: auth.user.fullName || 'Khách hàng',
+            note: `[KHIẾU NẠI ${p.issueType}] ${p.issueNote} (Bên đang giữ trách nhiệm tại mốc gần nhất: ${p.currentCustodian})`,
+            photoUrl: null,
+            at: nowLabel,
+          });
+        } else {
+          p.customerConfirmedHandover = true;
+          p.customerConfirmedAt = nowLabel;
+          p.currentCustodian = 'CUSTOMER';
+          p.custodyTimeline.push({
+            stage: 'CUSTOMER_CONFIRMED_HANDOVER',
+            custodian: 'CUSTOMER',
+            actor: auth.user.fullName || 'Khách hàng',
+            note: sanitizeText(body.note || 'Khách hàng xác nhận đã nhận đủ kiện hàng / Spa đã dùng đúng đồ riêng cho bé', 260),
+            photoUrl: null,
+            at: nowLabel,
+          });
+        }
+        p.updatedAt = nowLabel;
+        p.custodyHash = computeCustodyHash(p);
+        await persistEcoClickCollectToSupabase(p);
+        return { status: 200, body: { parcel: p } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // POST /api/admin/ecosystem/click-collect/:id/resolve — Strictly Admin rules liability (SHOP_LIABLE | SPA_LIABLE | RESOLVED_NO_FAULT) based on Chain-of-Custody!
+    const ccAdminMatch = pathname.match(/^\/api\/admin\/ecosystem\/click-collect\/([^/]+)\/resolve$/);
+    if (req.method === 'POST' && ccAdminMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Admin mới được phán quyết quy trách nhiệm giao nhận trung gian.' });
+      }
+      const parcelId = decodeURIComponent(ccAdminMatch[1]);
+      const body = await readBody(req);
+      const liabilityParty = String(body.liabilityParty || '').toUpperCase();
+      if (!['SHOP_LIABLE', 'SPA_LIABLE', 'RESOLVED_NO_FAULT'].includes(liabilityParty)) {
+        return sendJson(res, 400, { code: 'VALIDATION_ERROR', message: 'Kết luận trách nhiệm phải là SHOP_LIABLE, SPA_LIABLE hoặc RESOLVED_NO_FAULT.' });
+      }
+
+      const txRes = await withTransactionLock(async () => {
+        const p = (state.ecoClickCollectParcels || []).find((x) => x.id === parcelId);
+        if (!p) return { status: 404, body: { code: 'PARCEL_NOT_FOUND', message: 'Không tìm thấy kiện hàng.' } };
+        const nowLabel = formatNowVi();
+        p.adminLiabilityParty = liabilityParty;
+        p.adminResolutionNote = sanitizeText(
+          body.note ||
+            (liabilityParty === 'SPA_LIABLE'
+              ? 'Đối chiếu chuỗi giao nhận: Spa đã xác nhận nhận đủ kiện nhưng để thất lạc/nhầm đồ → Quy trách nhiệm bồi hoàn cho Spa Owner'
+              : liabilityParty === 'SHOP_LIABLE'
+              ? 'Đối chiếu chuỗi giao nhận: Shop giao sai/thiếu kiện tới chi nhánh Spa → Quy trách nhiệm cho Shop Owner'
+              : 'Đã đối chiếu biên bản & hình ảnh bàn giao khớp 100% — Đóng hồ sơ minh bạch'),
+          360
+        );
+        p.adminResolvedAt = nowLabel;
+        if (liabilityParty === 'RESOLVED_NO_FAULT' && p.status === 'DISPUTE_FLAGGED') {
+          p.status = 'HANDED_TO_CUSTOMER';
+        }
+        p.custodyTimeline.push({
+          stage: `ADMIN_RULING_${liabilityParty}`,
+          custodian: liabilityParty,
+          actor: auth.user.fullName || 'Admin',
+          note: p.adminResolutionNote,
+          photoUrl: null,
+          at: nowLabel,
+        });
+        p.updatedAt = nowLabel;
+        p.custodyHash = computeCustodyHash(p);
+        await persistEcoClickCollectToSupabase(p);
+        return { status: 200, body: { parcel: p } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // ==================== SECTION 8 (PART 1): OFF-PEAK HAPPY HOUR, HYPER-LOCAL MAP ADS, PRE-BOOKING CHAT & VERIFIED SPA REVIEWS ====================
+
+    // GET /api/spa-growth/state?lat=...&lng=... — Public-safe + role-aware state with Map Ad Auction Ranking!
+    if (req.method === 'GET' && pathname === '/api/spa-growth/state') {
+      const auth = authenticateRequest(req);
+      const role = auth.ok ? auth.user.role : 'guest';
+      const reqLat = Number(url.searchParams.get('lat'));
+      const reqLng = Number(url.searchParams.get('lng'));
+      const hasCoords = Number.isFinite(reqLat) && Number.isFinite(reqLng) && reqLat !== 0 && reqLng !== 0;
+      const cfg = state.spaGrowthConfig || SEED_SPA_GROWTH_CONFIG;
+
+      const allAds = state.spaHyperlocalAds || [];
+      const rankedAds = allAds
+        .filter((ad) => ad.status === 'ACTIVE' && ad.spentBudget + ad.cpcBid <= ad.totalBudget)
+        .map((ad) => {
+          const distKm = hasCoords ? haversineKmServer(reqLat, reqLng, ad.lat, ad.lng) : 0.8;
+          const withinRadius = distKm <= ad.radiusKm;
+          const proximityBonus = Math.max(0, 1 - distKm / Math.max(1, ad.radiusKm));
+          const rankScore = Math.round(ad.cpcBid * (1 + (cfg.proximityWeight ?? 0.6) * proximityBonus));
+          return {
+            ...ad,
+            distanceKm: Math.round(distKm * 100) / 100,
+            withinRadius,
+            rankScore,
+          };
+        })
+        .filter((ad) => ad.withinRadius)
+        .sort((a, b) => b.rankScore - a.rankScore);
+
+      // Count impressions subtly when fetched with map coordinates
+      if (hasCoords) {
+        rankedAds.forEach((ra) => {
+          const orig = allAds.find((x) => x.id === ra.id);
+          if (orig) orig.impressions = (Number(orig.impressions) || 0) + 1;
+        });
+      }
+
+      const allChats = state.spaConsultChats || [];
+      const visibleChats = !auth.ok
+        ? []
+        : role === 'admin' || role === 'spa_owner'
+        ? allChats
+        : allChats.filter((c) => String(c.customerUserId) === String(auth.user.id));
+
+      const allReviews = state.spaVerifiedReviews || [];
+      const visibleReviews =
+        role === 'admin' || role === 'spa_owner'
+          ? [...allReviews]
+          : allReviews.filter((r) => r.reportStatus !== 'REMOVED');
+      visibleReviews.sort(
+        (a, b) =>
+          Number(Boolean(b.isPinnedPortfolio)) - Number(Boolean(a.isPinnedPortfolio)) ||
+          String(b.id).localeCompare(String(a.id))
+      );
+
+      return sendJson(res, 200, {
+        happyHourDeals: state.spaHappyHourDeals || [],
+        hyperlocalAds: role === 'admin' || role === 'spa_owner' ? allAds : rankedAds,
+        rankedAds,
+        adClickLogs: role === 'admin' ? (state.spaAdClickLogs || []).slice(0, 80) : [],
+        consultChats: visibleChats,
+        chatAuditLogs: role === 'admin' ? (state.spaChatAuditLogs || []).slice(0, 80) : [],
+        verifiedReviews: visibleReviews,
+        config: cfg,
+      });
+    }
+
+    // POST /api/spa-growth/happy-hours — Spa Owner creates Off-peak / Happy Hour discount deal
+    if (req.method === 'POST' && pathname === '/api/spa-growth/happy-hours') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (!isSpaOwnerOrAdmin(auth.user)) {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Chủ Spa mới được tạo chương trình Giờ Vàng thấp điểm.' });
+      }
+      const body = await readBody(req);
+      const startHour = Math.max(6, Math.min(22, Number(body.startHour) || 9));
+      const endHour = Math.max(startHour + 1, Math.min(23, Number(body.endHour) || 15));
+      const daysOfWeek =
+        Array.isArray(body.daysOfWeek) && body.daysOfWeek.length > 0
+          ? body.daysOfWeek.map(Number).filter((d) => d >= 0 && d <= 6)
+          : [1, 2, 3, 4];
+      const discountType = body.discountType === 'fixed' ? 'fixed' : 'percent';
+      const discountValue =
+        discountType === 'percent'
+          ? Math.max(5, Math.min(60, Number(body.discountValue) || 15))
+          : Math.max(10000, Math.min(500000, Number(body.discountValue) || 30000));
+
+      const deal = await withTransactionLock(async () => {
+        const spaId = sanitizeText(body.spaId || 'real-pethealth-tqd', 80);
+        const spaObj = state.spas.get(spaId) || Array.from(state.spas.values())[0];
+        const rec = {
+          id: sanitizeText(body.id || `hh-${Date.now().toString(36)}`, 60),
+          spaId,
+          spaName: sanitizeText(body.spaName || spaObj?.name || 'Bệnh viện Thú y PetHealth – 55 Trần Quang Diệu', 160),
+          title: sanitizeText(
+            body.title || `Giờ Vàng Thấp Điểm (${startHour}h–${endHour}h) — Giảm ${discountType === 'percent' ? `${discountValue}%` : `${discountValue.toLocaleString('vi-VN')}₫`}`,
+            200
+          ),
+          daysOfWeek,
+          startHour,
+          endHour,
+          discountType,
+          discountValue,
+          minOrderAmount: Math.max(0, Number(body.minOrderAmount) || 0),
+          isActive: body.isActive !== false,
+          createdAt: formatNowVi(),
+        };
+        state.spaHappyHourDeals = [rec, ...(state.spaHappyHourDeals || []).filter((x) => x.id !== rec.id)];
+        await persistSpaHappyHourToSupabase(rec);
+        return rec;
+      });
+      return sendJson(res, 201, { deal });
+    }
+
+    // PATCH /api/spa-growth/happy-hours/:id — Toggle Happy Hour deal
+    const hhPatchMatch = pathname.match(/^\/api\/spa-growth\/happy-hours\/([^/]+)$/);
+    if (req.method === 'PATCH' && hhPatchMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (!isSpaOwnerOrAdmin(auth.user)) {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Chủ Spa hoặc Admin mới được bật/tắt Giờ Vàng.' });
+      }
+      const dealId = decodeURIComponent(hhPatchMatch[1]);
+      const body = await readBody(req);
+      const txRes = await withTransactionLock(async () => {
+        const d = (state.spaHappyHourDeals || []).find((x) => x.id === dealId);
+        if (!d) return { status: 404, body: { code: 'NOT_FOUND', message: 'Không tìm thấy chương trình Giờ Vàng.' } };
+        if (body.isActive !== undefined) d.isActive = Boolean(body.isActive);
+        await persistSpaHappyHourToSupabase(d);
+        return { status: 200, body: { deal: d } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // POST /api/spa-growth/ads — Spa Owner creates or tops up Hyper-local Map Ad (3–7km radius)
+    if (req.method === 'POST' && pathname === '/api/spa-growth/ads') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (!isSpaOwnerOrAdmin(auth.user)) {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Chủ Spa mới được tạo chiến dịch Quảng cáo khu vực.' });
+      }
+      const body = await readBody(req);
+      const cfg = state.spaGrowthConfig || SEED_SPA_GROWTH_CONFIG;
+
+      const txRes = await withTransactionLock(async () => {
+        // Optional top-up mode
+        if (body.adId && Number(body.topupAmount) > 0) {
+          const existing = (state.spaHyperlocalAds || []).find((x) => x.id === body.adId);
+          if (!existing) return { status: 404, body: { code: 'AD_NOT_FOUND', message: 'Không tìm thấy chiến dịch quảng cáo.' } };
+          const addAmt = Math.round(Number(body.topupAmount));
+          if (addAmt < 50000) {
+            return { status: 400, body: { code: 'VALIDATION_ERROR', message: 'Số tiền nạp thêm tối thiểu 50.000₫.' } };
+          }
+          existing.totalBudget += addAmt;
+          if (existing.status === 'BUDGET_EXHAUSTED') existing.status = 'ACTIVE';
+          existing.updatedAt = formatNowVi();
+          await persistSpaHyperlocalAdToSupabase(existing);
+          return { status: 200, body: { ad: existing } };
+        }
+
+        const radiusKm = Math.max(1, Math.min(15, Number(body.radiusKm) || 5));
+        const cpcBid = Math.round(Number(body.cpcBid) || 3500);
+        const totalBudget = Math.round(Number(body.totalBudget) || 300000);
+        if (totalBudget < cfg.minAdBudget) {
+          return {
+            status: 400,
+            body: {
+              code: 'BUDGET_BELOW_MIN',
+              message: `Ngân sách nạp quảng cáo tối thiểu theo quy định Admin là ${cfg.minAdBudget.toLocaleString('vi-VN')}₫.`,
+            },
+          };
+        }
+        if (cpcBid < cfg.minCpcBid || cpcBid > cfg.maxCpcBid) {
+          return {
+            status: 400,
+            body: {
+              code: 'CPC_OUT_OF_RANGE',
+              message: `Giá thầu CPC phải nằm trong khung Admin cho phép (${cfg.minCpcBid.toLocaleString('vi-VN')}₫ – ${cfg.maxCpcBid.toLocaleString('vi-VN')}₫/click).`,
+            },
+          };
+        }
+
+        const spaId = sanitizeText(body.spaId || 'real-pethealth-tqd', 80);
+        const spaObj = state.spas.get(spaId) || Array.from(state.spas.values())[0];
+        const ad = {
+          id: `ad-${Date.now().toString(36)}-${crypto.randomInt(10, 99)}`,
+          spaId,
+          spaName: sanitizeText(body.spaName || spaObj?.name || 'Bệnh viện Thú y PetHealth – 55 Trần Quang Diệu', 160),
+          headline: sanitizeText(body.headline || `Ưu tiên hiển thị bán kính ${radiusKm}km — Đặt lịch giảm ngay!`, 180),
+          lat: Number(body.lat) || Number(spaObj?.lat) || 21.0168,
+          lng: Number(body.lng) || Number(spaObj?.lng) || 105.8235,
+          radiusKm,
+          cpcBid,
+          totalBudget,
+          spentBudget: 0,
+          dailyBudget: Math.min(totalBudget, Math.max(50000, Math.round(Number(body.dailyBudget) || Math.round(totalBudget / 3)))),
+          impressions: 0,
+          validClicks: 0,
+          blockedFraudClicks: 0,
+          status: 'ACTIVE',
+          adminNote: null,
+          createdAt: formatNowVi(),
+          updatedAt: formatNowVi(),
+        };
+        state.spaHyperlocalAds = [ad, ...(state.spaHyperlocalAds || [])];
+        await persistSpaHyperlocalAdToSupabase(ad);
+        return { status: 201, body: { ad } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // PATCH /api/spa-growth/ads/:id — Pause/Resume (Spa Owner) or Suspend/Approve (Admin)
+    const adPatchMatch = pathname.match(/^\/api\/spa-growth\/ads\/([^/]+)$/);
+    if (req.method === 'PATCH' && adPatchMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (!isSpaOwnerOrAdmin(auth.user)) {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Không có quyền chỉnh sửa chiến dịch quảng cáo.' });
+      }
+      const adId = decodeURIComponent(adPatchMatch[1]);
+      const body = await readBody(req);
+
+      const txRes = await withTransactionLock(async () => {
+        const ad = (state.spaHyperlocalAds || []).find((x) => x.id === adId);
+        if (!ad) return { status: 404, body: { code: 'AD_NOT_FOUND', message: 'Không tìm thấy chiến dịch quảng cáo.' } };
+        const nextStatus = String(body.status || '').toUpperCase();
+        if (nextStatus === 'ADMIN_SUSPENDED' && auth.user.role !== 'admin') {
+          return { status: 403, body: { code: 'FORBIDDEN_ROLE', message: 'Chỉ Admin mới được đình chỉ chiến dịch quảng cáo.' } };
+        }
+        if (ad.status === 'ADMIN_SUSPENDED' && auth.user.role !== 'admin') {
+          return { status: 403, body: { code: 'ADMIN_LOCKED', message: 'Chiến dịch đang bị Admin tạm đình chỉ, không thể tự bật lại.' } };
+        }
+        if (['ACTIVE', 'PAUSED', 'ADMIN_SUSPENDED'].includes(nextStatus)) {
+          ad.status = nextStatus;
+        }
+        if (body.adminNote !== undefined && auth.user.role === 'admin') {
+          ad.adminNote = sanitizeText(body.adminNote, 260);
+        }
+        ad.updatedAt = formatNowVi();
+        await persistSpaHyperlocalAdToSupabase(ad);
+        return { status: 200, body: { ad } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // POST /api/spa-growth/ads/:id/click — Map Sponsored Click Tracking with Admin Anti-Fraud Click Protection!
+    const spaAdClickMatch = pathname.match(/^\/api\/spa-growth\/ads\/([^/]+)\/click$/);
+    if (req.method === 'POST' && spaAdClickMatch) {
+      const auth = authenticateRequest(req);
+      const adId = decodeURIComponent(spaAdClickMatch[1]);
+      const body = await readBody(req);
+      const cfg = state.spaGrowthConfig || SEED_SPA_GROWTH_CONFIG;
+
+      const clickerKey =
+        sanitizeText(body.fingerprint || '', 80) ||
+        (auth.ok ? `usr:${auth.user.id}` : `ip:${req.socket?.remoteAddress || 'anon'}`);
+
+      const txRes = await withTransactionLock(async () => {
+        const ad = (state.spaHyperlocalAds || []).find((x) => x.id === adId);
+        if (!ad) return { status: 404, body: { code: 'AD_NOT_FOUND', message: 'Không tìm thấy quảng cáo.' } };
+        if (ad.status !== 'ACTIVE') {
+          return { status: 200, body: { charged: false, fraudBlocked: false, reason: 'AD_NOT_ACTIVE', ad } };
+        }
+
+        const nowMs = Date.now();
+        const fpKey = `${ad.id}::${clickerKey}`;
+        const lastClickMs = state.spaAdClickFingerprints.get(fpKey) || 0;
+        const windowMs = (Number(cfg.fraudWindowSec) || 300) * 1000;
+        const distKm =
+          Number.isFinite(Number(body.lat)) && Number.isFinite(Number(body.lng))
+            ? Math.round(haversineKmServer(Number(body.lat), Number(body.lng), ad.lat, ad.lng) * 100) / 100
+            : Number.isFinite(Number(body.distanceKm))
+            ? Number(body.distanceKm)
+            : 1.0;
+
+        let isFraud = false;
+        let fraudReason = null;
+        if (lastClickMs > 0 && nowMs - lastClickMs < windowMs) {
+          isFraud = true;
+          fraudReason = `Click trùng lặp từ cùng phiên/người dùng trong ${cfg.fraudWindowSec}s (Anti-Fraud chặn trừ tiền)`;
+        } else if (distKm > ad.radiusKm + 0.5) {
+          isFraud = true;
+          fraudReason = `Click ngoài bán kính phân phối ${ad.radiusKm}km (Khoảng cách thực: ${distKm}km)`;
+        }
+
+        let cpcCharged = 0;
+        if (isFraud) {
+          ad.blockedFraudClicks = (Number(ad.blockedFraudClicks) || 0) + 1;
+        } else {
+          state.spaAdClickFingerprints.set(fpKey, nowMs);
+          if (ad.spentBudget + ad.cpcBid <= ad.totalBudget) {
+            cpcCharged = ad.cpcBid;
+            ad.spentBudget += cpcCharged;
+            ad.validClicks = (Number(ad.validClicks) || 0) + 1;
+            if (ad.spentBudget + ad.cpcBid > ad.totalBudget) {
+              ad.status = 'BUDGET_EXHAUSTED';
+            }
+          } else {
+            ad.status = 'BUDGET_EXHAUSTED';
+          }
+        }
+        ad.updatedAt = formatNowVi();
+
+        const clickLog = {
+          id: `adclk-${Date.now().toString(36)}-${crypto.randomInt(10, 99)}`,
+          adId: ad.id,
+          spaId: ad.spaId,
+          spaName: ad.spaName,
+          clickerKey,
+          distanceKm: distKm,
+          cpcCharged,
+          isFraud,
+          fraudReason,
+          at: formatNowVi(),
+        };
+        state.spaAdClickLogs = [clickLog, ...(state.spaAdClickLogs || [])].slice(0, 150);
+        await persistSpaHyperlocalAdToSupabase(ad);
+        await persistSpaAdClickLogToSupabase(clickLog);
+        return {
+          status: 200,
+          body: { charged: cpcCharged > 0, cpcCharged, fraudBlocked: isFraud, fraudReason, ad, clickLog },
+        };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // POST /api/spa-growth/chats/message — Pre-booking Consultation Chat (Coat photo + Detangling quote + Admin Anti-Leak Phone/Link Masking!)
+    if (req.method === 'POST' && pathname === '/api/spa-growth/chats/message') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      const body = await readBody(req);
+      const rawText = String(body.text || '').trim();
+      const photoUrl = sanitizeText(body.photoUrl || '', 600) || null;
+      if (!rawText && !photoUrl) {
+        return sendJson(res, 400, { code: 'VALIDATION_ERROR', message: 'Vui lòng nhập nội dung tư vấn hoặc đính kèm ảnh bộ lông bé.' });
+      }
+
+      const cfg = state.spaGrowthConfig || SEED_SPA_GROWTH_CONFIG;
+      const filterRes = cfg.blockOffplatformChat
+        ? filterOffPlatformChatText(rawText)
+        : { maskedText: sanitizeText(rawText, 600), rawBlocked: false, blockedReasons: [] };
+
+      const txRes = await withTransactionLock(async () => {
+        const spaId = sanitizeText(body.spaId || 'real-pethealth-tqd', 80);
+        const spaObj = state.spas.get(spaId) || Array.from(state.spas.values())[0];
+        const spaName = sanitizeText(body.spaName || spaObj?.name || 'Bệnh viện Thú y PetHealth – 55 Trần Quang Diệu', 160);
+        const nowLabel = formatNowVi();
+
+        let chat = null;
+        if (body.chatId) {
+          chat = (state.spaConsultChats || []).find((c) => c.id === body.chatId);
+          if (!chat) return { status: 404, body: { code: 'CHAT_NOT_FOUND', message: 'Không tìm thấy hội thoại tư vấn.' } };
+          if (
+            auth.user.role === 'customer' &&
+            String(chat.customerUserId) !== String(auth.user.id)
+          ) {
+            return { status: 403, body: { code: 'FORBIDDEN_CHAT', message: 'Bạn không có quyền truy cập hội thoại tư vấn này.' } };
+          }
+        } else {
+          if (auth.user.role !== 'customer' && auth.user.role !== 'admin') {
+            return { status: 400, body: { code: 'CHAT_ID_REQUIRED', message: 'Vui lòng chọn hội thoại khách hàng để phản hồi.' } };
+          }
+          chat = (state.spaConsultChats || []).find(
+            (c) => c.spaId === spaId && String(c.customerUserId) === String(auth.user.id)
+          );
+          if (!chat) {
+            chat = {
+              id: `chat-${Date.now().toString(36)}-${crypto.randomInt(10, 99)}`,
+              spaId,
+              spaName,
+              customerUserId: String(auth.user.id),
+              customerName: auth.user.fullName || 'Khách hàng',
+              petName: sanitizeText(body.petName || 'Mochi', 80),
+              coatPhotoUrl: photoUrl || '',
+              estimatedDetangleFee: 0,
+              estimatedPackageNote: '',
+              messages: [],
+              violationsCount: 0,
+              status: 'OPEN',
+              createdAt: nowLabel,
+              updatedAt: nowLabel,
+            };
+            state.spaConsultChats = [chat, ...(state.spaConsultChats || [])];
+          }
+        }
+
+        if (photoUrl && auth.user.role === 'customer') {
+          chat.coatPhotoUrl = photoUrl;
+        }
+        const quoteAmount =
+          isSpaOwnerOrAdmin(auth.user) && Number(body.estimatedDetangleFee) > 0
+            ? Math.round(Number(body.estimatedDetangleFee))
+            : 0;
+        if (quoteAmount > 0) {
+          chat.estimatedDetangleFee = quoteAmount;
+          chat.estimatedPackageNote = sanitizeText(body.estimatedPackageNote || 'Ước lượng phí gỡ rối lông theo ảnh khách gửi', 200);
+        }
+
+        const msgObj = {
+          id: `msg-${Date.now().toString(36)}-${crypto.randomInt(10, 99)}`,
+          senderRole: auth.user.role,
+          senderName: auth.user.fullName || auth.user.role,
+          maskedText: filterRes.maskedText,
+          rawBlocked: filterRes.rawBlocked,
+          blockedReasons: filterRes.blockedReasons,
+          photoUrl,
+          quoteAmount,
+          at: nowLabel,
+        };
+        chat.messages.push(msgObj);
+        if (filterRes.rawBlocked) {
+          chat.violationsCount = (Number(chat.violationsCount) || 0) + 1;
+          state.spaChatAuditLogs = [
+            {
+              id: `chaud-${Date.now().toString(36)}-${crypto.randomInt(10, 99)}`,
+              chatId: chat.id,
+              spaName: chat.spaName,
+              senderRole: auth.user.role,
+              senderName: auth.user.fullName || auth.user.role,
+              blockedReasons: filterRes.blockedReasons,
+              maskedPreview: filterRes.maskedText,
+              at: nowLabel,
+            },
+            ...(state.spaChatAuditLogs || []),
+          ].slice(0, 150);
+        }
+        chat.updatedAt = nowLabel;
+        await persistSpaConsultChatToSupabase(chat);
+        return {
+          status: 201,
+          body: {
+            chat,
+            message: msgObj,
+            offPlatformBlocked: filterRes.rawBlocked,
+            blockedReasons: filterRes.blockedReasons,
+          },
+        };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // POST /api/spa-growth/reviews — Strictly Post-Checkout Verified Spa Review (with photo!)
+    if (req.method === 'POST' && pathname === '/api/spa-growth/reviews') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      const body = await readBody(req);
+      const bookingId = sanitizeText(body.bookingId || '', 80);
+      const comment = sanitizeText(body.comment || '', 600);
+      const rating = Math.max(1, Math.min(5, Math.round(Number(body.rating) || 5)));
+      const photoUrl = sanitizeText(body.photoUrl || '', 600) || null;
+      const cfg = state.spaGrowthConfig || SEED_SPA_GROWTH_CONFIG;
+
+      if (!bookingId || comment.length < 5) {
+        return sendJson(res, 400, { code: 'VALIDATION_ERROR', message: 'Vui lòng chọn lịch hẹn đã Check-out và nhập nhận xét tối thiểu 5 ký tự.' });
+      }
+
+      const txRes = await withTransactionLock(async () => {
+        const booking = state.bookings.get(bookingId);
+        if (!booking) {
+          return { status: 404, body: { code: 'BOOKING_NOT_FOUND', message: 'Không tìm thấy lịch hẹn này.' } };
+        }
+        const isOwner =
+          (booking.userId && String(booking.userId) === String(auth.user.id)) ||
+          (booking.customerEmail && String(booking.customerEmail).toLowerCase() === String(auth.user.email || '').toLowerCase());
+        if (!isOwner && auth.user.role !== 'admin') {
+          return { status: 403, body: { code: 'FORBIDDEN_NOT_BOOKING_OWNER', message: 'Chỉ đúng chủ lịch hẹn mới được gửi đánh giá.' } };
+        }
+
+        const checkoutRec = state.spaCheckoutHandovers?.get(bookingId);
+        const isCheckedOut =
+          booking.visitStatus === 'RETURNED' ||
+          booking.status === 'COMPLETED' ||
+          checkoutRec?.status === 'COMPLETED' ||
+          checkoutRec?.customerConfirmedSafe === true;
+
+        if (cfg.requireCheckoutForReview && !isCheckedOut) {
+          return {
+            status: 403,
+            body: {
+              code: 'BOOKING_NOT_CHECKED_OUT',
+              message: 'Admin chỉ mở quyền đánh giá sau khi lịch hẹn đã hoàn tất Check-out (bàn giao bé về chủ).',
+            },
+          };
+        }
+
+        if ((state.spaVerifiedReviews || []).some((r) => r.bookingId === bookingId)) {
+          return { status: 409, body: { code: 'ALREADY_REVIEWED', message: 'Lịch hẹn này đã được bạn đánh giá trước đó.' } };
+        }
+
+        const rev = {
+          id: `srev-${Date.now().toString(36)}-${crypto.randomInt(10, 99)}`,
+          spaId: booking.spaId || 'real-pethealth-tqd',
+          spaName: booking.spaName || 'Bệnh viện Thú y PetHealth – 55 Trần Quang Diệu',
+          bookingId,
+          bookingCode: booking.bookingCode || bookingId,
+          customerUserId: String(auth.user.id),
+          customerName: auth.user.fullName || booking.contactName || 'Khách hàng',
+          petName: sanitizeText(body.petName || booking.petName || 'Mochi', 80),
+          rating,
+          comment,
+          photoUrl,
+          spaReply: null,
+          spaRepliedAt: null,
+          isPinnedPortfolio: false,
+          reportStatus: 'NONE',
+          reportReason: null,
+          reportedAt: null,
+          adminDecisionNote: null,
+          adminResolvedAt: null,
+          createdAt: formatNowVi(),
+        };
+        state.spaVerifiedReviews = [rev, ...(state.spaVerifiedReviews || [])];
+        await persistSpaVerifiedReviewToSupabase(rev);
+        return { status: 201, body: { review: rev } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // PATCH /api/spa-growth/reviews/:id/spa-action — Spa Owner replies, pins artwork to top, or reports spam/competitor sabotage!
+    const spaRevActMatch = pathname.match(/^\/api\/spa-growth\/reviews\/([^/]+)\/spa-action$/);
+    if (req.method === 'PATCH' && spaRevActMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (!isSpaOwnerOrAdmin(auth.user)) {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Chủ Spa mới được phản hồi, ghim tác phẩm hoặc báo cáo đánh giá.' });
+      }
+      const reviewId = decodeURIComponent(spaRevActMatch[1]);
+      const body = await readBody(req);
+      const action = String(body.action || '').toUpperCase();
+
+      const txRes = await withTransactionLock(async () => {
+        const rev = (state.spaVerifiedReviews || []).find((x) => x.id === reviewId);
+        if (!rev) return { status: 404, body: { code: 'REVIEW_NOT_FOUND', message: 'Không tìm thấy đánh giá.' } };
+        const nowLabel = formatNowVi();
+
+        if (action === 'REPLY') {
+          const replyText = sanitizeText(body.reply || '', 500);
+          if (replyText.length < 2) {
+            return { status: 400, body: { code: 'VALIDATION_ERROR', message: 'Nội dung phản hồi không được để trống.' } };
+          }
+          rev.spaReply = replyText;
+          rev.spaRepliedAt = nowLabel;
+        } else if (action === 'TOGGLE_PIN') {
+          rev.isPinnedPortfolio = body.pinned !== undefined ? Boolean(body.pinned) : !rev.isPinnedPortfolio;
+        } else if (action === 'REPORT_SPAM') {
+          rev.reportStatus = 'REPORTED';
+          rev.reportReason = sanitizeText(body.reason || 'Nghi ngờ đánh giá rác / đối thủ chơi xấu không đúng thực tế', 320);
+          rev.reportedAt = nowLabel;
+        } else {
+          return { status: 400, body: { code: 'VALIDATION_ERROR', message: 'Thao tác phải là REPLY, TOGGLE_PIN hoặc REPORT_SPAM.' } };
+        }
+
+        await persistSpaVerifiedReviewToSupabase(rev);
+        return { status: 200, body: { review: rev } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // POST /api/admin/spa-growth/reviews/:id/resolve — Admin adjudicates Spa's reported review (KEEP_REVIEW | REMOVE_REVIEW)
+    const adminRevResolveMatch = pathname.match(/^\/api\/admin\/spa-growth\/reviews\/([^/]+)\/resolve$/);
+    if (req.method === 'POST' && adminRevResolveMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Admin mới được phân xử báo cáo gỡ đánh giá.' });
+      }
+      const reviewId = decodeURIComponent(adminRevResolveMatch[1]);
+      const body = await readBody(req);
+      const decision = String(body.decision || '').toUpperCase();
+      if (!['KEEP_REVIEW', 'REMOVE_REVIEW'].includes(decision)) {
+        return sendJson(res, 400, { code: 'VALIDATION_ERROR', message: 'Phán quyết phải là KEEP_REVIEW hoặc REMOVE_REVIEW.' });
+      }
+
+      const txRes = await withTransactionLock(async () => {
+        const rev = (state.spaVerifiedReviews || []).find((x) => x.id === reviewId);
+        if (!rev) return { status: 404, body: { code: 'REVIEW_NOT_FOUND', message: 'Không tìm thấy đánh giá.' } };
+        rev.reportStatus = decision === 'REMOVE_REVIEW' ? 'REMOVED' : 'KEPT';
+        if (rev.reportStatus === 'REMOVED') rev.isPinnedPortfolio = false;
+        rev.adminDecisionNote = sanitizeText(
+          body.note ||
+            (decision === 'REMOVE_REVIEW'
+              ? 'Xác minh có dấu hiệu spam / đối thủ chơi xấu — Admin gỡ ẩn khỏi trang Spa công khai'
+              : 'Đánh giá có lịch sử Check-out thật và nội dung hợp lệ — Admin giữ nguyên hiển thị'),
+          320
+        );
+        rev.adminResolvedAt = formatNowVi();
+        await persistSpaVerifiedReviewToSupabase(rev);
+        return { status: 200, body: { review: rev } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // PUT /api/admin/spa-growth/config — Admin configures Map Ad Auction, Anti-Fraud Window, Off-platform Chat Filter & Checkout Review Gate
+    if (req.method === 'PUT' && pathname === '/api/admin/spa-growth/config') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Admin mới được cấu hình luật quảng cáo, chat & đánh giá.' });
+      }
+      const body = await readBody(req);
+      const updated = await withTransactionLock(async () => {
+        const cfg = { ...(state.spaGrowthConfig || SEED_SPA_GROWTH_CONFIG) };
+        if (body.minAdBudget !== undefined) cfg.minAdBudget = Math.max(50000, Math.round(Number(body.minAdBudget)));
+        if (body.minCpcBid !== undefined) cfg.minCpcBid = Math.max(500, Math.round(Number(body.minCpcBid)));
+        if (body.maxCpcBid !== undefined) cfg.maxCpcBid = Math.max(cfg.minCpcBid, Math.round(Number(body.maxCpcBid)));
+        if (body.fraudWindowSec !== undefined) cfg.fraudWindowSec = Math.max(30, Math.min(3600, Math.round(Number(body.fraudWindowSec))));
+        if (body.proximityWeight !== undefined) cfg.proximityWeight = Math.max(0, Math.min(3, Number(body.proximityWeight)));
+        if (body.requireCheckoutForReview !== undefined) cfg.requireCheckoutForReview = Boolean(body.requireCheckoutForReview);
+        if (body.blockOffplatformChat !== undefined) cfg.blockOffplatformChat = Boolean(body.blockOffplatformChat);
+        cfg.updatedBy = auth.user.fullName || 'Admin';
+        state.spaGrowthConfig = cfg;
+        await persistSpaGrowthConfigToSupabase(cfg);
+        return cfg;
+      });
+      return sendJson(res, 200, { config: updated });
+    }
+
+    // ==================== SECTION 8 (PART 2): EMERGENCY SAFETY INCIDENTS (TRUST & SAFETY), SPA HEALTH ANALYTICS & APPEALS ====================
+
+    // GET /api/spa-safety/state?spaId=... — Public-safe badges/locks + Role-scoped Incidents, Health Analytics, Penalties & Appeals
+    if (req.method === 'GET' && pathname === '/api/spa-safety/state') {
+      const auth = authenticateRequest(req);
+      const role = auth.ok ? auth.user.role : 'guest';
+      const targetSpaId = sanitizeText(url.searchParams.get('spaId') || 'real-pethealth-tqd', 80);
+
+      const allIncidents = state.spaSafetyIncidents || [];
+      const visibleIncidents = !auth.ok
+        ? []
+        : role === 'admin' || role === 'spa_owner'
+        ? allIncidents
+        : allIncidents.filter((inc) => String(inc.customerUserId) === String(auth.user.id));
+
+      const analytics = computeSpaSafetyHealthAnalytics(targetSpaId);
+      const lockedSpas = Object.fromEntries(state.spaSafetyBookingLocks?.entries?.() || []);
+      const spaBadges = {
+        [targetSpaId]: {
+          topRatedBadge: analytics.topRatedBadge,
+          healthScore: analytics.healthScore,
+          sanctionTier: analytics.sanctionTier,
+          isBookingLocked: analytics.isBookingLocked,
+        },
+      };
+
+      return sendJson(res, 200, {
+        incidents: visibleIncidents,
+        penalties: role === 'admin' || role === 'spa_owner' ? state.spaHealthPenalties || [] : [],
+        appeals: role === 'admin' || role === 'spa_owner' ? state.spaAppealsTickets || [] : [],
+        lockedSpas,
+        spaBadges,
+        analytics,
+        config: state.spaSafetyHealthConfig || SEED_SAFETY_HEALTH_CONFIG,
+      });
+    }
+
+    // POST /api/spa-safety/incidents — Spa Owner triggers Emergency Pet Safety Incident Report!
+    if (req.method === 'POST' && pathname === '/api/spa-safety/incidents') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (!isSpaOwnerOrAdmin(auth.user)) {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Chủ Spa mới được kích hoạt báo cáo sự cố an toàn khẩn cấp.' });
+      }
+      const body = await readBody(req);
+      const incTypeObj = INCIDENT_TYPES.find((x) => x.id === String(body.incidentType || '').toUpperCase());
+      if (!incTypeObj) {
+        return sendJson(res, 400, { code: 'VALIDATION_ERROR', message: 'Loại sự cố an toàn không hợp lệ.' });
+      }
+      const firstAidTaken = sanitizeText(body.firstAidTaken || '', 400);
+      const nearestVetName = sanitizeText(body.nearestVetName || '', 180);
+      if (firstAidTaken.length < 5 || nearestVetName.length < 3) {
+        return sendJson(res, 400, {
+          code: 'VALIDATION_ERROR',
+          message: 'Vui lòng mô tả biện pháp sơ cứu đã thực hiện và tên phòng khám thú y gần nhất đã liên hệ.',
+        });
+      }
+
+      const inc = await withTransactionLock(async () => {
+        const spaId = sanitizeText(body.spaId || 'real-pethealth-tqd', 80);
+        const spaObj = state.spas.get(spaId) || Array.from(state.spas.values())[0];
+        const spaName = sanitizeText(body.spaName || spaObj?.name || 'Bệnh viện Thú y PetHealth - 55 Trần Quang Diệu', 160);
+        const booking = body.bookingId ? state.bookings.get(String(body.bookingId)) : null;
+        const customerUserId = String(booking?.userId || body.customerUserId || 'usr-101');
+        const customerName = sanitizeText(booking?.contactName || body.customerName || 'Nguyễn Thị Hương', 120);
+        const petName = sanitizeText(booking?.petName || body.petName || 'Mochi', 80);
+        const nowLabel = formatNowVi();
+        const incidentCode = `INC-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+
+        const rec = {
+          id: `inc-${Date.now().toString(36)}-${crypto.randomInt(10, 99)}`,
+          incidentCode,
+          spaId,
+          spaName,
+          bookingId: booking?.id || (body.bookingId ? sanitizeText(body.bookingId, 60) : null),
+          bookingCode: booking?.bookingCode || sanitizeText(body.bookingCode || 'SPA-0001', 40),
+          customerUserId,
+          customerName,
+          petName,
+          incidentType: incTypeObj.id,
+          severity: incTypeObj.severity,
+          description: sanitizeText(body.description || incTypeObj.label, 500),
+          firstAidTaken,
+          nearestVetName,
+          nearestVetPhone: sanitizeText(body.nearestVetPhone || '1900 299 982', 40),
+          nearestVetAddress: sanitizeText(body.nearestVetAddress || '55 Trần Quang Diệu, Đống Đa, Hà Nội', 220),
+          evidenceMediaUrl: sanitizeText(body.evidenceMediaUrl || '', 600) || null,
+          status: 'ALERT_TRIGGERED',
+          spaBookingLocked: false,
+          insurancePartner: null,
+          insuranceClaimCode: null,
+          insuranceStatus: 'NONE',
+          compensationAmount: 0,
+          customerGuidance: `KHẨN CẤP: Spa đã thực hiện sơ cứu (${firstAidTaken}) và liên hệ ${nearestVetName} (${sanitizeText(body.nearestVetPhone || '1900 299 982', 40)}). Vui lòng phối hợp di chuyển tới cơ sở thú y gần nhất; đội Trust & Safety Petosory đã nhận cảnh báo ưu tiên cao!`,
+          customerAcknowledged: false,
+          customerAckAt: null,
+          adminNotes: null,
+          timeline: [
+            {
+              stage: 'ALERT_TRIGGERED',
+              actor: auth.user.fullName || 'Chủ Spa',
+              note: `Kích hoạt báo cáo khẩn cấp [${incTypeObj.label}] cho bé ${petName}. Sơ cứu: ${firstAidTaken}. Thú y liên hệ: ${nearestVetName}`,
+              at: nowLabel,
+            },
+          ],
+          createdAt: nowLabel,
+          updatedAt: nowLabel,
+        };
+        state.spaSafetyIncidents = [rec, ...(state.spaSafetyIncidents || [])];
+        await persistSpaSafetyIncidentToSupabase(rec);
+        return rec;
+      });
+      return sendJson(res, 201, { incident: inc });
+    }
+
+    // POST /api/spa-safety/incidents/:id/customer-ack — Strictly Incident Customer Owner acknowledges emergency guidance!
+    const incAckMatch = pathname.match(/^\/api\/spa-safety\/incidents\/([^/]+)\/customer-ack$/);
+    if (req.method === 'POST' && incAckMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      const incId = decodeURIComponent(incAckMatch[1]);
+      const body = await readBody(req);
+
+      const txRes = await withTransactionLock(async () => {
+        const inc = (state.spaSafetyIncidents || []).find((x) => x.id === incId);
+        if (!inc) return { status: 404, body: { code: 'NOT_FOUND', message: 'Không tìm thấy hồ sơ sự cố.' } };
+        if (String(inc.customerUserId) !== String(auth.user.id) && auth.user.role !== 'admin') {
+          return { status: 403, body: { code: 'FORBIDDEN_NOT_OWNER', message: 'Chỉ đúng chủ thú cưng của sự cố này mới được xác nhận phối hợp.' } };
+        }
+        const nowLabel = formatNowVi();
+        inc.customerAcknowledged = true;
+        inc.customerAckAt = nowLabel;
+        inc.updatedAt = nowLabel;
+        inc.timeline.push({
+          stage: 'CUSTOMER_ACKNOWLEDGED',
+          actor: auth.user.fullName || 'Khách hàng',
+          note: sanitizeText(body.note || 'Chủ nuôi đã nhận cảnh báo khẩn cấp và đang phối hợp đưa bé đi xử lý y tế.', 280),
+          at: nowLabel,
+        });
+        await persistSpaSafetyIncidentToSupabase(inc);
+        return { status: 200, body: { incident: inc } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // PATCH /api/admin/spa-safety/incidents/:id — Admin Trust & Safety: lock Spa bookings, activate pet insurance, legal/medical mediation & resolve!
+    const incAdminMatch = pathname.match(/^\/api\/admin\/spa-safety\/incidents\/([^/]+)$/);
+    if (req.method === 'PATCH' && incAdminMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Admin Trust & Safety mới được điều phối sự cố khẩn cấp.' });
+      }
+      const incId = decodeURIComponent(incAdminMatch[1]);
+      const body = await readBody(req);
+      const cfg = state.spaSafetyHealthConfig || SEED_SAFETY_HEALTH_CONFIG;
+
+      const txRes = await withTransactionLock(async () => {
+        const inc = (state.spaSafetyIncidents || []).find((x) => x.id === incId);
+        if (!inc) return { status: 404, body: { code: 'NOT_FOUND', message: 'Không tìm thấy hồ sơ sự cố.' } };
+        const nowLabel = formatNowVi();
+        const actionsTaken = [];
+
+        if (body.lockSpaBookings !== undefined) {
+          const shouldLock = Boolean(body.lockSpaBookings);
+          inc.spaBookingLocked = shouldLock;
+          const spaObj = state.spas.get(inc.spaId);
+          if (shouldLock) {
+            state.spaSafetyBookingLocks.set(inc.spaId, {
+              incidentId: inc.id,
+              incidentCode: inc.incidentCode,
+              reason: `Admin Trust & Safety tạm đóng lịch đặt mới của ${inc.spaName} trong thời gian xác minh sự cố ${inc.incidentCode}.`,
+              lockedAt: nowLabel,
+            });
+            if (spaObj) spaObj.acceptingBookings = false;
+            actionsTaken.push('Tạm đóng lịch đặt mới của Spa để xác minh an toàn');
+          } else {
+            state.spaSafetyBookingLocks.delete(inc.spaId);
+            if (spaObj) spaObj.acceptingBookings = true;
+            actionsTaken.push('Mở lại quyền nhận lịch đặt mới của Spa');
+          }
+        }
+
+        if (body.activateInsurance) {
+          inc.insurancePartner = sanitizeText(body.insurancePartner || cfg.insurancePartnerName, 140);
+          inc.insuranceClaimCode = inc.insuranceClaimCode || `INS-PET-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+          inc.insuranceStatus = ['ACTIVATED', 'APPROVED', 'PAID'].includes(String(body.insuranceStatus || '').toUpperCase())
+            ? String(body.insuranceStatus).toUpperCase()
+            : 'ACTIVATED';
+          if (body.compensationAmount !== undefined) {
+            inc.compensationAmount = Math.max(0, Math.round(Number(body.compensationAmount)));
+          }
+          inc.status = 'INSURANCE_ACTIVATED';
+          actionsTaken.push(
+            `Kích hoạt đối tác bảo hiểm ${inc.insurancePartner} (Mã hồ sơ ${inc.insuranceClaimCode} • Bồi thường dự kiến ${inc.compensationAmount.toLocaleString('vi-VN')}₫)`
+          );
+        }
+
+        if (body.status && ['TRUST_SAFETY_ACTIVE', 'INSURANCE_ACTIVATED', 'LEGAL_MEDIATION', 'RESOLVED'].includes(String(body.status).toUpperCase())) {
+          inc.status = String(body.status).toUpperCase();
+          if (inc.status === 'RESOLVED' && inc.spaBookingLocked) {
+            inc.spaBookingLocked = false;
+            state.spaSafetyBookingLocks.delete(inc.spaId);
+            const spaObj = state.spas.get(inc.spaId);
+            if (spaObj) spaObj.acceptingBookings = true;
+          }
+        }
+        if (body.customerGuidance) inc.customerGuidance = sanitizeText(body.customerGuidance, 500);
+        if (body.adminNotes) inc.adminNotes = sanitizeText(body.adminNotes, 500);
+
+        inc.updatedAt = nowLabel;
+        inc.timeline.push({
+          stage: inc.status,
+          actor: auth.user.fullName || 'Admin Trust & Safety',
+          note:
+            actionsTaken.join(' • ') ||
+            inc.adminNotes ||
+            `Admin cập nhật trạng thái xử lý sự cố sang ${inc.status}`,
+          at: nowLabel,
+        });
+        await persistSpaSafetyIncidentToSupabase(inc);
+        return { status: 200, body: { incident: inc } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // POST /api/admin/spa-safety/penalties — Admin records penalty deduction -> automatically updates Health Score & Tiered Sanction!
+    if (req.method === 'POST' && pathname === '/api/admin/spa-safety/penalties') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Admin mới được ghi nhận điểm phạt vận hành Spa.' });
+      }
+      const body = await readBody(req);
+      const reason = sanitizeText(body.reason || '', 300);
+      if (reason.length < 4) {
+        return sendJson(res, 400, { code: 'VALIDATION_ERROR', message: 'Vui lòng nêu rõ lý do trừ điểm uy tín Spa.' });
+      }
+
+      const result = await withTransactionLock(async () => {
+        const spaId = sanitizeText(body.spaId || 'real-pethealth-tqd', 80);
+        const spaObj = state.spas.get(spaId) || Array.from(state.spas.values())[0];
+        const pen = {
+          id: `spen-${Date.now().toString(36)}-${crypto.randomInt(10, 99)}`,
+          spaId,
+          spaName: sanitizeText(body.spaName || spaObj?.name || 'Bệnh viện Thú y PetHealth - 55 Trần Quang Diệu', 160),
+          category: sanitizeText(body.category || 'UNFAIR_REVIEW_DISPUTE', 40),
+          pointsDeducted: Math.max(1, Math.min(50, Math.round(Number(body.pointsDeducted) || 15))),
+          reason,
+          relatedBookingId: body.relatedBookingId ? sanitizeText(body.relatedBookingId, 60) : null,
+          relatedReviewId: body.relatedReviewId ? sanitizeText(body.relatedReviewId, 60) : null,
+          status: 'ACTIVE',
+          createdBy: auth.user.fullName || 'Admin',
+          createdAt: formatNowVi(),
+        };
+        state.spaHealthPenalties = [pen, ...(state.spaHealthPenalties || [])];
+        await persistSpaHealthPenaltyToSupabase(pen);
+        return { penalty: pen, analytics: computeSpaSafetyHealthAnalytics(spaId) };
+      });
+      return sendJson(res, 201, result);
+    }
+
+    // POST /api/spa-safety/appeals — Spa Owner submits Appeal (penalty / unfair 1-star review) or Support Ticket with auto-linked Check-in/Chat/Waiver evidence!
+    if (req.method === 'POST' && pathname === '/api/spa-safety/appeals') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (!isSpaOwnerOrAdmin(auth.user)) {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Chủ Spa mới được gửi đơn kháng nghị hoặc Ticket hỗ trợ.' });
+      }
+      const body = await readBody(req);
+      const subject = sanitizeText(body.subject || '', 180);
+      const description = sanitizeText(body.description || '', 600);
+      if (subject.length < 4 || description.length < 8) {
+        return sendJson(res, 400, { code: 'VALIDATION_ERROR', message: 'Vui lòng nhập tiêu đề và nội dung bằng chứng kháng nghị rõ ràng.' });
+      }
+
+      const appeal = await withTransactionLock(async () => {
+        const spaId = sanitizeText(body.spaId || 'real-pethealth-tqd', 80);
+        const spaObj = state.spas.get(spaId) || Array.from(state.spas.values())[0];
+        const reqType = ['PENALTY_APPEAL', 'REVIEW_DISPUTE_APPEAL', 'SUPPORT_TICKET'].includes(String(body.requestType || '').toUpperCase())
+          ? String(body.requestType).toUpperCase()
+          : 'PENALTY_APPEAL';
+        const targetBookingId = body.targetBookingId ? sanitizeText(body.targetBookingId, 60) : null;
+        const targetPenaltyId = body.targetPenaltyId ? sanitizeText(body.targetPenaltyId, 60) : null;
+        const targetReviewId = body.targetReviewId ? sanitizeText(body.targetReviewId, 60) : null;
+
+        // Auto-attach immutable Check-in, E-Waiver & Chat history snapshot for Admin verification!
+        const checkinRec = targetBookingId ? state.spaDigitalCheckins?.get(targetBookingId) : null;
+        const bookingRec = targetBookingId ? state.bookings.get(targetBookingId) : null;
+        const relatedChat = (state.spaConsultChats || []).find((c) => c.spaId === spaId);
+
+        const rec = {
+          id: `apl-${Date.now().toString(36)}-${crypto.randomInt(10, 99)}`,
+          ticketCode: `${reqType === 'SUPPORT_TICKET' ? 'TKT' : 'APL'}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`,
+          spaId,
+          spaName: sanitizeText(body.spaName || spaObj?.name || 'Bệnh viện Thú y PetHealth - 55 Trần Quang Diệu', 160),
+          requestType: reqType,
+          targetPenaltyId,
+          targetBookingId,
+          targetReviewId,
+          subject,
+          description,
+          evidenceUrl: sanitizeText(body.evidenceUrl || '', 600) || null,
+          linkedEvidenceSnapshot: {
+            bookingCode: bookingRec?.bookingCode || targetBookingId || null,
+            bookingScheduledTime: bookingRec ? `${bookingRec.bookingTime} ${bookingRec.bookingDate}` : null,
+            checkinWaiverSigned: Boolean(checkinRec?.customerSignatureName),
+            checkinSignedAt: checkinRec?.customerSignedAt || null,
+            checkinIntegrityHash: checkinRec?.integrityHash || null,
+            chatMessagesCount: relatedChat?.messages?.length || 0,
+          },
+          status: 'OPEN',
+          adminDecisionNote: null,
+          resolvedBy: null,
+          resolvedAt: null,
+          createdAt: formatNowVi(),
+        };
+        state.spaAppealsTickets = [rec, ...(state.spaAppealsTickets || [])];
+        await persistSpaAppealTicketToSupabase(rec);
+        return rec;
+      });
+      return sendJson(res, 201, { appeal });
+    }
+
+    // POST /api/admin/spa-safety/appeals/:id/resolve — Admin adjudicates Appeal -> if APPROVED_REVERSED, auto-reverses linked Penalty & restores Top Rated Spa Score!
+    const aplAdminMatch = pathname.match(/^\/api\/admin\/spa-safety\/appeals\/([^/]+)\/resolve$/);
+    if (req.method === 'POST' && aplAdminMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Admin mới được duyệt đơn kháng nghị của Spa.' });
+      }
+      const appealId = decodeURIComponent(aplAdminMatch[1]);
+      const body = await readBody(req);
+      const decision = String(body.decision || '').toUpperCase();
+      if (!['APPROVED_REVERSED', 'REJECTED'].includes(decision)) {
+        return sendJson(res, 400, { code: 'VALIDATION_ERROR', message: 'Phán quyết phải là APPROVED_REVERSED hoặc REJECTED.' });
+      }
+
+      const txRes = await withTransactionLock(async () => {
+        const apl = (state.spaAppealsTickets || []).find((x) => x.id === appealId);
+        if (!apl) return { status: 404, body: { code: 'NOT_FOUND', message: 'Không tìm thấy đơn kháng nghị / Ticket.' } };
+        const nowLabel = formatNowVi();
+        apl.status = decision;
+        apl.resolvedBy = auth.user.fullName || 'Admin';
+        apl.resolvedAt = nowLabel;
+        apl.adminDecisionNote = sanitizeText(
+          body.note ||
+            (decision === 'APPROVED_REVERSED'
+              ? 'Đã đối chiếu lịch sử Check-in, chat & biên bản điện tử — Chấp nhận kháng nghị, gỡ điểm phạt và khôi phục uy tín Spa!'
+              : 'Bằng chứng chưa đủ căn cứ gỡ phạt — Admin giữ nguyên kết quả đánh giá/chấm điểm.'),
+          360
+        );
+
+        let reversedPenalty = null;
+        if (decision === 'APPROVED_REVERSED') {
+          if (apl.targetPenaltyId) {
+            const pen = (state.spaHealthPenalties || []).find((p) => p.id === apl.targetPenaltyId);
+            if (pen) {
+              pen.status = 'REVERSED_BY_APPEAL';
+              reversedPenalty = pen;
+              await persistSpaHealthPenaltyToSupabase(pen);
+            }
+          }
+          if (apl.targetReviewId) {
+            const rev = (state.spaVerifiedReviews || []).find((r) => r.id === apl.targetReviewId);
+            if (rev) {
+              rev.reportStatus = 'REMOVED';
+              rev.isPinnedPortfolio = false;
+              rev.adminDecisionNote = `Đã gỡ ẩn theo đơn kháng nghị ${apl.ticketCode} được Admin phê duyệt`;
+              rev.adminResolvedAt = nowLabel;
+              await persistSpaVerifiedReviewToSupabase(rev);
+            }
+          }
+        }
+        await persistSpaAppealTicketToSupabase(apl);
+        return {
+          status: 200,
+          body: {
+            appeal: apl,
+            reversedPenalty,
+            analytics: computeSpaSafetyHealthAnalytics(apl.spaId),
+          },
+        };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // PUT /api/admin/spa-safety/config — Admin configures Reputation Thresholds, Tiered Sanctions & Insurance Partner
+    if (req.method === 'PUT' && pathname === '/api/admin/spa-safety/config') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Admin mới được cấu hình ngưỡng điểm uy tín & bảo hiểm.' });
+      }
+      const body = await readBody(req);
+      const updated = await withTransactionLock(async () => {
+        const cfg = { ...(state.spaSafetyHealthConfig || SEED_SAFETY_HEALTH_CONFIG) };
+        if (body.topRatedMinScore !== undefined) cfg.topRatedMinScore = Math.max(70, Math.min(100, Number(body.topRatedMinScore)));
+        if (body.tier1WarnThreshold !== undefined) cfg.tier1WarnThreshold = Math.max(40, Math.min(95, Number(body.tier1WarnThreshold)));
+        if (body.tier2DemoteThreshold !== undefined) cfg.tier2DemoteThreshold = Math.max(30, Math.min(85, Number(body.tier2DemoteThreshold)));
+        if (body.tier3SuspendThreshold !== undefined) cfg.tier3SuspendThreshold = Math.max(10, Math.min(70, Number(body.tier3SuspendThreshold)));
+        if (body.insurancePartnerName) cfg.insurancePartnerName = sanitizeText(body.insurancePartnerName, 140);
+        if (body.autoLockOnCriticalIncident !== undefined) cfg.autoLockOnCriticalIncident = Boolean(body.autoLockOnCriticalIncident);
+        cfg.updatedBy = auth.user.fullName || 'Admin';
+        state.spaSafetyHealthConfig = cfg;
+        await persistSpaSafetyConfigToSupabase(cfg);
+        return cfg;
+      });
+      return sendJson(res, 200, { config: updated });
+    }
+
+    // ==================== ADMIN MODULE 1: CUSTOMER ACCOUNT GOVERNANCE, PRIVACY RIGHTS (GDPR/NĐ 13) & MASTER PET TAXONOMY ====================
+
+    // GET /api/admin/customers/overview — Admin enriched customer directory with spend, activity, lockouts, abuse signals, privacy queue & pet taxonomy!
+    if (req.method === 'GET' && pathname === '/api/admin/customers/overview') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Admin mới được truy cập trung tâm quản trị người dùng.' });
+      }
+      const customers = Array.from(state.users.values()).map(buildAdminCustomerRecord);
+      return sendJson(res, 200, {
+        customers,
+        privacyRequests: state.customerPrivacyRequests || [],
+        auditLogs: (state.adminUserAuditLogs || []).slice(0, 80),
+        petTaxonomy: state.masterPetTaxonomy || SEED_MASTER_PET_TAXONOMY,
+      });
+    }
+
+    // POST /api/admin/customers/:id/unlock-login — Admin unlocks brute-force login lockout immediately!
+    const custUnlockMatch = pathname.match(/^\/api\/admin\/customers\/([^/]+)\/unlock-login$/);
+    if (req.method === 'POST' && custUnlockMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Admin mới được mở khóa đăng nhập.' });
+      }
+      const targetId = decodeURIComponent(custUnlockMatch[1]);
+      const txRes = await withTransactionLock(async () => {
+        const u = state.users.get(targetId);
+        if (!u) return { status: 404, body: { code: 'USER_NOT_FOUND', message: 'Không tìm thấy tài khoản.' } };
+        if (u.email) state.loginAttempts.delete(String(u.email).toLowerCase());
+        if (u.phone) state.loginAttempts.delete(normalizePhoneServer(u.phone));
+        pushAdminUserAudit({
+          targetUserId: u.id,
+          targetEmail: u.email,
+          action: 'UNLOCK_LOGIN',
+          details: `Admin mở khóa đăng nhập (xóa đếm brute-force) cho ${u.email}`,
+          performedBy: auth.user.fullName || 'Admin',
+        });
+        return { status: 200, body: { customer: buildAdminCustomerRecord(u) } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // PATCH /api/admin/customers/:id/contact — Admin updates lost Email / Phone / District after identity verification!
+    const custContactMatch = pathname.match(/^\/api\/admin\/customers\/([^/]+)\/contact$/);
+    if (req.method === 'PATCH' && custContactMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Admin mới được cập nhật Email/SĐT khi khách mất quyền truy cập.' });
+      }
+      const targetId = decodeURIComponent(custContactMatch[1]);
+      const body = await readBody(req);
+
+      const txRes = await withTransactionLock(async () => {
+        const u = state.users.get(targetId);
+        if (!u) return { status: 404, body: { code: 'USER_NOT_FOUND', message: 'Không tìm thấy tài khoản.' } };
+        if (u.anonymized) {
+          return { status: 409, body: { code: 'ACCOUNT_ANONYMIZED', message: 'Tài khoản đã bị ẩn danh hóa vĩnh viễn, không thể khôi phục thông tin liên hệ.' } };
+        }
+
+        const changes = [];
+        if (body.email !== undefined) {
+          const nextEmail = String(body.email).trim().toLowerCase();
+          if (!isValidEmailServer(nextEmail)) {
+            return { status: 400, body: { code: 'VALIDATION_ERROR', message: 'Định dạng Email mới không hợp lệ.' } };
+          }
+          for (const other of state.users.values()) {
+            if (other.id !== u.id && String(other.email || '').toLowerCase() === nextEmail) {
+              return { status: 409, body: { code: 'EMAIL_TAKEN', message: `Email ${nextEmail} đã thuộc tài khoản khác.` } };
+            }
+          }
+          if (nextEmail !== u.email) {
+            changes.push(`Email: ${u.email} → ${nextEmail}`);
+            state.loginAttempts.delete(String(u.email || '').toLowerCase());
+            u.email = nextEmail;
+          }
+        }
+        if (body.phone !== undefined) {
+          const nextPhone = String(body.phone).trim();
+          if (!isValidVnPhone(nextPhone)) {
+            return { status: 400, body: { code: 'VALIDATION_ERROR', message: 'Định dạng số điện thoại Việt Nam mới không hợp lệ.' } };
+          }
+          if (nextPhone !== u.phone) {
+            changes.push(`SĐT: ${u.phone || '—'} → ${nextPhone}`);
+            u.phone = nextPhone;
+          }
+        }
+        if (body.district) {
+          const nextDistrict = sanitizeText(body.district, 100);
+          if (nextDistrict !== u.district) {
+            changes.push(`Khu vực: ${u.district || '—'} → ${nextDistrict}`);
+            u.district = nextDistrict;
+          }
+        }
+        if (body.fullName) {
+          u.fullName = sanitizeText(body.fullName, 120);
+        }
+        u.moderatedBy = auth.user.fullName || 'Admin';
+        await persistCustomerGovToSupabase(u);
+        pushAdminUserAudit({
+          targetUserId: u.id,
+          targetEmail: u.email,
+          action: 'UPDATE_RECOVERY_CONTACT',
+          details: `${changes.join('; ') || 'Cập nhật thông tin'} — Lý do: ${sanitizeText(body.reason || 'Hỗ trợ khách mất quyền truy cập', 200)}`,
+          performedBy: auth.user.fullName || 'Admin',
+        });
+        return { status: 200, body: { customer: buildAdminCustomerRecord(u) } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // POST /api/admin/customers/:id/moderate — Admin Suspends (temporary), Bans (permanent), or Restores abusive accounts!
+    const custModMatch = pathname.match(/^\/api\/admin\/customers\/([^/]+)\/moderate$/);
+    if (req.method === 'POST' && custModMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Admin mới được tạm khóa / khóa vĩnh viễn tài khoản.' });
+      }
+      const targetId = decodeURIComponent(custModMatch[1]);
+      const body = await readBody(req);
+      const action = String(body.action || '').toUpperCase();
+      if (!['SUSPEND', 'BAN', 'RESTORE'].includes(action)) {
+        return sendJson(res, 400, { code: 'VALIDATION_ERROR', message: 'Thao tác phải là SUSPEND, BAN hoặc RESTORE.' });
+      }
+
+      const txRes = await withTransactionLock(async () => {
+        const u = state.users.get(targetId);
+        if (!u) return { status: 404, body: { code: 'USER_NOT_FOUND', message: 'Không tìm thấy tài khoản.' } };
+        if (String(u.id) === String(auth.user.id)) {
+          return { status: 400, body: { code: 'SELF_MODERATION_FORBIDDEN', message: 'Không thể tự khóa tài khoản Admin đang đăng nhập.' } };
+        }
+        if (u.anonymized) {
+          return { status: 409, body: { code: 'ACCOUNT_ANONYMIZED', message: 'Tài khoản đã được ẩn danh hóa vĩnh viễn.' } };
+        }
+
+        const abuseFlags = Array.isArray(body.abuseFlags)
+          ? body.abuseFlags.map((x) => sanitizeText(x, 60)).filter(Boolean)
+          : [];
+        const reason = sanitizeText(body.reason || '', 300);
+
+        if (action === 'SUSPEND') {
+          const days = Math.max(1, Math.min(365, Math.round(Number(body.durationDays) || 7)));
+          u.banned = false;
+          u.suspendedUntil = new Date(Date.now() + days * 86400000).toISOString();
+          u.abuseFlags = abuseFlags;
+          u.moderationReason = reason || `Tạm khóa ${days} ngày do phát hiện hành vi lạm dụng (${abuseFlags.join(', ') || 'Vi phạm chính sách'})`;
+        } else if (action === 'BAN') {
+          u.banned = true;
+          u.suspendedUntil = null;
+          u.abuseFlags = abuseFlags;
+          u.moderationReason = reason || `Khóa vĩnh viễn do lạm dụng nghiêm trọng (${abuseFlags.join(', ') || 'Gian lận / đơn ảo'})`;
+        } else {
+          u.banned = false;
+          u.suspendedUntil = null;
+          u.moderationReason = null;
+        }
+        u.moderatedBy = auth.user.fullName || 'Admin';
+        await persistCustomerGovToSupabase(u);
+        pushAdminUserAudit({
+          targetUserId: u.id,
+          targetEmail: u.email,
+          action: `ACCOUNT_${action}`,
+          details: `${action} (${abuseFlags.join(', ') || 'N/A'}) — ${u.moderationReason || 'Khôi phục tài khoản hoạt động'}`,
+          performedBy: auth.user.fullName || 'Admin',
+        });
+        return { status: 200, body: { customer: buildAdminCustomerRecord(u) } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // GET /api/privacy/my-requests — Customer views own personal data requests & marketing consent state
+    if (req.method === 'GET' && pathname === '/api/privacy/my-requests') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      const u = state.users.get(String(auth.user.id)) || auth.user;
+      const myReqs = (state.customerPrivacyRequests || []).filter(
+        (r) => String(r.userId) === String(auth.user.id)
+      );
+      return sendJson(res, 200, {
+        marketingOptOut: Boolean(u.marketingOptOut),
+        requests: myReqs,
+      });
+    }
+
+    // PATCH /api/privacy/marketing-opt-out — Customer toggles marketing/promotional broadcast opt-out directly
+    if (req.method === 'PATCH' && pathname === '/api/privacy/marketing-opt-out') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      const body = await readBody(req);
+      const updated = await withTransactionLock(async () => {
+        const u = state.users.get(String(auth.user.id));
+        if (u) {
+          u.marketingOptOut = Boolean(body.optOut);
+          await persistCustomerGovToSupabase(u);
+        }
+        return Boolean(body.optOut);
+      });
+      return sendJson(res, 200, { marketingOptOut: updated });
+    }
+
+    // POST /api/privacy/requests — Customer submits Data Export, Marketing Opt-out, or Account Erasure/Anonymization request!
+    if (req.method === 'POST' && pathname === '/api/privacy/requests') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      const body = await readBody(req);
+      const reqType = String(body.requestType || '').toUpperCase();
+      if (!['DATA_EXPORT', 'MARKETING_OPT_OUT', 'ACCOUNT_ANONYMIZE'].includes(reqType)) {
+        return sendJson(res, 400, { code: 'VALIDATION_ERROR', message: 'Loại yêu cầu phải là DATA_EXPORT, MARKETING_OPT_OUT hoặc ACCOUNT_ANONYMIZE.' });
+      }
+      const reqObj = await withTransactionLock(async () => {
+        const u = state.users.get(String(auth.user.id)) || auth.user;
+        const rec = {
+          id: `prv-${Date.now().toString(36)}-${crypto.randomInt(10, 99)}`,
+          requestCode: `PRV-${crypto.randomBytes(3).toString('hex').toUpperCase()}`,
+          userId: String(u.id),
+          userEmail: u.email,
+          userName: u.fullName || 'Khách hàng',
+          requestType: reqType,
+          reason: sanitizeText(body.reason || 'Thực thi quyền chủ thể dữ liệu cá nhân (NĐ 13/2023/NĐ-CP)', 300),
+          status: 'PENDING',
+          exportPayload: null,
+          accountingVouchersPreserved: 0,
+          adminNote: null,
+          resolvedBy: null,
+          resolvedAt: null,
+          createdAt: formatNowVi(),
+        };
+        state.customerPrivacyRequests = [rec, ...(state.customerPrivacyRequests || [])];
+        await persistPrivacyRequestToSupabase(rec);
+        return rec;
+      });
+      return sendJson(res, 201, { request: reqObj });
+    }
+
+    // POST /api/admin/privacy/requests/:id/process — Admin executes Data Export (JSON), Marketing Opt-out, or Full PII Anonymization while preserving Financial Accounting Vouchers!
+    const prvAdminMatch = pathname.match(/^\/api\/admin\/privacy\/requests\/([^/]+)\/process$/);
+    if (req.method === 'POST' && prvAdminMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Admin mới được thực thi yêu cầu quyền dữ liệu cá nhân.' });
+      }
+      const reqId = decodeURIComponent(prvAdminMatch[1]);
+      const body = await readBody(req);
+      const decision = String(body.decision || 'APPROVE_EXECUTE').toUpperCase();
+      if (!['APPROVE_EXECUTE', 'REJECT'].includes(decision)) {
+        return sendJson(res, 400, { code: 'VALIDATION_ERROR', message: 'Quyết định phải là APPROVE_EXECUTE hoặc REJECT.' });
+      }
+
+      const txRes = await withTransactionLock(async () => {
+        const pr = (state.customerPrivacyRequests || []).find((x) => x.id === reqId);
+        if (!pr) return { status: 404, body: { code: 'NOT_FOUND', message: 'Không tìm thấy yêu cầu dữ liệu cá nhân.' } };
+        const u = state.users.get(String(pr.userId));
+        const nowLabel = formatNowVi();
+
+        if (decision === 'REJECT') {
+          pr.status = 'REJECTED';
+          pr.adminNote = sanitizeText(body.adminNote || 'Không đủ điều kiện xác minh chủ tài khoản', 300);
+          pr.resolvedBy = auth.user.fullName || 'Admin';
+          pr.resolvedAt = nowLabel;
+          await persistPrivacyRequestToSupabase(pr);
+          return { status: 200, body: { request: pr } };
+        }
+
+        const uid = String(pr.userId);
+        const origEmailLower = String(u?.email || pr.userEmail || '').toLowerCase();
+        const userOrders = Array.from(state.orders.values()).filter(
+          (o) => String(o.userId || o.customerId || '') === uid || String(o.customerEmail || '').toLowerCase() === origEmailLower
+        );
+        const userBookings = Array.from(state.bookings.values()).filter(
+          (b) => String(b.userId || '') === uid || String(b.customerEmail || '').toLowerCase() === origEmailLower
+        );
+        const userReviews = (state.spaVerifiedReviews || []).filter((r) => String(r.customerUserId) === uid);
+
+        if (pr.requestType === 'DATA_EXPORT') {
+          // Strict PII export with zero secrets (never include passwordHash or auth token!)
+          pr.exportPayload = {
+            exportedAt: new Date().toISOString(),
+            requestCode: pr.requestCode,
+            profile: u
+              ? {
+                  id: u.id,
+                  fullName: u.fullName,
+                  email: u.email,
+                  phone: u.phone,
+                  district: u.district || 'Đống Đa, Hà Nội',
+                  role: u.role,
+                  marketingOptOut: Boolean(u.marketingOptOut),
+                }
+              : { id: uid, email: pr.userEmail },
+            pets: Array.isArray(u?.pets) ? u.pets : [],
+            financialOrders: userOrders.map((o) => ({
+              id: o.id,
+              orderDate: o.orderDate || o.createdAt,
+              totalAmount: o.totalAmount ?? o.total ?? o.subtotal,
+              paymentMethod: o.paymentMethod,
+              status: o.status,
+            })),
+            spaBookings: userBookings.map((b) => ({
+              id: b.id,
+              bookingCode: b.bookingCode,
+              spaName: b.spaName,
+              bookingDate: b.bookingDate,
+              price: b.price,
+              status: b.status,
+            })),
+            reviewsCount: userReviews.length,
+          };
+          pr.adminNote = sanitizeText(body.adminNote || 'Đã đóng gói toàn bộ dữ liệu cá nhân chuẩn JSON (đã lọc bỏ mật khẩu/token).', 300);
+        } else if (pr.requestType === 'MARKETING_OPT_OUT') {
+          if (u) {
+            u.marketingOptOut = true;
+            await persistCustomerGovToSupabase(u);
+          }
+          pr.adminNote = sanitizeText(body.adminNote || 'Đã tắt toàn bộ kênh nhận tin quảng cáo/Broadcast tiếp thị cho tài khoản.', 300);
+        } else if (pr.requestType === 'ACCOUNT_ANONYMIZE') {
+          // 1. Erase PII on User account & revoke token permanently
+          const anonTag = crypto.createHash('sha256').update(uid).digest('hex').slice(0, 8);
+          if (u) {
+            state.loginAttempts.delete(origEmailLower);
+            if (u.phone) state.loginAttempts.delete(normalizePhoneServer(u.phone));
+            u.fullName = `Người dùng đã ẩn danh #${anonTag}`;
+            u.email = `anon-${anonTag}@anonymized.petosory.vn`;
+            u.phone = '0000000000';
+            u.address = '[ĐÃ XÓA PII]';
+            u.avatar = '';
+            u.pets = [];
+            u.marketingOptOut = true;
+            u.anonymized = true;
+            u.anonymizedAt = new Date().toISOString();
+            u.token = `revoked-${crypto.randomBytes(8).toString('hex')}`;
+            u.moderationReason = `Đã xóa/ẩn danh hóa theo yêu cầu ${pr.requestCode}`;
+            await persistCustomerGovToSupabase(u);
+          }
+          // 2. Preserve Financial Accounting Vouchers (Orders & Bookings) while scrubbing PII inside receiver/contact!
+          let preservedCount = 0;
+          for (const ord of userOrders) {
+            ord.accountingRetained = true;
+            ord.customerEmail = `anon-${anonTag}@anonymized.petosory.vn`;
+            if (ord.receiver) {
+              ord.receiver = {
+                fullName: `Khách ẩn danh #${anonTag}`,
+                phone: '0000000000',
+                address: '[ĐÃ ẨN DANH PII — LƯU CHỨNG TỪ KẾ TOÁN]',
+                note: '',
+              };
+            }
+            if (ord.shippingInfo) {
+              ord.shippingInfo = {
+                ...ord.shippingInfo,
+                fullName: `Khách ẩn danh #${anonTag}`,
+                phone: '0000000000',
+                address: '[ĐÃ ẨN DANH PII — LƯU CHỨNG TỪ KẾ TOÁN]',
+              };
+            }
+            preservedCount += 1;
+            await persistOrderToSupabase(ord);
+          }
+          for (const bk of userBookings) {
+            bk.accountingRetained = true;
+            bk.customerEmail = `anon-${anonTag}@anonymized.petosory.vn`;
+            bk.contactName = `Khách ẩn danh #${anonTag}`;
+            bk.contactPhone = '0000000000';
+            preservedCount += 1;
+          }
+          pr.accountingVouchersPreserved = preservedCount;
+          pr.adminNote = sanitizeText(
+            body.adminNote ||
+              `Đã xóa sạch PII & khóa vĩnh viễn tài khoản; vẫn lưu giữ toàn vẹn ${preservedCount} chứng từ giao dịch tài chính ẩn danh phục vụ đối soát kế toán theo luật định.`,
+            340
+          );
+        }
+
+        pr.status = 'COMPLETED';
+        pr.resolvedBy = auth.user.fullName || 'Admin';
+        pr.resolvedAt = nowLabel;
+        await persistPrivacyRequestToSupabase(pr);
+        pushAdminUserAudit({
+          targetUserId: uid,
+          targetEmail: u?.email || pr.userEmail,
+          action: `PRIVACY_${pr.requestType}`,
+          details: `${pr.requestCode}: ${pr.adminNote}`,
+          performedBy: auth.user.fullName || 'Admin',
+        });
+        return { status: 200, body: { request: pr, customer: u ? buildAdminCustomerRecord(u) : null } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // GET /api/pet-taxonomy — Public Master Pet Taxonomy for uniform site-wide search, pet profiles & care reminders!
+    if (req.method === 'GET' && pathname === '/api/pet-taxonomy') {
+      return sendJson(res, 200, {
+        petTaxonomy: state.masterPetTaxonomy || SEED_MASTER_PET_TAXONOMY,
+      });
+    }
+
+    // POST /api/admin/pet-taxonomy — Admin standardizes Master Pet Taxonomy (Species, Breeds, Weight-by-Age, Allergies, Vaccine & Deworming Schedules)
+    if (req.method === 'POST' && pathname === '/api/admin/pet-taxonomy') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Admin mới được chuẩn hóa dữ liệu gốc thú cưng.' });
+      }
+      const body = await readBody(req);
+      const species = sanitizeText(body.species || '', 100);
+      if (species.length < 2) {
+        return sendJson(res, 400, { code: 'VALIDATION_ERROR', message: 'Tên loài thú cưng không hợp lệ.' });
+      }
+      const parseList = (v) =>
+        Array.isArray(v)
+          ? v.map((s) => sanitizeText(s, 100)).filter(Boolean)
+          : String(v || '')
+              .split(',')
+              .map((s) => sanitizeText(s, 100))
+              .filter(Boolean);
+
+      const normalizeAgeText = (raw, maxLen = 80) =>
+        sanitizeText(
+          String(raw || '')
+            .replace(/<\s*(\d)/g, 'dưới $1')
+            .replace(/>\s*(\d)/g, 'trên $1'),
+          maxLen
+        );
+
+      const parseWeightRanges = (v) => {
+        if (Array.isArray(v)) {
+          return v
+            .filter((item) => item && String(item.ageGroup || '').trim())
+            .map((item) => ({
+              ageGroup: normalizeAgeText(item.ageGroup, 80),
+              minKg: Math.max(0, Number(item.minKg) || 0),
+              maxKg: Math.max(0, Number(item.maxKg) || 0),
+              note: normalizeAgeText(item.note || '', 160),
+            }));
+        }
+        return String(v || '')
+          .split(/\r?\n/)
+          .map((line) => line.trim())
+          .filter(Boolean)
+          .map((line) => {
+            const parts = line.split('|').map((p) => p.trim());
+            const ageGroup = normalizeAgeText(parts[0] || '', 80);
+            const minKg = Math.max(0, Number(String(parts[1] || '0').replace(/[^\d.]/g, '')) || 0);
+            const maxKg = Math.max(minKg, Number(String(parts[2] || minKg).replace(/[^\d.]/g, '')) || minKg);
+            const note = normalizeAgeText(parts[3] || '', 160);
+            return ageGroup ? { ageGroup, minKg, maxKg, note } : null;
+          })
+          .filter(Boolean);
+      };
+
+      const parseSchedule = (v, fieldB) => {
+        if (Array.isArray(v)) {
+          return v
+            .filter((item) => item && String(item.ageLabel || '').trim())
+            .map((item) => ({
+              ageLabel: normalizeAgeText(item.ageLabel, 80),
+              [fieldB]: normalizeAgeText(item[fieldB] || '', 180),
+              intervalNote: normalizeAgeText(item.intervalNote || '', 140),
+            }));
+        }
+        return String(v || '')
+          .split(/\r?\n/)
+          .map((line) => line.trim())
+          .filter(Boolean)
+          .map((line) => {
+            const parts = line.split('|').map((p) => p.trim());
+            const ageLabel = normalizeAgeText(parts[0] || '', 80);
+            const mainText = normalizeAgeText(parts[1] || '', 180);
+            const intervalNote = normalizeAgeText(parts[2] || '', 140);
+            return ageLabel && mainText ? { ageLabel, [fieldB]: mainText, intervalNote } : null;
+          })
+          .filter(Boolean);
+      };
+
+      const saved = await withTransactionLock(async () => {
+        const speciesCode =
+          sanitizeText(body.speciesCode || '', 40)
+            .toLowerCase()
+            .replace(/[^a-z0-9_]/g, '_') || 'other';
+        const rec = {
+          id: sanitizeText(body.id || `tax-${Date.now().toString(36)}`, 60),
+          speciesCode,
+          species,
+          breeds: parseList(body.breeds),
+          lifeStages: parseList(body.lifeStages),
+          weightByAgeRanges: parseWeightRanges(body.weightByAgeRanges),
+          standardAllergies: parseList(body.standardAllergies),
+          vaccinationSchedule: parseSchedule(body.vaccinationSchedule, 'vaccineName'),
+          dewormingSchedule: parseSchedule(body.dewormingSchedule, 'protocol'),
+          updatedBy: auth.user.fullName || 'Admin',
+        };
+        state.masterPetTaxonomy = [
+          rec,
+          ...(state.masterPetTaxonomy || []).filter((t) => t.id !== rec.id),
+        ];
+        await persistPetTaxonomyToSupabase(rec);
+        pushAdminUserAudit({
+          targetUserId: rec.id,
+          targetEmail: `taxonomy:${rec.speciesCode}`,
+          action: 'SAVE_PET_TAXONOMY',
+          details: `Cập nhật kho dữ liệu chuẩn thú cưng: ${rec.species} (${rec.breeds.length} giống, ${rec.weightByAgeRanges.length} khung cân nặng, ${rec.vaccinationSchedule.length} mốc tiêm phòng)`,
+          performedBy: auth.user.fullName || 'Admin',
+        });
+        return rec;
+      });
+      return sendJson(res, 200, { taxonomy: saved, petTaxonomy: state.masterPetTaxonomy });
+    }
+
+    // DELETE /api/admin/pet-taxonomy/:id — Admin deletes obsolete taxonomy group
+    const delTaxMatch = pathname.match(/^\/api\/admin\/pet-taxonomy\/([^/]+)$/);
+    if (req.method === 'DELETE' && delTaxMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Admin mới được xóa nhóm dữ liệu gốc.' });
+      }
+      const taxId = decodeURIComponent(delTaxMatch[1]);
+      await withTransactionLock(async () => {
+        state.masterPetTaxonomy = (state.masterPetTaxonomy || []).filter((t) => t.id !== taxId);
+        if (supabase && !sandboxMode) {
+          try {
+            await supabase.from('master_pet_taxonomy').delete().eq('id', taxId);
+          } catch {
+            // ignore
+          }
+        }
+      });
+      return sendJson(res, 200, { petTaxonomy: state.masterPetTaxonomy });
+    }
+
+    // ==================== COMMUNITY UGC & ADMIN CONTENT MODERATION ====================
+
+    // GET /api/community/posts — Public/Member Community Q&A & Photo Feed (Pinned first, Approved posts + user's own PENDING posts)
+    if (req.method === 'GET' && pathname === '/api/community/posts') {
+      let currentUserId = null;
+      if (req.headers.authorization) {
+        const auth = authenticateRequest(req);
+        if (auth.ok) currentUserId = String(auth.user.id);
+      }
+      const allPosts = state.communityUgcPosts || [];
+      const allComments = state.communityUgcComments || [];
+      const visiblePosts = allPosts
+        .filter(
+          (p) =>
+            p.moderationStatus === 'APPROVED' ||
+            (currentUserId && String(p.authorUserId) === currentUserId && p.moderationStatus === 'PENDING')
+        )
+        .sort((a, b) => Number(Boolean(b.isPinned)) - Number(Boolean(a.isPinned)))
+        .map((p) => ({
+          ...p,
+          comments: allComments.filter((c) => c.postId === p.id && c.moderationStatus === 'APPROVED'),
+        }));
+      return sendJson(res, 200, { posts: visiblePosts });
+    }
+
+    // POST /api/community/posts — Member creates a Q&A / Photo sharing post (starts PENDING for Admin moderation!)
+    if (req.method === 'POST' && pathname === '/api/community/posts') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      const body = await readBody(req);
+      const title = sanitizeText(body.title || '', 180);
+      const postBody = sanitizeText(body.body || '', 2000);
+      const imageUrl = String(body.imageUrl || '').trim();
+      if (title.length < 5 || postBody.length < 10) {
+        return sendJson(res, 400, {
+          code: 'VALIDATION_ERROR',
+          message: 'Tiêu đề cần tối thiểu 5 ký tự và nội dung cần tối thiểu 10 ký tự.',
+        });
+      }
+      if (!isSafeMediaUrl(imageUrl)) {
+        return sendJson(res, 400, {
+          code: 'UNSAFE_MEDIA_URL',
+          message: 'Đường dẫn ảnh không hợp lệ (chỉ chấp nhận https://, http:// hoặc ảnh tải lên hợp lệ).',
+        });
+      }
+      const speciesCode = sanitizeText(body.speciesCode || 'dog', 40).toLowerCase();
+      const topicTags = Array.isArray(body.topicTags)
+        ? body.topicTags.map((t) => sanitizeText(t, 40)).filter(Boolean).slice(0, 4)
+        : [];
+      const offPlatformWarnings = detectOffPlatformViolations(`${title} ${postBody}`);
+
+      const created = await withTransactionLock(async () => {
+        const post = {
+          id: `ugc-post-${Date.now().toString(36)}-${crypto.randomInt(10, 99)}`,
+          authorUserId: String(auth.user.id),
+          authorName: auth.user.fullName || 'Thành viên Petosory',
+          authorRole: auth.user.role || 'customer',
+          speciesCode,
+          title,
+          body: postBody,
+          imageUrl,
+          topicTags,
+          featuredTopicTag: null,
+          isPinned: false,
+          moderationStatus: 'PENDING',
+          moderationReason:
+            offPlatformWarnings.length > 0
+              ? `Hệ thống cảnh báo tự động: ${offPlatformWarnings.join(', ')}`
+              : null,
+          moderatedBy: null,
+          likesCount: 0,
+          createdAt: formatNowVi(),
+        };
+        state.communityUgcPosts = [post, ...(state.communityUgcPosts || [])];
+        await persistUgcPostToSupabase(post);
+        return post;
+      });
+      return sendJson(res, 201, { post: { ...created, comments: [] } });
+    }
+
+    // POST /api/community/posts/:id/comments — Member comments on an Approved post
+    const ugcCmtCreateMatch = pathname.match(/^\/api\/community\/posts\/([^/]+)\/comments$/);
+    if (req.method === 'POST' && ugcCmtCreateMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      const postId = decodeURIComponent(ugcCmtCreateMatch[1]);
+      const targetPost = (state.communityUgcPosts || []).find((p) => p.id === postId);
+      if (!targetPost || targetPost.moderationStatus !== 'APPROVED') {
+        return sendJson(res, 404, { code: 'POST_NOT_FOUND', message: 'Bài viết không tồn tại hoặc chưa được xuất bản.' });
+      }
+      const body = await readBody(req);
+      const cmtBody = sanitizeText(body.body || '', 800);
+      if (cmtBody.length < 2) {
+        return sendJson(res, 400, { code: 'VALIDATION_ERROR', message: 'Nội dung bình luận quá ngắn.' });
+      }
+      const created = await withTransactionLock(async () => {
+        const cmt = {
+          id: `ugc-cmt-${Date.now().toString(36)}-${crypto.randomInt(10, 99)}`,
+          postId,
+          authorUserId: String(auth.user.id),
+          authorName: auth.user.fullName || 'Thành viên Petosory',
+          authorRole: auth.user.role || 'customer',
+          body: cmtBody,
+          moderationStatus: 'APPROVED',
+          moderationReason: null,
+          createdAt: formatNowVi(),
+        };
+        state.communityUgcComments = [...(state.communityUgcComments || []), cmt];
+        await persistUgcCommentToSupabase(cmt);
+        return cmt;
+      });
+      return sendJson(res, 201, { comment: created });
+    }
+
+    // POST /api/community/reports — User reports spam, illegal ad, medical misinfo, or animal cruelty!
+    if (req.method === 'POST' && pathname === '/api/community/reports') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      const body = await readBody(req);
+      const targetType = String(body.targetType || 'POST').toUpperCase();
+      const targetId = sanitizeText(body.targetId || '', 80);
+      const reasonCategory = String(body.reasonCategory || '').toUpperCase();
+      const reasonMeta = COMMUNITY_REPORT_REASONS.find((r) => r.id === reasonCategory);
+      if (!['POST', 'COMMENT'].includes(targetType) || !targetId || !reasonMeta) {
+        return sendJson(res, 400, {
+          code: 'VALIDATION_ERROR',
+          message: 'Thông tin báo cáo vi phạm không hợp lệ.',
+        });
+      }
+      const postId =
+        targetType === 'POST'
+          ? targetId
+          : (state.communityUgcComments || []).find((c) => c.id === targetId)?.postId || null;
+
+      const created = await withTransactionLock(async () => {
+        const rep = {
+          id: `ugc-rep-${Date.now().toString(36)}-${crypto.randomInt(10, 99)}`,
+          reportCode: `RPT-${crypto.randomBytes(3).toString('hex').toUpperCase()}`,
+          targetType,
+          targetId,
+          postId,
+          reporterUserId: String(auth.user.id),
+          reporterName: auth.user.fullName || 'Thành viên Petosory',
+          reasonCategory,
+          severity: reasonMeta.severity,
+          details: sanitizeText(body.details || reasonMeta.label, 400),
+          status: 'OPEN',
+          resolutionNote: null,
+          accountSanction: 'NONE',
+          resolvedBy: null,
+          resolvedAt: null,
+          createdAt: formatNowVi(),
+        };
+        state.communityUgcReports = [rep, ...(state.communityUgcReports || [])];
+        await persistUgcReportToSupabase(rep);
+        return rep;
+      });
+      return sendJson(res, 201, { report: created });
+    }
+
+    // GET /api/admin/community/overview — Admin UGC moderation queue (all posts, all comments, prioritized reports)
+    if (req.method === 'GET' && pathname === '/api/admin/community/overview') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Admin mới được kiểm duyệt cộng đồng.' });
+      }
+      const severityWeight = { CRITICAL: 3, HIGH: 2, NORMAL: 1 };
+      const allComments = state.communityUgcComments || [];
+      const posts = (state.communityUgcPosts || []).map((p) => ({
+        ...p,
+        comments: allComments.filter((c) => c.postId === p.id),
+      }));
+      const reports = [...(state.communityUgcReports || [])].sort((a, b) => {
+        const openDiff = Number(b.status === 'OPEN') - Number(a.status === 'OPEN');
+        if (openDiff !== 0) return openDiff;
+        return (severityWeight[b.severity] || 1) - (severityWeight[a.severity] || 1);
+      });
+      return sendJson(res, 200, { posts, comments: allComments, reports });
+    }
+
+    // PATCH /api/admin/community/posts/:id — Admin approves/hides/rejects, pins useful post, or attaches featured topic tag!
+    const ugcAdminPostMatch = pathname.match(/^\/api\/admin\/community\/posts\/([^/]+)$/);
+    if (req.method === 'PATCH' && ugcAdminPostMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Admin mới được kiểm duyệt bài viết cộng đồng.' });
+      }
+      const postId = decodeURIComponent(ugcAdminPostMatch[1]);
+      const body = await readBody(req);
+      const txRes = await withTransactionLock(async () => {
+        const post = (state.communityUgcPosts || []).find((p) => p.id === postId);
+        if (!post) return { status: 404, body: { code: 'NOT_FOUND', message: 'Không tìm thấy bài viết.' } };
+        const changes = [];
+        if (body.moderationStatus !== undefined) {
+          const st = String(body.moderationStatus).toUpperCase();
+          if (!['PENDING', 'APPROVED', 'HIDDEN', 'REJECTED'].includes(st)) {
+            return { status: 400, body: { code: 'VALIDATION_ERROR', message: 'Trạng thái kiểm duyệt không hợp lệ.' } };
+          }
+          post.moderationStatus = st;
+          changes.push(`Trạng thái=${st}`);
+        }
+        if (body.isPinned !== undefined) {
+          post.isPinned = Boolean(body.isPinned);
+          changes.push(post.isPinned ? 'Ghim lên đầu' : 'Bỏ ghim');
+        }
+        if (body.featuredTopicTag !== undefined) {
+          post.featuredTopicTag = body.featuredTopicTag ? sanitizeText(body.featuredTopicTag, 50) : null;
+          changes.push(`Thẻ nổi bật=${post.featuredTopicTag || 'Bỏ gắn thẻ'}`);
+        }
+        if (body.moderationReason !== undefined) {
+          post.moderationReason = body.moderationReason ? sanitizeText(body.moderationReason, 300) : null;
+        }
+        post.moderatedBy = auth.user.fullName || 'Admin';
+        await persistUgcPostToSupabase(post);
+        pushAdminUserAudit({
+          targetUserId: post.authorUserId,
+          targetEmail: post.authorName,
+          action: 'UGC_MODERATE_POST',
+          details: `Bài "${post.title.slice(0, 50)}": ${changes.join(', ')}`,
+          performedBy: auth.user.fullName || 'Admin',
+        });
+        return { status: 200, body: { post } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // PATCH /api/admin/community/comments/:id — Admin hides or restores comment
+    const ugcAdminCmtMatch = pathname.match(/^\/api\/admin\/community\/comments\/([^/]+)$/);
+    if (req.method === 'PATCH' && ugcAdminCmtMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Admin mới được kiểm duyệt bình luận.' });
+      }
+      const cmtId = decodeURIComponent(ugcAdminCmtMatch[1]);
+      const body = await readBody(req);
+      const txRes = await withTransactionLock(async () => {
+        const cmt = (state.communityUgcComments || []).find((c) => c.id === cmtId);
+        if (!cmt) return { status: 404, body: { code: 'NOT_FOUND', message: 'Không tìm thấy bình luận.' } };
+        const st = String(body.moderationStatus || 'HIDDEN').toUpperCase();
+        if (!['APPROVED', 'HIDDEN'].includes(st)) {
+          return { status: 400, body: { code: 'VALIDATION_ERROR', message: 'Trạng thái bình luận phải là APPROVED hoặc HIDDEN.' } };
+        }
+        cmt.moderationStatus = st;
+        cmt.moderationReason = body.moderationReason ? sanitizeText(body.moderationReason, 240) : null;
+        await persistUgcCommentToSupabase(cmt);
+        pushAdminUserAudit({
+          targetUserId: cmt.authorUserId,
+          targetEmail: cmt.authorName,
+          action: 'UGC_MODERATE_COMMENT',
+          details: `Bình luận ${cmt.id}: ${st}${cmt.moderationReason ? ` — ${cmt.moderationReason}` : ''}`,
+          performedBy: auth.user.fullName || 'Admin',
+        });
+        return { status: 200, body: { comment: cmt } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // POST /api/admin/community/reports/:id/resolve — Admin resolves spam / illegal ad / animal cruelty report (with optional immediate author sanction!)
+    const ugcAdminRepMatch = pathname.match(/^\/api\/admin\/community\/reports\/([^/]+)\/resolve$/);
+    if (req.method === 'POST' && ugcAdminRepMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Admin mới được xử lý báo cáo vi phạm.' });
+      }
+      const repId = decodeURIComponent(ugcAdminRepMatch[1]);
+      const body = await readBody(req);
+      const decision = String(body.decision || 'REMOVE_CONTENT').toUpperCase();
+      const sanctionAuthor = String(body.sanctionAuthor || 'NONE').toUpperCase();
+      if (!['REMOVE_CONTENT', 'DISMISS'].includes(decision)) {
+        return sendJson(res, 400, { code: 'VALIDATION_ERROR', message: 'Quyết định phải là REMOVE_CONTENT hoặc DISMISS.' });
+      }
+      const txRes = await withTransactionLock(async () => {
+        const rep = (state.communityUgcReports || []).find((r) => r.id === repId);
+        if (!rep) return { status: 404, body: { code: 'NOT_FOUND', message: 'Không tìm thấy báo cáo vi phạm.' } };
+        let offenderUserId = null;
+
+        if (decision === 'REMOVE_CONTENT') {
+          if (rep.targetType === 'POST') {
+            const p = (state.communityUgcPosts || []).find((x) => x.id === rep.targetId);
+            if (p) {
+              p.moderationStatus = 'HIDDEN';
+              p.isPinned = false;
+              p.moderationReason = sanitizeText(body.resolutionNote || `Đã gỡ do vi phạm ${rep.reasonCategory} (${rep.reportCode})`, 260);
+              p.moderatedBy = auth.user.fullName || 'Admin';
+              offenderUserId = p.authorUserId;
+              await persistUgcPostToSupabase(p);
+            }
+          } else {
+            const c = (state.communityUgcComments || []).find((x) => x.id === rep.targetId);
+            if (c) {
+              c.moderationStatus = 'HIDDEN';
+              c.moderationReason = sanitizeText(body.resolutionNote || `Đã gỡ bình luận vi phạm ${rep.reasonCategory} (${rep.reportCode})`, 240);
+              offenderUserId = c.authorUserId;
+              await persistUgcCommentToSupabase(c);
+            }
+          }
+
+          // Optional immediate author sanction (e.g. SUSPEND_7D or permanent BAN for ANIMAL_CRUELTY!)
+          if (offenderUserId && ['SUSPEND_7D', 'BAN'].includes(sanctionAuthor)) {
+            const u = state.users.get(String(offenderUserId));
+            if (u && String(u.id) !== String(auth.user.id) && !u.anonymized) {
+              if (sanctionAuthor === 'BAN') {
+                u.banned = true;
+                u.suspendedUntil = null;
+                u.moderationReason = `Khóa vĩnh viễn do vi phạm cộng đồng (${rep.reasonCategory} — ${rep.reportCode})`;
+              } else {
+                u.banned = false;
+                u.suspendedUntil = new Date(Date.now() + 7 * 86400000).toISOString();
+                u.moderationReason = `Tạm khóa 7 ngày do vi phạm cộng đồng (${rep.reasonCategory} — ${rep.reportCode})`;
+              }
+              u.abuseFlags = Array.from(new Set([...(u.abuseFlags || []), rep.reasonCategory]));
+              await persistCustomerGovToSupabase(u);
+            }
+          }
+          rep.status = 'RESOLVED_REMOVED';
+          rep.accountSanction = sanctionAuthor;
+        } else {
+          rep.status = 'RESOLVED_DISMISSED';
+          rep.accountSanction = 'NONE';
+        }
+
+        rep.resolutionNote = sanitizeText(
+          body.resolutionNote ||
+            (decision === 'REMOVE_CONTENT'
+              ? `Đã gỡ nội dung vi phạm (${rep.reasonCategory})${sanctionAuthor !== 'NONE' ? ` + Chế tài tài khoản: ${sanctionAuthor}` : ''}.`
+              : 'Nội dung không vi phạm tiêu chuẩn cộng đồng — bác bỏ báo cáo.'),
+          300
+        );
+        rep.resolvedBy = auth.user.fullName || 'Admin';
+        rep.resolvedAt = formatNowVi();
+        await persistUgcReportToSupabase(rep);
+
+        pushAdminUserAudit({
+          targetUserId: offenderUserId || rep.targetId,
+          targetEmail: rep.reportCode,
+          action: `UGC_REPORT_${decision}`,
+          details: `${rep.reportCode} [${rep.reasonCategory}/${rep.severity}]: ${rep.resolutionNote}`,
+          performedBy: auth.user.fullName || 'Admin',
+        });
+        return { status: 200, body: { report: rep } };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // ==================== ADMIN MODULE 3: DYNAMIC HOMEPAGE CMS, SCHEDULED CAMPAIGNS, BLOG & SEO ====================
+
+    // GET /api/cms/homepage — Public dynamic homepage layout, banner slider, active scheduled campaign, popup & SEO
+    if (req.method === 'GET' && pathname === '/api/cms/homepage') {
+      return sendJson(res, 200, buildPublicHomepageCmsPayload());
+    }
+
+    // GET /api/cms/blogs — Public published (and due scheduled) Pet Care Guides with hydrated product & spa recommendations
+    if (req.method === 'GET' && pathname === '/api/cms/blogs') {
+      const nowMs = getNowDate().getTime();
+      const visible = (state.cmsBlogPosts || [])
+        .filter((b) => {
+          if (b.status === 'PUBLISHED') return true;
+          if (b.status === 'SCHEDULED' && b.publishAt) {
+            const pubMs = Date.parse(b.publishAt);
+            return Number.isFinite(pubMs) && nowMs >= pubMs;
+          }
+          return false;
+        })
+        .map(hydrateBlogRelations);
+      return sendJson(res, 200, { blogs: visible });
+    }
+
+    // GET /api/cms/blogs/:idOrSlug — Public blog detail by ID or SEO slug
+    const cmsBlogDetailMatch = pathname.match(/^\/api\/cms\/blogs\/([^/]+)$/);
+    if (req.method === 'GET' && cmsBlogDetailMatch) {
+      const key = decodeURIComponent(cmsBlogDetailMatch[1]);
+      const nowMs = getNowDate().getTime();
+      const found = (state.cmsBlogPosts || []).find((b) => b.id === key || b.slug === key);
+      if (!found) {
+        return sendJson(res, 404, { code: 'BLOG_NOT_FOUND', message: 'Không tìm thấy bài viết cẩm nang.' });
+      }
+      const isPublished =
+        found.status === 'PUBLISHED' ||
+        (found.status === 'SCHEDULED' && found.publishAt && Date.parse(found.publishAt) <= nowMs);
+      if (!isPublished) {
+        const auth = authenticateRequest(req);
+        if (!auth.ok || auth.user.role !== 'admin') {
+          return sendJson(res, 404, { code: 'BLOG_NOT_FOUND', message: 'Bài viết chưa được xuất bản.' });
+        }
+      }
+      return sendJson(res, 200, { blog: hydrateBlogRelations(found) });
+    }
+
+    // GET /api/admin/cms/overview — Admin full CMS configuration, scheduled campaigns, all blogs, plus product/spa catalog for linking
+    if (req.method === 'GET' && pathname === '/api/admin/cms/overview') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Admin mới được quản trị CMS & Nội dung.' });
+      }
+      const nowMs = getNowDate().getTime();
+      const campaigns = (state.cmsScheduledCampaigns || []).map((c) => ({
+        ...c,
+        liveStatus: resolveCampaignLiveStatus(c, nowMs),
+      }));
+      const blogs = (state.cmsBlogPosts || []).map(hydrateBlogRelations);
+      const catalogProducts = Array.from(state.products.values())
+        .filter((p) => !p.isDeleted)
+        .map((p) => ({ id: p.id, name: p.name, price: p.price, category: p.category, image: p.image }));
+      const catalogSpas = Array.from(state.spas.values()).map((s) => ({
+        id: s.id,
+        name: s.name,
+        district: s.district,
+        featuredService: s.services?.[0]?.name || 'Tắm spa & Khám tổng quát',
+      }));
+      return sendJson(res, 200, {
+        homepageConfig: state.cmsHomepageConfig || DEFAULT_CMS_HOMEPAGE_CONFIG,
+        campaigns,
+        blogs,
+        catalogProducts,
+        catalogSpas,
+        serverNowIso: getNowDate().toISOString(),
+      });
+    }
+
+    // PUT /api/admin/cms/homepage — Admin saves Homepage block order, visibility, banner slides, flash sale, priority categories, popup & SEO!
+    if (req.method === 'PUT' && pathname === '/api/admin/cms/homepage') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Admin mới được chỉnh sửa giao diện Trang chủ.' });
+      }
+      const body = await readBody(req);
+
+      // Validate slide & popup URLs at trust boundary
+      const rawSlides = Array.isArray(body.bannerSlides) ? body.bannerSlides : [];
+      for (const sl of rawSlides) {
+        if (!isSafeMediaUrl(sl?.imageUrl)) {
+          return sendJson(res, 400, { code: 'UNSAFE_MEDIA_URL', message: 'Đường dẫn ảnh Banner Slider không hợp lệ.' });
+        }
+        if (!isSafeLinkUrl(sl?.ctaLink)) {
+          return sendJson(res, 400, { code: 'UNSAFE_LINK_URL', message: 'Đường dẫn nút CTA của Banner không hợp lệ.' });
+        }
+      }
+      if (body.popupConfig) {
+        if (!isSafeMediaUrl(body.popupConfig.imageUrl)) {
+          return sendJson(res, 400, { code: 'UNSAFE_MEDIA_URL', message: 'Đường dẫn ảnh Pop-up không hợp lệ.' });
+        }
+        if (!isSafeLinkUrl(body.popupConfig.ctaLink)) {
+          return sendJson(res, 400, { code: 'UNSAFE_LINK_URL', message: 'Đường dẫn CTA Pop-up không hợp lệ.' });
+        }
+      }
+
+      const saved = await withTransactionLock(async () => {
+        const cur = state.cmsHomepageConfig || structuredClone(DEFAULT_CMS_HOMEPAGE_CONFIG);
+        const allowedBlockIds = new Set(DEFAULT_CMS_LAYOUT_BLOCKS.map((b) => b.id));
+        const nextBlocks = Array.isArray(body.layoutBlocks)
+          ? body.layoutBlocks
+              .filter((b) => b && allowedBlockIds.has(b.id))
+              .map((b) => ({
+                id: b.id,
+                label: sanitizeText(
+                  b.label || DEFAULT_CMS_LAYOUT_BLOCKS.find((d) => d.id === b.id)?.label || b.id,
+                  80
+                ),
+                visible: b.visible !== false,
+              }))
+          : cur.layoutBlocks;
+
+        const nextSlides =
+          Array.isArray(body.bannerSlides) && body.bannerSlides.length > 0
+            ? body.bannerSlides.slice(0, 8).map((sl, idx) => ({
+                id: sanitizeText(sl.id || `slide-${idx + 1}`, 50),
+                badge: sanitizeText(sl.badge || '', 60),
+                title: sanitizeText(sl.title || 'Ưu đãi Petosory', 140),
+                subtitle: sanitizeText(sl.subtitle || '', 260),
+                imageUrl: String(sl.imageUrl || '').trim(),
+                ctaLabel: sanitizeText(sl.ctaLabel || 'Khám phá ngay', 50),
+                ctaLink: String(sl.ctaLink || '/shop').trim(),
+                active: sl.active !== false,
+              }))
+            : cur.bannerSlides;
+
+        const nextConfig = {
+          id: 'default',
+          layoutBlocks: nextBlocks.length > 0 ? nextBlocks : cur.layoutBlocks,
+          bannerSlides: nextSlides,
+          flashSaleConfig: body.flashSaleConfig
+            ? {
+                title: sanitizeText(body.flashSaleConfig.title || cur.flashSaleConfig.title, 140),
+                subtitle: sanitizeText(body.flashSaleConfig.subtitle || '', 240),
+                badgeText: sanitizeText(body.flashSaleConfig.badgeText || '⚡ FLASH SALE', 40),
+                endsAt: body.flashSaleConfig.endsAt || cur.flashSaleConfig.endsAt,
+                productIds: Array.isArray(body.flashSaleConfig.productIds)
+                  ? body.flashSaleConfig.productIds.map(String).slice(0, 8)
+                  : cur.flashSaleConfig.productIds,
+              }
+            : cur.flashSaleConfig,
+          priorityCategoryIds: Array.isArray(body.priorityCategoryIds)
+            ? body.priorityCategoryIds.map((c) => sanitizeText(c, 40)).filter(Boolean)
+            : cur.priorityCategoryIds,
+          popupConfig: body.popupConfig
+            ? {
+                enabled: Boolean(body.popupConfig.enabled),
+                badge: sanitizeText(body.popupConfig.badge || 'THÔNG BÁO', 50),
+                title: sanitizeText(body.popupConfig.title || '', 140),
+                body: sanitizeText(body.popupConfig.body || '', 400),
+                imageUrl: String(body.popupConfig.imageUrl || '').trim(),
+                ctaLabel: sanitizeText(body.popupConfig.ctaLabel || 'Xem ngay', 50),
+                ctaLink: String(body.popupConfig.ctaLink || '/shop').trim(),
+                startAt: body.popupConfig.startAt || null,
+                endAt: body.popupConfig.endAt || null,
+              }
+            : cur.popupConfig,
+          seoConfig: body.seoConfig
+            ? {
+                siteTitle: sanitizeText(body.seoConfig.siteTitle || cur.seoConfig.siteTitle, 140),
+                metaDescription: sanitizeText(body.seoConfig.metaDescription || '', 300),
+                metaKeywords: sanitizeText(body.seoConfig.metaKeywords || '', 260),
+                ogImage: isSafeMediaUrl(body.seoConfig.ogImage) ? String(body.seoConfig.ogImage || '').trim() : '',
+              }
+            : cur.seoConfig,
+          updatedBy: auth.user.fullName || 'Admin',
+        };
+        state.cmsHomepageConfig = nextConfig;
+        await persistCmsHomepageToSupabase(nextConfig);
+        pushAdminUserAudit({
+          targetUserId: 'cms-homepage',
+          targetEmail: 'cms:homepage',
+          action: 'CMS_UPDATE_HOMEPAGE',
+          details: `Cập nhật bố cục Trang chủ (${nextConfig.layoutBlocks.filter((b) => b.visible).length}/${nextConfig.layoutBlocks.length} khối hiển thị, Pop-up=${nextConfig.popupConfig.enabled ? 'BẬT' : 'TẮT'})`,
+          performedBy: auth.user.fullName || 'Admin',
+        });
+        return nextConfig;
+      });
+      return sendJson(res, 200, { homepageConfig: saved });
+    }
+
+    // POST /api/admin/cms/campaigns — Admin creates/updates a Scheduled Seasonal Campaign (auto-on at startAt, auto-off at endAt!)
+    if (req.method === 'POST' && pathname === '/api/admin/cms/campaigns') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Admin mới được hẹn giờ chiến dịch giao diện.' });
+      }
+      const body = await readBody(req);
+      const name = sanitizeText(body.name || '', 140);
+      const spotlightTitle = sanitizeText(body.spotlightTitle || name, 160);
+      if (name.length < 3) {
+        return sendJson(res, 400, { code: 'VALIDATION_ERROR', message: 'Tên chiến dịch cần tối thiểu 3 ký tự.' });
+      }
+      const startMs = Date.parse(body.startAt || '');
+      const endMs = Date.parse(body.endAt || '');
+      if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) {
+        return sendJson(res, 400, {
+          code: 'INVALID_SCHEDULE',
+          message: 'Thời gian kết thúc chiến dịch phải lớn hơn thời gian bắt đầu.',
+        });
+      }
+      if (!isSafeMediaUrl(body.bannerImage) || !isSafeLinkUrl(body.ctaLink)) {
+        return sendJson(res, 400, { code: 'UNSAFE_URL', message: 'Đường dẫn ảnh hoặc nút CTA của chiến dịch không hợp lệ.' });
+      }
+      const saved = await withTransactionLock(async () => {
+        const rec = {
+          id: sanitizeText(body.id || `camp-${Date.now().toString(36)}`, 60),
+          name,
+          themePreset: ['TET_LUNAR', 'PET_FESTIVAL', 'SUMMER_SPLASH', 'DEFAULT'].includes(body.themePreset)
+            ? body.themePreset
+            : 'PET_FESTIVAL',
+          ribbonText: sanitizeText(body.ribbonText || `🎉 ${name}`, 220),
+          spotlightBadge: sanitizeText(body.spotlightBadge || 'CHIẾN DỊCH THEO MÙA', 50),
+          spotlightTitle,
+          spotlightSubtitle: sanitizeText(body.spotlightSubtitle || '', 280),
+          bannerImage: String(body.bannerImage || '').trim(),
+          ctaLabel: sanitizeText(body.ctaLabel || 'Khám phá ngay', 50),
+          ctaLink: String(body.ctaLink || '/shop').trim(),
+          popupTitle: sanitizeText(body.popupTitle || '', 140),
+          popupBody: sanitizeText(body.popupBody || '', 300),
+          startAt: new Date(startMs).toISOString(),
+          endAt: new Date(endMs).toISOString(),
+          isEnabled: body.isEnabled !== false,
+          updatedBy: auth.user.fullName || 'Admin',
+        };
+        state.cmsScheduledCampaigns = [
+          rec,
+          ...(state.cmsScheduledCampaigns || []).filter((c) => c.id !== rec.id),
+        ];
+        await persistCmsCampaignToSupabase(rec);
+        pushAdminUserAudit({
+          targetUserId: rec.id,
+          targetEmail: `campaign:${rec.themePreset}`,
+          action: 'CMS_SCHEDULE_CAMPAIGN',
+          details: `Hẹn giờ chiến dịch "${rec.name}" (${rec.startAt} → ${rec.endAt})`,
+          performedBy: auth.user.fullName || 'Admin',
+        });
+        return { ...rec, liveStatus: resolveCampaignLiveStatus(rec, getNowDate().getTime()) };
+      });
+      return sendJson(res, 200, { campaign: saved });
+    }
+
+    // DELETE /api/admin/cms/campaigns/:id
+    const cmsDelCampMatch = pathname.match(/^\/api\/admin\/cms\/campaigns\/([^/]+)$/);
+    if (req.method === 'DELETE' && cmsDelCampMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Admin mới được xóa chiến dịch.' });
+      }
+      const campId = decodeURIComponent(cmsDelCampMatch[1]);
+      await withTransactionLock(async () => {
+        state.cmsScheduledCampaigns = (state.cmsScheduledCampaigns || []).filter((c) => c.id !== campId);
+        if (supabase && !sandboxMode) {
+          try {
+            await supabase.from('cms_scheduled_campaigns').delete().eq('id', campId);
+          } catch {
+            // ignore
+          }
+        }
+      });
+      return sendJson(res, 200, { ok: true });
+    }
+
+    // POST /api/admin/cms/blogs — Admin publishes/edits Pet Care Guide Blog with linked products, linked spas & SEO!
+    if (req.method === 'POST' && pathname === '/api/admin/cms/blogs') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Admin mới được đăng và biên tập bài viết Cẩm nang.' });
+      }
+      const body = await readBody(req);
+      const title = sanitizeText(body.title || '', 180);
+      const content = String(body.content || '')
+        .replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, '')
+        .trim()
+        .slice(0, 12000);
+      if (title.length < 5 || content.length < 20) {
+        return sendJson(res, 400, {
+          code: 'VALIDATION_ERROR',
+          message: 'Tiêu đề bài viết cần ít nhất 5 ký tự và nội dung cần tối thiểu 20 ký tự.',
+        });
+      }
+      if (!isSafeMediaUrl(body.image)) {
+        return sendJson(res, 400, { code: 'UNSAFE_MEDIA_URL', message: 'Đường dẫn ảnh bìa bài viết không hợp lệ.' });
+      }
+
+      const saved = await withTransactionLock(async () => {
+        const id = sanitizeText(body.id || `blog-${Date.now().toString(36)}`, 60);
+        const existing = (state.cmsBlogPosts || []).find((b) => b.id === id);
+        const baseSlug = slugifyVi(body.slug || title) || id;
+        const slugCollision = (state.cmsBlogPosts || []).some((b) => b.slug === baseSlug && b.id !== id);
+        const finalSlug = slugCollision ? `${baseSlug}-${id.slice(-4)}` : baseSlug;
+        const status = ['PUBLISHED', 'DRAFT', 'SCHEDULED'].includes(String(body.status || '').toUpperCase())
+          ? String(body.status).toUpperCase()
+          : 'PUBLISHED';
+        const excerpt = sanitizeText(body.excerpt || content.slice(0, 160), 320);
+
+        const rec = {
+          id,
+          slug: finalSlug,
+          title,
+          excerpt,
+          content,
+          category: sanitizeText(body.category || 'Sức Khỏe', 60),
+          author: sanitizeText(body.author || auth.user.fullName || 'Ban biên tập Petosory', 80),
+          readTime: sanitizeText(body.readTime || `${Math.max(2, Math.ceil(content.length / 900))} phút đọc`, 30),
+          date: existing?.date || formatNowVi().split(' ')[0],
+          image:
+            String(body.image || '').trim() ||
+            'https://images.unsplash.com/photo-1548767797-d8c844163c4c?w=800&auto=format&fit=crop&q=80',
+          status,
+          publishAt: status === 'SCHEDULED' && body.publishAt ? new Date(body.publishAt).toISOString() : null,
+          linkedProductIds: Array.isArray(body.linkedProductIds)
+            ? body.linkedProductIds.map(String).filter(Boolean).slice(0, 6)
+            : [],
+          linkedSpaIds: Array.isArray(body.linkedSpaIds)
+            ? body.linkedSpaIds.map(String).filter(Boolean).slice(0, 4)
+            : [],
+          seoTitle: sanitizeText(body.seoTitle || `${title} | Cẩm nang Petosory`, 140),
+          seoDescription: sanitizeText(body.seoDescription || excerpt, 280),
+          seoKeywords: sanitizeText(body.seoKeywords || `${body.category || 'thu cung'}, petosory`, 220),
+        };
+        state.cmsBlogPosts = [rec, ...(state.cmsBlogPosts || []).filter((b) => b.id !== rec.id)];
+        await persistCmsBlogToSupabase(rec);
+        pushAdminUserAudit({
+          targetUserId: rec.id,
+          targetEmail: `blog:${rec.slug}`,
+          action: 'CMS_SAVE_BLOG',
+          details: `Lưu bài viết "${rec.title}" (${rec.status}, gắn ${rec.linkedProductIds.length} SP + ${rec.linkedSpaIds.length} Spa)`,
+          performedBy: auth.user.fullName || 'Admin',
+        });
+        return hydrateBlogRelations(rec);
+      });
+      return sendJson(res, 200, { blog: saved });
+    }
+
+    // DELETE /api/admin/cms/blogs/:id
+    const cmsDelBlogMatch = pathname.match(/^\/api\/admin\/cms\/blogs\/([^/]+)$/);
+    if (req.method === 'DELETE' && cmsDelBlogMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Admin mới được xóa bài viết Cẩm nang.' });
+      }
+      const blogId = decodeURIComponent(cmsDelBlogMatch[1]);
+      await withTransactionLock(async () => {
+        state.cmsBlogPosts = (state.cmsBlogPosts || []).filter((b) => b.id !== blogId);
+        if (supabase && !sandboxMode) {
+          try {
+            await supabase.from('cms_blog_posts').delete().eq('id', blogId);
+          } catch {
+            // ignore
+          }
+        }
+      });
+      return sendJson(res, 200, { ok: true });
+    }
+
+    // ==================== SITE-WIDE SEO, AUTO SITEMAP XML, 301 REDIRECTS, STATIC PAGES, FAQ & HEADER/FOOTER ====================
+
+    // GET /api/seo/sitemap.xml & GET /sitemap.xml — Auto-generated XML Sitemap!
+    if (req.method === 'GET' && (pathname === '/api/seo/sitemap.xml' || pathname === '/sitemap.xml')) {
+      const host = req.headers['x-forwarded-host'] || req.headers.host || 'petosory.vn';
+      const proto = req.headers['x-forwarded-proto'] || (String(host).includes('127.0.0.1') || String(host).includes('localhost') ? 'http' : 'https');
+      const xml = buildSitemapXml(`${proto}://${host}`);
+      res.writeHead(200, {
+        'Content-Type': 'application/xml; charset=utf-8',
+        'Cache-Control': 'no-cache',
+      });
+      res.end(xml);
+      return;
+    }
+
+    // GET /api/seo/go?path=/old-url — True HTTP 301 Permanent Redirect endpoint for search crawlers & links!
+    if (req.method === 'GET' && pathname === '/api/seo/go') {
+      const reqPath = normalizeRoutePath(url.searchParams.get('path') || '').toLowerCase();
+      const matched = (state.seoRedirects || []).find(
+        (r) => r.isActive && normalizeRoutePath(r.fromPath).toLowerCase() === reqPath
+      );
+      if (!matched) {
+        return sendJson(res, 404, { code: 'REDIRECT_NOT_FOUND', message: 'Không tìm thấy quy tắc chuyển hướng 301 cho đường dẫn này.' });
+      }
+      matched.hitCount = (Number(matched.hitCount) || 0) + 1;
+      await persistSeoRedirectToSupabase(matched);
+      res.writeHead(Number(matched.statusCode) || 301, {
+        Location: matched.toPath,
+        'Cache-Control': 'no-cache',
+      });
+      res.end();
+      return;
+    }
+
+    // GET /api/cms/site-meta — Public Header/Footer Contact, Page SEO rules, Active 301 Redirects, Static Pages & FAQs
+    if (req.method === 'GET' && pathname === '/api/cms/site-meta') {
+      return sendJson(res, 200, {
+        siteContact: state.siteContact || DEFAULT_SITE_CONTACT,
+        pageSeoRules: state.pageSeoRules || SEED_PAGE_SEO_RULES,
+        redirects: (state.seoRedirects || []).filter((r) => r.isActive),
+        staticPages: (state.staticPages || []).filter((p) => p.isPublished !== false),
+        faqs: (state.faqItems || [])
+          .filter((f) => f.isPublished !== false)
+          .sort((a, b) => (a.displayOrder || 0) - (b.displayOrder || 0)),
+      });
+    }
+
+    // GET /api/cms/pages/:slug — Public Static Page detail
+    const cmsStaticPageMatch = pathname.match(/^\/api\/cms\/pages\/([^/]+)$/);
+    if (req.method === 'GET' && cmsStaticPageMatch) {
+      const slug = decodeURIComponent(cmsStaticPageMatch[1]).toLowerCase();
+      const found = (state.staticPages || []).find((p) => p.slug.toLowerCase() === slug || p.id === slug);
+      if (!found || found.isPublished === false) {
+        return sendJson(res, 404, { code: 'PAGE_NOT_FOUND', message: 'Không tìm thấy trang nội dung.' });
+      }
+      return sendJson(res, 200, { page: found });
+    }
+
+    // POST /api/seo/redirects/:id/hit — Record client-side 301 redirect hit
+    const redirHitMatch = pathname.match(/^\/api\/seo\/redirects\/([^/]+)\/hit$/);
+    if (req.method === 'POST' && redirHitMatch) {
+      const rid = decodeURIComponent(redirHitMatch[1]);
+      const rec = (state.seoRedirects || []).find((r) => r.id === rid);
+      if (rec) {
+        rec.hitCount = (Number(rec.hitCount) || 0) + 1;
+        await persistSeoRedirectToSupabase(rec);
+      }
+      return sendJson(res, 200, { ok: true, hitCount: rec?.hitCount || 0 });
+    }
+
+    // GET /api/admin/seo-static/overview — Admin full SEO rules, 301 redirects, sitemap URL count, static pages, FAQs & Header/Footer contact
+    if (req.method === 'GET' && pathname === '/api/admin/seo-static/overview') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Admin mới được quản trị SEO & Trang tĩnh.' });
+      }
+      const sitemapXml = buildSitemapXml('https://petosory.vn');
+      const sitemapUrlCount = (sitemapXml.match(/<url>/g) || []).length;
+      return sendJson(res, 200, {
+        siteContact: state.siteContact || DEFAULT_SITE_CONTACT,
+        pageSeoRules: state.pageSeoRules || [],
+        redirects: state.seoRedirects || [],
+        staticPages: state.staticPages || [],
+        faqs: [...(state.faqItems || [])].sort((a, b) => (a.displayOrder || 0) - (b.displayOrder || 0)),
+        sitemapUrlCount,
+        sitemapXml,
+      });
+    }
+
+    // PUT /api/admin/cms/site-contact — Admin edits Header/Footer contact info & tagline
+    if (req.method === 'PUT' && pathname === '/api/admin/cms/site-contact') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Admin mới được sửa thông tin Header/Footer.' });
+      }
+      const body = await readBody(req);
+      const saved = await withTransactionLock(async () => {
+        const cur = state.siteContact || DEFAULT_SITE_CONTACT;
+        const next = {
+          brandTagline: sanitizeText(body.brandTagline ?? cur.brandTagline, 140),
+          areaLabel: sanitizeText(body.areaLabel ?? cur.areaLabel, 60),
+          hotline: sanitizeText(body.hotline ?? cur.hotline, 40),
+          workingHours: sanitizeText(body.workingHours ?? cur.workingHours, 50),
+          supportEmail: sanitizeText(body.supportEmail ?? cur.supportEmail, 100),
+          headquartersAddress: sanitizeText(body.headquartersAddress ?? cur.headquartersAddress, 180),
+          headerPerkText: sanitizeText(body.headerPerkText ?? cur.headerPerkText, 140),
+          footerAboutText: sanitizeText(body.footerAboutText ?? cur.footerAboutText, 320),
+          copyrightText: sanitizeText(body.copyrightText ?? cur.copyrightText, 160),
+        };
+        state.siteContact = next;
+        await persistSiteSettingsToSupabase();
+        pushAdminUserAudit({
+          targetUserId: 'cms-site-contact',
+          targetEmail: 'cms:header-footer',
+          action: 'CMS_UPDATE_SITE_CONTACT',
+          details: `Cập nhật Header/Footer: Hotline=${next.hotline}, Email=${next.supportEmail}`,
+          performedBy: auth.user.fullName || 'Admin',
+        });
+        return next;
+      });
+      return sendJson(res, 200, { siteContact: saved });
+    }
+
+    // POST /api/admin/seo/page-rules — Admin configures per-route Meta Title, Description & Open Graph (Facebook/Zalo)
+    if (req.method === 'POST' && pathname === '/api/admin/seo/page-rules') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Admin mới được cấu hình SEO trang.' });
+      }
+      const body = await readBody(req);
+      const routePath = normalizeRoutePath(body.path || '');
+      if (!routePath) {
+        return sendJson(res, 400, { code: 'VALIDATION_ERROR', message: 'Đường dẫn trang (VD: /shop, /map) không hợp lệ.' });
+      }
+      if (!isSafeMediaUrl(body.ogImage)) {
+        return sendJson(res, 400, { code: 'UNSAFE_MEDIA_URL', message: 'Đường dẫn ảnh Open Graph không hợp lệ.' });
+      }
+      const saved = await withTransactionLock(async () => {
+        const rec = {
+          id: sanitizeText(body.id || `seo-${Date.now().toString(36)}`, 60),
+          path: routePath,
+          pageLabel: sanitizeText(body.pageLabel || routePath, 100),
+          metaTitle: sanitizeText(body.metaTitle || '', 160),
+          metaDescription: sanitizeText(body.metaDescription || '', 300),
+          ogTitle: sanitizeText(body.ogTitle || body.metaTitle || '', 160),
+          ogDescription: sanitizeText(body.ogDescription || body.metaDescription || '', 300),
+          ogImage: String(body.ogImage || '').trim(),
+        };
+        state.pageSeoRules = [
+          rec,
+          ...(state.pageSeoRules || []).filter((r) => r.id !== rec.id && r.path.toLowerCase() !== rec.path.toLowerCase()),
+        ];
+        await persistSiteSettingsToSupabase();
+        return rec;
+      });
+      return sendJson(res, 200, { rule: saved, pageSeoRules: state.pageSeoRules });
+    }
+
+    // DELETE /api/admin/seo/page-rules/:id
+    const delSeoRuleMatch = pathname.match(/^\/api\/admin\/seo\/page-rules\/([^/]+)$/);
+    if (req.method === 'DELETE' && delSeoRuleMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Admin mới được xóa cấu hình SEO.' });
+      }
+      const rid = decodeURIComponent(delSeoRuleMatch[1]);
+      await withTransactionLock(async () => {
+        state.pageSeoRules = (state.pageSeoRules || []).filter((r) => r.id !== rid);
+        await persistSiteSettingsToSupabase();
+      });
+      return sendJson(res, 200, { ok: true });
+    }
+
+    // POST /api/admin/seo/redirects — Admin adds/edits a 301 Permanent Redirect (with loop & unsafe link guards!)
+    if (req.method === 'POST' && pathname === '/api/admin/seo/redirects') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Admin mới được cấu hình chuyển hướng 301.' });
+      }
+      const body = await readBody(req);
+      const fromPath = normalizeRoutePath(body.fromPath || '');
+      const toPath = String(body.toPath || '').trim();
+      if (!fromPath || fromPath === '/' || !toPath) {
+        return sendJson(res, 400, {
+          code: 'VALIDATION_ERROR',
+          message: 'Cần nhập đường dẫn cũ (khác "/") và đường dẫn đích hợp lệ.',
+        });
+      }
+      if (!isSafeLinkUrl(toPath)) {
+        return sendJson(res, 400, { code: 'UNSAFE_LINK_URL', message: 'Đường dẫn đích chuyển hướng không an toàn.' });
+      }
+      const editingId = body.id ? String(body.id) : null;
+      if (hasRedirectCycle(fromPath, toPath, state.seoRedirects || [], editingId)) {
+        return sendJson(res, 400, {
+          code: 'REDIRECT_LOOP',
+          message: 'Phát hiện vòng lặp chuyển hướng 301 (redirect loop). Vui lòng chọn đường dẫn đích khác.',
+        });
+      }
+      const saved = await withTransactionLock(async () => {
+        const existing = (state.seoRedirects || []).find(
+          (r) => r.id === editingId || normalizeRoutePath(r.fromPath).toLowerCase() === fromPath.toLowerCase()
+        );
+        const rec = {
+          id: editingId || existing?.id || `redir-${Date.now().toString(36)}`,
+          fromPath,
+          toPath,
+          statusCode: 301,
+          note: sanitizeText(body.note || 'Chuyển hướng 301 bảo toàn thứ hạng SEO', 220),
+          hitCount: existing?.hitCount || 0,
+          isActive: body.isActive !== false,
+          updatedBy: auth.user.fullName || 'Admin',
+        };
+        state.seoRedirects = [
+          rec,
+          ...(state.seoRedirects || []).filter(
+            (r) => r.id !== rec.id && normalizeRoutePath(r.fromPath).toLowerCase() !== fromPath.toLowerCase()
+          ),
+        ];
+        await persistSeoRedirectToSupabase(rec);
+        pushAdminUserAudit({
+          targetUserId: rec.id,
+          targetEmail: 'seo:redirect-301',
+          action: 'SEO_SAVE_REDIRECT_301',
+          details: `301: ${rec.fromPath} → ${rec.toPath}`,
+          performedBy: auth.user.fullName || 'Admin',
+        });
+        return rec;
+      });
+      return sendJson(res, 200, { redirect: saved });
+    }
+
+    // DELETE /api/admin/seo/redirects/:id
+    const delRedirMatch = pathname.match(/^\/api\/admin\/seo\/redirects\/([^/]+)$/);
+    if (req.method === 'DELETE' && delRedirMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Admin mới được xóa chuyển hướng 301.' });
+      }
+      const rid = decodeURIComponent(delRedirMatch[1]);
+      await withTransactionLock(async () => {
+        state.seoRedirects = (state.seoRedirects || []).filter((r) => r.id !== rid);
+        if (supabase && !sandboxMode) {
+          try {
+            await supabase.from('seo_redirects').delete().eq('id', rid);
+          } catch {
+            // ignore
+          }
+        }
+      });
+      return sendJson(res, 200, { ok: true });
+    }
+
+    // POST /api/admin/cms/pages — Admin creates/edits Static Pages (Giới thiệu, Tuyển dụng, Quy chế, Hướng dẫn...)
+    if (req.method === 'POST' && pathname === '/api/admin/cms/pages') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Admin mới được quản lý trang tĩnh.' });
+      }
+      const body = await readBody(req);
+      const title = sanitizeText(body.title || '', 160);
+      const content = String(body.content || '')
+        .replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, '')
+        .trim()
+        .slice(0, 12000);
+      if (title.length < 3 || content.length < 15) {
+        return sendJson(res, 400, { code: 'VALIDATION_ERROR', message: 'Tiêu đề và nội dung trang tĩnh quá ngắn.' });
+      }
+      if (!isSafeMediaUrl(body.ogImage)) {
+        return sendJson(res, 400, { code: 'UNSAFE_MEDIA_URL', message: 'Đường dẫn ảnh OG không hợp lệ.' });
+      }
+      const saved = await withTransactionLock(async () => {
+        const id = sanitizeText(body.id || `sp-${Date.now().toString(36)}`, 60);
+        const slug = slugifyVi(body.slug || title) || id;
+        const rec = {
+          id,
+          slug,
+          title,
+          sectionGroup: ['COMPANY', 'POLICY', 'GUIDE'].includes(body.sectionGroup) ? body.sectionGroup : 'COMPANY',
+          summary: sanitizeText(body.summary || content.slice(0, 150), 260),
+          content,
+          seoTitle: sanitizeText(body.seoTitle || `${title} | Petosory`, 150),
+          seoDescription: sanitizeText(body.seoDescription || body.summary || content.slice(0, 150), 280),
+          ogImage: String(body.ogImage || '').trim(),
+          isPublished: body.isPublished !== false,
+          updatedBy: auth.user.fullName || 'Admin',
+        };
+        state.staticPages = [rec, ...(state.staticPages || []).filter((p) => p.id !== rec.id)];
+        await persistStaticPageToSupabase(rec);
+        return rec;
+      });
+      return sendJson(res, 200, { page: saved });
+    }
+
+    // DELETE /api/admin/cms/pages/:id
+    const delStaticPageMatch = pathname.match(/^\/api\/admin\/cms\/pages\/([^/]+)$/);
+    if (req.method === 'DELETE' && delStaticPageMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Admin mới được xóa trang tĩnh.' });
+      }
+      const pid = decodeURIComponent(delStaticPageMatch[1]);
+      await withTransactionLock(async () => {
+        state.staticPages = (state.staticPages || []).filter((p) => p.id !== pid);
+        if (supabase && !sandboxMode) {
+          try {
+            await supabase.from('cms_static_pages').delete().eq('id', pid);
+          } catch {
+            // ignore
+          }
+        }
+      });
+      return sendJson(res, 200, { ok: true });
+    }
+
+    // POST /api/admin/cms/faqs — Admin creates/edits Help Center FAQs
+    if (req.method === 'POST' && pathname === '/api/admin/cms/faqs') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Admin mới được quản lý câu hỏi thường gặp.' });
+      }
+      const body = await readBody(req);
+      const question = sanitizeText(body.question || '', 240);
+      const answer = sanitizeText(body.answer || '', 1500);
+      if (question.length < 5 || answer.length < 10) {
+        return sendJson(res, 400, { code: 'VALIDATION_ERROR', message: 'Câu hỏi và câu trả lời FAQ quá ngắn.' });
+      }
+      const saved = await withTransactionLock(async () => {
+        const rec = {
+          id: sanitizeText(body.id || `faq-${Date.now().toString(36)}`, 60),
+          category: sanitizeText(body.category || 'Mua hàng & Giao nhận', 80),
+          question,
+          answer,
+          displayOrder: Number(body.displayOrder) || (state.faqItems || []).length + 1,
+          isPublished: body.isPublished !== false,
+          updatedBy: auth.user.fullName || 'Admin',
+        };
+        state.faqItems = [rec, ...(state.faqItems || []).filter((f) => f.id !== rec.id)];
+        await persistFaqToSupabase(rec);
+        return rec;
+      });
+      return sendJson(res, 200, { faq: saved });
+    }
+
+    // DELETE /api/admin/cms/faqs/:id
+    const delFaqMatch = pathname.match(/^\/api\/admin\/cms\/faqs\/([^/]+)$/);
+    if (req.method === 'DELETE' && delFaqMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Admin mới được xóa FAQ.' });
+      }
+      const fid = decodeURIComponent(delFaqMatch[1]);
+      await withTransactionLock(async () => {
+        state.faqItems = (state.faqItems || []).filter((f) => f.id !== fid);
+        if (supabase && !sandboxMode) {
+          try {
+            await supabase.from('cms_faq_items').delete().eq('id', fid);
+          } catch {
+            // ignore
+          }
+        }
+      });
+      return sendJson(res, 200, { ok: true });
+    }
+
+    // ================= ADMIN MODULE 5: PLATFORM FINANCE, GATEWAY RECONCILIATION & P&L =================
+
+    // GET /api/admin/platform-finance/overview
+    if (req.method === 'GET' && pathname === '/api/admin/platform-finance/overview') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Admin mới có quyền xem tài chính cấp sàn và đối soát cổng thanh toán.' });
+      }
+      return sendJson(res, 200, buildPlatformFinanceOverviewSnapshot());
+    }
+
+    // POST /api/admin/platform-finance/statements/import
+    if (req.method === 'POST' && pathname === '/api/admin/platform-finance/statements/import') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Admin mới được nhập sao kê cổng thanh toán.' });
+      }
+      const body = await readBody(req);
+      const batchCode = sanitizeText(body.batchCode || `BATCH-${Date.now().toString(36).toUpperCase()}`, 60);
+
+      let parsedRows = [];
+      let parseErrors = [];
+      if (typeof body.csvText === 'string' && body.csvText.trim()) {
+        const parsed = parseGatewayStatementCsv(body.csvText);
+        parsedRows = parsed.rows;
+        parseErrors = parsed.errors;
+      } else if (Array.isArray(body.rows)) {
+        parsedRows = body.rows.map((r) => ({
+          gateway: normalizeGatewayId(r.gateway),
+          gatewayTxnId: sanitizeText(r.gatewayTxnId || '', 80),
+          orderRef: sanitizeText(r.orderRef || '', 80),
+          txType: String(r.txType || 'COLLECTION').toUpperCase() === 'REFUND' ? 'REFUND' : 'COLLECTION',
+          statementAmount: Math.round(Number(r.statementAmount ?? r.amount) || 0),
+          gatewayFee: Math.max(0, Math.round(Number(r.gatewayFee) || 0)),
+          gatewayStatus: ['SUCCESS', 'PENDING', 'FAILED'].includes(String(r.gatewayStatus || 'SUCCESS').toUpperCase())
+            ? String(r.gatewayStatus || 'SUCCESS').toUpperCase()
+            : 'SUCCESS',
+          txTime: r.txTime || new Date().toISOString(),
+        }));
+      }
+
+      if (parsedRows.length === 0) {
+        return sendJson(res, 400, {
+          code: 'INVALID_STATEMENT_CSV',
+          message: parseErrors[0] || 'Không có dòng sao kê hợp lệ nào để nhập.',
+          errors: parseErrors,
+        });
+      }
+
+      const result = await withTransactionLock(async () => {
+        const existingTxnIds = new Set(
+          (state.gatewayStatements || []).map((s) => String(s.gatewayTxnId || '').toUpperCase())
+        );
+        let importedCount = 0;
+        let skippedCount = 0;
+
+        for (const r of parsedRows) {
+          const txnKey = String(r.gatewayTxnId || '').toUpperCase();
+          if (!txnKey || !r.orderRef || r.statementAmount < 0) {
+            skippedCount += 1;
+            continue;
+          }
+          if (existingTxnIds.has(txnKey)) {
+            skippedCount += 1;
+            continue;
+          }
+          existingTxnIds.add(txnKey);
+          const entry = {
+            id: `stmt-${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}`,
+            batchCode,
+            gateway: normalizeGatewayId(r.gateway),
+            gatewayTxnId: sanitizeText(r.gatewayTxnId, 80),
+            orderRef: sanitizeText(r.orderRef, 80),
+            txType: r.txType === 'REFUND' ? 'REFUND' : 'COLLECTION',
+            statementAmount: Math.max(0, Math.round(Number(r.statementAmount) || 0)),
+            gatewayFee: Math.max(0, Math.round(Number(r.gatewayFee) || 0)),
+            gatewayStatus: r.gatewayStatus || 'SUCCESS',
+            txTime: r.txTime || new Date().toISOString(),
+            reconcileStatus: 'MATCHED',
+            systemAmount: 0,
+            discrepancyReason: '',
+            resolutionAction: '',
+            resolutionNote: '',
+            resolvedBy: '',
+            resolvedAt: null,
+          };
+          state.gatewayStatements = [entry, ...(state.gatewayStatements || [])];
+          importedCount += 1;
+        }
+
+        // Re-run reconciliation immediately and persist evaluated rows
+        const snapshot = buildPlatformFinanceOverviewSnapshot();
+        const evaluatedById = new Map(snapshot.reconciliation.entries.map((e) => [e.id, e]));
+        state.gatewayStatements = (state.gatewayStatements || []).map((s) => {
+          const ev = evaluatedById.get(s.id);
+          return ev ? { ...s, reconcileStatus: ev.reconcileStatus, systemAmount: ev.systemAmount, discrepancyReason: ev.discrepancyReason } : s;
+        });
+        for (const s of state.gatewayStatements.slice(0, importedCount)) {
+          await persistGatewayStatementToSupabase(s);
+        }
+        return { importedCount, skippedCount, parseErrors, ...snapshot };
+      });
+
+      return sendJson(res, 200, result);
+    }
+
+    // POST /api/admin/platform-finance/reconcile — Run live auto-reconciliation
+    if (req.method === 'POST' && pathname === '/api/admin/platform-finance/reconcile') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Admin mới được chạy đối soát tự động.' });
+      }
+      const snapshot = await withTransactionLock(async () => {
+        const snap = buildPlatformFinanceOverviewSnapshot();
+        const evaluatedById = new Map(snap.reconciliation.entries.map((e) => [e.id, e]));
+        state.gatewayStatements = (state.gatewayStatements || []).map((s) => {
+          if (s.reconcileStatus === 'RESOLVED') return s;
+          const ev = evaluatedById.get(s.id);
+          return ev
+            ? {
+                ...s,
+                reconcileStatus: ev.reconcileStatus,
+                systemAmount: ev.systemAmount,
+                discrepancyReason: ev.discrepancyReason,
+              }
+            : s;
+        });
+        for (const s of state.gatewayStatements) {
+          await persistGatewayStatementToSupabase(s);
+        }
+        return snap;
+      });
+      return sendJson(res, 200, snapshot);
+    }
+
+    // POST /api/admin/platform-finance/discrepancies/:id/resolve
+    const resolveDiscMatch = pathname.match(/^\/api\/admin\/platform-finance\/discrepancies\/([^/]+)\/resolve$/);
+    if (req.method === 'POST' && resolveDiscMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Admin mới được xử lý giao dịch lệch đối soát.' });
+      }
+      const entryId = decodeURIComponent(resolveDiscMatch[1]);
+      const body = await readBody(req);
+      const action = sanitizeText(body.action || 'ADJUST_LEDGER', 40).toUpperCase();
+      const allowedActions = new Set(['SYNC_ORDER_PAID', 'RETRY_REFUND', 'REFUND_DUPLICATE', 'ADJUST_LEDGER']);
+      if (!allowedActions.has(action)) {
+        return sendJson(res, 400, { code: 'INVALID_ACTION', message: 'Hành động xử lý đối soát không hợp lệ.' });
+      }
+      const note = sanitizeText(body.note || '', 400);
+      const actorName = auth.user.fullName || auth.user.email || 'Admin Kế toán';
+
+      const out = await withTransactionLock(async () => {
+        const nowIso = new Date().toISOString();
+        let entry = (state.gatewayStatements || []).find((s) => s.id === entryId);
+        let orderRef = entry?.orderRef || sanitizeText(body.orderRef || '', 80);
+
+        // Handle synthetic stuck-refund system alerts (e.g. stuck-refund-ORD-REC-REFUND)
+        if (!entry && entryId.startsWith('stuck-refund-')) {
+          orderRef = orderRef || entryId.replace(/^stuck-refund-/, '');
+          const ord = state.orders.get(orderRef);
+          const amt = Number(ord?.refundInfo?.amount ?? ord?.totalAmount ?? body.amount) || 0;
+          entry = {
+            id: `stmt-ref-resolved-${Date.now().toString(36)}`,
+            batchCode: 'ADMIN-REFUND-DISBURSE',
+            gateway: normalizeGatewayId(ord?.paymentMethod || body.gateway || 'BANK'),
+            gatewayTxnId: `DISB-REF-${orderRef}-${Date.now().toString(36).toUpperCase()}`,
+            orderRef,
+            txType: 'REFUND',
+            statementAmount: amt,
+            gatewayFee: 0,
+            gatewayStatus: 'SUCCESS',
+            txTime: nowIso,
+            reconcileStatus: 'RESOLVED',
+            systemAmount: amt,
+            discrepancyReason: '',
+            resolutionAction: action,
+            resolutionNote: note || `Admin đã đẩy lệnh chi hoàn ${amt.toLocaleString('vi-VN')}đ cho đơn ${orderRef}.`,
+            resolvedBy: actorName,
+            resolvedAt: nowIso,
+          };
+          state.gatewayStatements = [entry, ...(state.gatewayStatements || [])];
+        }
+
+        if (!entry) {
+          return { notFound: true };
+        }
+
+        let responseMessage = `Đã xử lý lệch đối soát cho ${orderRef || entry.id}.`;
+
+        // Execute concrete financial side-effects on system orders/bookings
+        if (action === 'SYNC_ORDER_PAID' && orderRef) {
+          const ord = state.orders.get(orderRef);
+          if (ord) {
+            ord.paymentStatus = 'PAID';
+            if (ord.status === 'PENDING_PAYMENT' || ord.status === 'UNPAID') {
+              ord.status = 'CONFIRMED';
+            }
+            ord.timeline = [
+              ...(Array.isArray(ord.timeline) ? ord.timeline : []),
+              {
+                status: `Kế toán đối soát xác nhận đã thu ${Number(entry.statementAmount || ord.totalAmount).toLocaleString('vi-VN')}đ qua ${entry.gateway} (${entry.gatewayTxnId})`,
+                time: formatNowVi(),
+                done: true,
+              },
+            ];
+            await persistOrderToSupabase(ord);
+            responseMessage = `Đã xác nhận thanh toán & đồng bộ trạng thái PAID cho đơn ${orderRef}!`;
+          } else {
+            responseMessage = `Đã ghi nhận đối soát thu tiền cho mã đơn ${orderRef} trên sổ kế toán.`;
+          }
+        } else if (action === 'RETRY_REFUND' && orderRef) {
+          entry.gatewayStatus = 'SUCCESS';
+          const ord = state.orders.get(orderRef);
+          if (ord) {
+            ord.refundInfo = {
+              ...(ord.refundInfo || {}),
+              amount: Number(ord.refundInfo?.amount ?? ord.totalAmount ?? entry.statementAmount) || 0,
+              status: 'COMPLETED',
+              disbursedAt: nowIso,
+              disbursedBy: actorName,
+            };
+            await persistOrderToSupabase(ord);
+          }
+          responseMessage = `Đã đẩy lệnh chi hoàn thành công & gỡ cảnh báo hoàn tiền treo cho đơn ${orderRef}!`;
+        } else if (action === 'REFUND_DUPLICATE' && orderRef) {
+          const dupRefund = {
+            id: `stmt-dup-ref-${Date.now().toString(36)}`,
+            batchCode: 'ADMIN-DUP-REFUND',
+            gateway: entry.gateway,
+            gatewayTxnId: `DUP-REF-${entry.gatewayTxnId}`,
+            orderRef,
+            txType: 'REFUND',
+            statementAmount: Number(entry.statementAmount) || 0,
+            gatewayFee: 0,
+            gatewayStatus: 'SUCCESS',
+            txTime: nowIso,
+            reconcileStatus: 'RESOLVED',
+            systemAmount: Number(entry.statementAmount) || 0,
+            discrepancyReason: '',
+            resolutionAction: 'REFUND_DUPLICATE',
+            resolutionNote: note || `Hoàn lại khoản bị trừ tiền trùng lặp từ mã GD ${entry.gatewayTxnId}.`,
+            resolvedBy: actorName,
+            resolvedAt: nowIso,
+          };
+          state.gatewayStatements = [dupRefund, ...(state.gatewayStatements || [])];
+          await persistGatewayStatementToSupabase(dupRefund);
+          responseMessage = `Đã tạo lệnh hoàn khoản thu trùng ${Number(entry.statementAmount || 0).toLocaleString('vi-VN')}đ cho đơn ${orderRef}!`;
+        }
+
+        entry.reconcileStatus = 'RESOLVED';
+        entry.resolutionAction = action;
+        entry.resolutionNote = note || responseMessage;
+        entry.resolvedBy = actorName;
+        entry.resolvedAt = nowIso;
+        await persistGatewayStatementToSupabase(entry);
+
+        state.adminUserAuditLogs = [
+          {
+            id: `audit-pf-${Date.now().toString(36)}`,
+            actorId: auth.user.id,
+            actorName,
+            action: `FINANCE_RECONCILE_${action}`,
+            targetUserId: orderRef || entry.id,
+            targetLabel: `Đối soát ${entry.gateway} • ${orderRef || entry.gatewayTxnId}`,
+            details: entry.resolutionNote,
+            createdAt: nowIso,
+          },
+          ...(state.adminUserAuditLogs || []),
+        ].slice(0, 200);
+
+        return {
+          message: responseMessage,
+          resolvedEntry: entry,
+          ...buildPlatformFinanceOverviewSnapshot(),
+        };
+      });
+
+      if (out.notFound) {
+        return sendJson(res, 404, { code: 'NOT_FOUND', message: 'Không tìm thấy bút toán đối soát.' });
+      }
+      return sendJson(res, 200, out);
+    }
+
+    // PUT /api/admin/platform-finance/pnl-config
+    if (req.method === 'PUT' && pathname === '/api/admin/platform-finance/pnl-config') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Admin mới được chỉnh tham số P&L cấp sàn.' });
+      }
+      const body = await readBody(req);
+      const clampPct = (v, fb) => {
+        const n = Number(v);
+        return Number.isFinite(n) ? Math.max(0, Math.min(35, Number(n.toFixed(2)))) : fb;
+      };
+      const snap = await withTransactionLock(async () => {
+        const cur = state.platformPnlConfig || DEFAULT_PNL_CONFIG;
+        state.platformPnlConfig = {
+          ...cur,
+          vnpayMdrPct: clampPct(body.vnpayMdrPct, cur.vnpayMdrPct),
+          momoMdrPct: clampPct(body.momoMdrPct, cur.momoMdrPct),
+          zalopayMdrPct: clampPct(body.zalopayMdrPct, cur.zalopayMdrPct),
+          bankMdrPct: clampPct(body.bankMdrPct, cur.bankMdrPct),
+          defaultShopCommissionPct: clampPct(body.defaultShopCommissionPct, cur.defaultShopCommissionPct),
+          defaultSpaCommissionPct: clampPct(body.defaultSpaCommissionPct, cur.defaultSpaCommissionPct),
+          freeshipSubsidyPerOrder: Math.max(0, Math.round(Number(body.freeshipSubsidyPerOrder ?? cur.freeshipSubsidyPerOrder) || 0)),
+          operatingFixedCost: Math.max(0, Math.round(Number(body.operatingFixedCost ?? cur.operatingFixedCost) || 0)),
+          updatedBy: auth.user.fullName || 'Admin',
+          updatedAt: new Date().toISOString(),
+        };
+        await persistPlatformPnlConfigToSupabase(state.platformPnlConfig);
+        return buildPlatformFinanceOverviewSnapshot();
+      });
+      return sendJson(res, 200, snap);
+    }
+
+    // POST /api/admin/platform-finance/subscriptions
+    if (req.method === 'POST' && pathname === '/api/admin/platform-finance/subscriptions') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Admin mới được ghi nhận doanh thu gói SaaS.' });
+      }
+      const body = await readBody(req);
+      const partnerName = sanitizeText(body.partnerName || '', 160);
+      const planName = sanitizeText(body.planName || 'Gói Petosory Pro SaaS', 140);
+      const monthlyFee = Math.round(Number(body.monthlyFee) || 0);
+      if (partnerName.length < 2 || monthlyFee <= 0) {
+        return sendJson(res, 400, { code: 'VALIDATION_ERROR', message: 'Tên đối tác và mức phí gói SaaS phải hợp lệ (> 0).' });
+      }
+      const out = await withTransactionLock(async () => {
+        const sub = {
+          id: `saas-${Date.now().toString(36)}-${crypto.randomBytes(2).toString('hex')}`,
+          partnerId: sanitizeText(body.partnerId || `partner-${Date.now().toString(36)}`, 60),
+          partnerName,
+          partnerType: String(body.partnerType || 'SHOP').toUpperCase() === 'SPA' ? 'SPA' : 'SHOP',
+          planName,
+          monthlyFee,
+          billingPeriod: sanitizeText(body.billingPeriod || '2026-12', 20),
+          status: ['PAID', 'PENDING', 'CANCELLED'].includes(String(body.status || 'PAID').toUpperCase())
+            ? String(body.status || 'PAID').toUpperCase()
+            : 'PAID',
+          paidAt: new Date().toISOString(),
+          createdBy: auth.user.fullName || 'Admin',
+        };
+        state.platformSubscriptions = [sub, ...(state.platformSubscriptions || [])];
+        await persistSaasSubscriptionToSupabase(sub);
+        return { subscription: sub, ...buildPlatformFinanceOverviewSnapshot() };
+      });
+      return sendJson(res, 200, out);
+    }
+
+    // ================= ADMIN MODULE 5 PART 2: LOYALTY LIABILITY, TAX POLICY & ERP ACCOUNTING EXPORT =================
+
+    // GET /api/admin/platform-finance/loyalty-tax?period=YYYY-MM
+    if (req.method === 'GET' && pathname === '/api/admin/platform-finance/loyalty-tax') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Admin mới có quyền quản trị quỹ điểm thưởng và chính sách thuế.' });
+      }
+      const period = url.searchParams.get('period') || '2026-12';
+      return sendJson(res, 200, buildLoyaltyAndTaxSnapshot(period));
+    }
+
+    // PUT /api/admin/platform-finance/loyalty/config
+    if (req.method === 'PUT' && pathname === '/api/admin/platform-finance/loyalty/config') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Admin mới được chỉnh chính sách quỹ điểm thưởng.' });
+      }
+      const body = await readBody(req);
+      const out = await withTransactionLock(async () => {
+        const cur = state.loyaltyLiabilityConfig || DEFAULT_LOYALTY_CONFIG;
+        state.loyaltyLiabilityConfig = {
+          ...cur,
+          coinValueVnd: Math.max(1, Math.min(10000, Math.round(Number(body.coinValueVnd ?? cur.coinValueVnd) || 10))),
+          pointExpiryDays: Math.max(7, Math.min(1825, Math.round(Number(body.pointExpiryDays ?? cur.pointExpiryDays) || 180))),
+          voucherExpectedRedemptionPct: Math.max(0, Math.min(100, Number(body.voucherExpectedRedemptionPct ?? cur.voucherExpectedRedemptionPct) || 0)),
+          breakageReservePct: Math.max(0, Math.min(90, Number(body.breakageReservePct ?? cur.breakageReservePct) || 0)),
+          maxRedeemPctPerOrder: Math.max(1, Math.min(100, Number(body.maxRedeemPctPerOrder ?? cur.maxRedeemPctPerOrder) || 20)),
+          updatedBy: auth.user.fullName || 'Admin',
+          updatedAt: new Date().toISOString(),
+        };
+        await persistLoyaltyConfigToSupabase(state.loyaltyLiabilityConfig);
+        return buildLoyaltyAndTaxSnapshot(body.period || '2026-12');
+      });
+      return sendJson(res, 200, out);
+    }
+
+    // POST /api/admin/platform-finance/loyalty/lots — Record or issue a customer loyalty point lot
+    if (req.method === 'POST' && pathname === '/api/admin/platform-finance/loyalty/lots') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Admin mới được cấp/ghi nhận lô điểm thưởng.' });
+      }
+      const body = await readBody(req);
+      const userEmail = sanitizeText(body.userEmail || '', 120);
+      const userName = sanitizeText(body.userName || '', 120);
+      const issuedCoins = Math.round(Number(body.issuedCoins) || 0);
+      if (!userEmail || !userName || issuedCoins <= 0) {
+        return sendJson(res, 400, { code: 'VALIDATION_ERROR', message: 'Cần nhập tên khách, email và số Pet Xu phát hành > 0.' });
+      }
+      const allowedSources = new Set(['DAILY_STREAK', 'ORDER_CASHBACK', 'BOOKING_REWARD', 'CAMPAIGN_BONUS']);
+      const source = allowedSources.has(String(body.source || '').toUpperCase())
+        ? String(body.source).toUpperCase()
+        : 'CAMPAIGN_BONUS';
+      const defaultDays = Number(state.loyaltyLiabilityConfig?.pointExpiryDays) || 180;
+      const expiresAt =
+        body.expiresAt && !Number.isNaN(Date.parse(body.expiresAt))
+          ? new Date(body.expiresAt).toISOString()
+          : new Date(getNowDate().getTime() + defaultDays * 86400000).toISOString();
+
+      const out = await withTransactionLock(async () => {
+        const lot = {
+          id: `lot-xu-${Date.now().toString(36)}-${crypto.randomBytes(2).toString('hex')}`,
+          userId: sanitizeText(body.userId || `usr-${Date.now().toString(36)}`, 60),
+          userEmail,
+          userName,
+          source,
+          issuedCoins,
+          redeemedCoins: Math.max(0, Math.min(issuedCoins, Math.round(Number(body.redeemedCoins) || 0))),
+          expiredCoins: 0,
+          issuedAt: getNowDate().toISOString(),
+          expiresAt,
+          status: 'ACTIVE',
+          note: sanitizeText(body.note || 'Cấp phát điểm thưởng quản trị bởi Admin', 300),
+        };
+        state.loyaltyPointLots = [lot, ...(state.loyaltyPointLots || [])];
+        await persistLoyaltyPointLotToSupabase(lot);
+        return { lot, ...buildLoyaltyAndTaxSnapshot(body.period || '2026-12') };
+      });
+      return sendJson(res, 200, out);
+    }
+
+    // POST /api/admin/platform-finance/loyalty/run-expiry — Periodic point expiration sweep (Breakage release!)
+    if (req.method === 'POST' && pathname === '/api/admin/platform-finance/loyalty/run-expiry') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Admin mới được chạy quét hết hạn điểm thưởng định kỳ.' });
+      }
+      const actorName = auth.user.fullName || auth.user.email || 'Admin Kế toán';
+      const out = await withTransactionLock(async () => {
+        const nowMs = getNowDate().getTime();
+        const coinValue = Number(state.loyaltyLiabilityConfig?.coinValueVnd) || 10;
+        let expiredLotsCount = 0;
+        let expiredCoinsTotal = 0;
+
+        for (const lot of state.loyaltyPointLots || []) {
+          if (lot.status === 'EXPIRED' || lot.status === 'REDEEMED') continue;
+          const remaining = Math.max(
+            0,
+            (Number(lot.issuedCoins) || 0) - (Number(lot.redeemedCoins) || 0) - (Number(lot.expiredCoins) || 0)
+          );
+          const expMs = Date.parse(lot.expiresAt || '');
+          if (remaining > 0 && Number.isFinite(expMs) && expMs <= nowMs) {
+            lot.expiredCoins = (Number(lot.expiredCoins) || 0) + remaining;
+            lot.status = 'EXPIRED';
+            lot.note = `${lot.note ? `${lot.note} • ` : ''}Quét hết hạn định kỳ (${remaining.toLocaleString('vi-VN')} Xu) bởi ${actorName}`;
+            expiredLotsCount += 1;
+            expiredCoinsTotal += remaining;
+            await persistLoyaltyPointLotToSupabase(lot);
+          }
+        }
+
+        if (expiredLotsCount > 0) {
+          state.adminUserAuditLogs = [
+            {
+              id: `audit-lt-exp-${Date.now().toString(36)}`,
+              actorId: auth.user.id,
+              actorName,
+              action: 'LOYALTY_PERIODIC_EXPIRY_SWEEP',
+              targetUserId: 'platform-loyalty-pool',
+              targetLabel: `Quét hết hạn ${expiredLotsCount} lô Pet Xu`,
+              details: `Đã giải phóng ${expiredCoinsTotal.toLocaleString('vi-VN')} Xu (${(expiredCoinsTotal * coinValue).toLocaleString('vi-VN')}đ) công nợ khuyến mãi quá hạn.`,
+              createdAt: new Date().toISOString(),
+            },
+            ...(state.adminUserAuditLogs || []),
+          ].slice(0, 200);
+        }
+
+        return {
+          expiredLotsCount,
+          expiredCoinsTotal,
+          releasedLiabilityVnd: expiredCoinsTotal * coinValue,
+          ...buildLoyaltyAndTaxSnapshot('2026-12'),
+        };
+      });
+      return sendJson(res, 200, out);
+    }
+
+    // PUT /api/admin/platform-finance/tax-policy — Update default VAT rates by service group & ERP settings
+    if (req.method === 'PUT' && pathname === '/api/admin/platform-finance/tax-policy') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Admin mới được cấu hình chính sách thuế VAT.' });
+      }
+      const body = await readBody(req);
+      if (body.erpWebhookUrl && !isSafeExternalHttpsUrl(body.erpWebhookUrl)) {
+        return sendJson(res, 400, {
+          code: 'INVALID_ERP_URL',
+          message: 'Webhook API kế toán phải là URL HTTPS công khai hợp lệ (không chấp nhận localhost/IP nội bộ).',
+        });
+      }
+      const out = await withTransactionLock(async () => {
+        const cur = state.platformTaxPolicy || DEFAULT_TAX_POLICY;
+        const allowedStd = new Set(['TT200', 'TT133']);
+        const allowedFreq = new Set(['MONTHLY', 'QUARTERLY']);
+        const allowedErp = new Set(['MISA_AMIS', 'FAST_ACCOUNTING', 'BRAVO', 'CUSTOM_API']);
+
+        const incomingRates = Array.isArray(body.serviceTaxRates) ? body.serviceTaxRates : cur.serviceTaxRates;
+        const sanitizedRates = incomingRates.map((r) => ({
+          groupCode: sanitizeText(r.groupCode || '', 40),
+          label: sanitizeText(r.label || '', 140),
+          vatRatePct: Math.max(0, Math.min(20, Number(Number(r.vatRatePct ?? 10).toFixed(2)))),
+          revenueAccount: sanitizeText(r.revenueAccount || '5113', 20),
+          vatAccount: sanitizeText(r.vatAccount || '33311', 20),
+          taxBasisNote: sanitizeText(r.taxBasisNote || '', 240),
+        }));
+
+        state.platformTaxPolicy = {
+          ...cur,
+          legalEntityName: sanitizeText(body.legalEntityName || cur.legalEntityName, 180),
+          taxCode: sanitizeText(body.taxCode || cur.taxCode, 30),
+          accountingStandard: allowedStd.has(body.accountingStandard) ? body.accountingStandard : cur.accountingStandard,
+          filingFrequency: allowedFreq.has(body.filingFrequency) ? body.filingFrequency : cur.filingFrequency,
+          erpProvider: allowedErp.has(body.erpProvider) ? body.erpProvider : cur.erpProvider,
+          erpWebhookUrl: sanitizeText(body.erpWebhookUrl ?? cur.erpWebhookUrl ?? '', 300),
+          erpSyncEnabled: Boolean(body.erpSyncEnabled),
+          serviceTaxRates: sanitizedRates,
+          updatedBy: auth.user.fullName || 'Admin',
+          updatedAt: new Date().toISOString(),
+        };
+        await persistTaxPolicyToSupabase(state.platformTaxPolicy);
+        return buildLoyaltyAndTaxSnapshot(body.period || '2026-12');
+      });
+      return sendJson(res, 200, out);
+    }
+
+    // GET / POST /api/admin/platform-finance/accounting-export — Standard CSV / Excel (.xls) / ERP JSON API export
+    if ((req.method === 'GET' || req.method === 'POST') && pathname === '/api/admin/platform-finance/accounting-export') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Admin mới được xuất chứng từ kế toán thuế.' });
+      }
+      const body = req.method === 'POST' ? await readBody(req) : {};
+      const period = sanitizeText(body.period || url.searchParams.get('period') || '2026-12', 12);
+      const rawFormat = String(body.format || url.searchParams.get('format') || 'ERP_API_JSON').toUpperCase();
+      const formatMap = {
+        CSV: 'CSV',
+        EXCEL_XLS: 'EXCEL_XLS',
+        XLS: 'EXCEL_XLS',
+        EXCEL: 'EXCEL_XLS',
+        JSON: 'ERP_API_JSON',
+        ERP_API_JSON: 'ERP_API_JSON',
+      };
+      const format = formatMap[rawFormat] || 'ERP_API_JSON';
+      const snap = buildLoyaltyAndTaxSnapshot(period);
+      const ledger = snap.accountingLedger;
+
+      const logEntry = await withTransactionLock(async () => {
+        const rec = {
+          id: `exp-acc-${Date.now().toString(36)}-${crypto.randomBytes(2).toString('hex')}`,
+          billingPeriod: ledger.billingPeriod,
+          format,
+          recordCount: ledger.journalEntries.length,
+          totalTaxableVnd: ledger.summary.totalTaxableVnd,
+          totalVatVnd: ledger.summary.totalVatVnd,
+          erpStatus: format === 'ERP_API_JSON' ? 'SYNCED_TO_ERP' : 'EXPORTED',
+          exportedBy: auth.user.fullName || auth.user.email || 'Admin Kế toán',
+          exportedAt: new Date().toISOString(),
+        };
+        state.accountingExportLogs = [rec, ...(state.accountingExportLogs || [])].slice(0, 100);
+        await persistAccountingExportLogToSupabase(rec);
+        return rec;
+      });
+
+      if (req.method === 'GET' && rawFormat === 'CSV') {
+        const csv = buildAccountingCsv(ledger);
+        res.writeHead(200, {
+          'Content-Type': 'text/csv; charset=utf-8',
+          'Content-Disposition': `attachment; filename="petosory-ke-toan-${ledger.billingPeriod}.csv"`,
+        });
+        return res.end(csv);
+      }
+      if (req.method === 'GET' && (rawFormat === 'XLS' || rawFormat === 'EXCEL_XLS')) {
+        const xml = buildAccountingExcelXml(ledger);
+        res.writeHead(200, {
+          'Content-Type': 'application/vnd.ms-excel; charset=utf-8',
+          'Content-Disposition': `attachment; filename="petosory-quyet-toan-thue-${ledger.billingPeriod}.xls"`,
+        });
+        return res.end(xml);
+      }
+
+      return sendJson(res, 200, {
+        exportLog: logEntry,
+        exportLogs: state.accountingExportLogs || [],
+        accountingLedger: ledger,
+        csvContent: format === 'CSV' ? buildAccountingCsv(ledger) : undefined,
+        excelXmlContent: format === 'EXCEL_XLS' ? buildAccountingExcelXml(ledger) : undefined,
+        apiPayload: {
+          schemaVersion: 'petosory.erp.v1',
+          provider: ledger.erpProvider,
+          standard: ledger.accountingStandard,
+          legalEntity: { name: ledger.legalEntityName, taxCode: ledger.taxCode },
+          billingPeriod: ledger.billingPeriod,
+          summary: ledger.summary,
+          vouchers: ledger.journalEntries,
+        },
+      });
+    }
+
+    // ================= ADMIN MODULE 8: EXECUTIVE BI, FUNNEL TELEMETRY, SEARCH GAPS & DEMAND HEATMAP =================
+
+    // POST /api/analytics/events — Public anonymous behavioral telemetry (allowlisted fields only, zero PII)
+    if (req.method === 'POST' && pathname === '/api/analytics/events') {
+      const body = await readBody(req);
+      const eventType = String(body.eventType || '').trim().toUpperCase();
+      if (!VALID_FUNNEL_EVENTS.has(eventType)) {
+        return sendJson(res, 400, { code: 'INVALID_EVENT_TYPE', message: 'Loại sự kiện hành vi không hợp lệ.' });
+      }
+      const ev = {
+        id: `biev-${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}`,
+        sessionId: sanitizeText(body.sessionId || 'anon', 64),
+        eventType,
+        channel: String(body.channel || 'SHOP').toUpperCase() === 'SPA' ? 'SPA' : 'SHOP',
+        district:
+          matchHanoiDistrict(body.district) ||
+          matchHanoiDistrict(body.searchQuery) ||
+          sanitizeText(body.district || 'Đống Đa', 60),
+        searchQuery: sanitizeText(body.searchQuery || '', 120),
+        resultCount: Math.max(0, Math.min(10000, Math.round(Number(body.resultCount) || 0))),
+        targetId: sanitizeText(body.targetId || '', 80),
+        createdAt: new Date().toISOString(),
+      };
+      await withTransactionLock(async () => {
+        state.biTelemetryEvents = [ev, ...(state.biTelemetryEvents || [])].slice(0, 2000);
+        await persistBiTelemetryEventToSupabase(ev);
+      });
+      return sendJson(res, 201, { ok: true, id: ev.id });
+    }
+
+    // GET /api/admin/executive-bi/overview?channel=ALL|SHOP|SPA
+    if (req.method === 'GET' && pathname === '/api/admin/executive-bi/overview') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Admin / Ban điều hành mới có quyền truy cập Executive BI.' });
+      }
+      const channel = url.searchParams.get('channel') || 'ALL';
+      return sendJson(res, 200, buildExecutiveBiSnapshot(channel));
+    }
+
+    // PUT /api/admin/executive-bi/assumptions — Update CAC/LTV marketing & margin modeling parameters
+    if (req.method === 'PUT' && pathname === '/api/admin/executive-bi/assumptions') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Admin mới được chỉnh tham số CAC / LTV điều hành.' });
+      }
+      const body = await readBody(req);
+      const out = await withTransactionLock(async () => {
+        const cur = state.biAssumptions || DEFAULT_BI_ASSUMPTIONS;
+        state.biAssumptions = {
+          ...cur,
+          monthlyMarketingSpendVnd: Math.max(0, Math.round(Number(body.monthlyMarketingSpendVnd ?? cur.monthlyMarketingSpendVnd) || 0)),
+          newCustomersAcquired: Math.max(1, Math.round(Number(body.newCustomersAcquired ?? cur.newCustomersAcquired) || 1)),
+          avgGrossMarginPct: Math.max(1, Math.min(95, Number(Number(body.avgGrossMarginPct ?? cur.avgGrossMarginPct).toFixed(2)))),
+          avgCustomerLifespanMonths: Math.max(1, Math.min(120, Number(Number(body.avgCustomerLifespanMonths ?? cur.avgCustomerLifespanMonths).toFixed(1)))),
+          targetLtvCacRatio: Math.max(1, Math.min(20, Number(Number(body.targetLtvCacRatio ?? cur.targetLtvCacRatio).toFixed(2)))),
+          updatedBy: auth.user.fullName || 'Founder / Admin',
+          updatedAt: new Date().toISOString(),
+        };
+        await persistBiAssumptionsToSupabase(state.biAssumptions);
+        return buildExecutiveBiSnapshot(body.channel || 'ALL');
+      });
+      return sendJson(res, 200, out);
+    }
+
+    // POST /api/admin/executive-bi/search-gaps/:keyword/action — Assign BD team / mark supply onboarded
+    const gapActionMatch = pathname.match(/^\/api\/admin\/executive-bi\/search-gaps\/([^/]+)\/action$/);
+    if (req.method === 'POST' && gapActionMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Admin mới được phân công xử lý khoảng trống nguồn cung.' });
+      }
+      const rawKey = decodeURIComponent(gapActionMatch[1]);
+      const normKey = normalizeVietnameseKeyword(rawKey);
+      if (!normKey) {
+        return sendJson(res, 400, { code: 'VALIDATION_ERROR', message: 'Từ khóa không hợp lệ.' });
+      }
+      const body = await readBody(req);
+      const allowedStatus = new Set(['OPEN', 'BD_ASSIGNED', 'PARTNER_ONBOARDED', 'DISMISSED']);
+      const bdStatus = allowedStatus.has(String(body.bdStatus || '').toUpperCase())
+        ? String(body.bdStatus).toUpperCase()
+        : 'BD_ASSIGNED';
+      const bdAssignee = sanitizeText(body.bdAssignee || '', 120);
+      const bdNote = sanitizeText(body.bdNote || '', 300);
+      const actorName = auth.user.fullName || auth.user.email || 'Admin';
+
+      const out = await withTransactionLock(async () => {
+        const currentList = state.biSearchGaps || [];
+        let existing = currentList.find((g) => g.normalizedKeyword === normKey);
+        if (existing) {
+          existing.bdStatus = bdStatus;
+          if (bdAssignee) existing.bdAssignee = bdAssignee;
+          if (bdNote) existing.bdNote = bdNote;
+          existing.updatedBy = actorName;
+          existing.updatedAt = new Date().toISOString();
+        } else {
+          existing = {
+            id: `gap-${Date.now().toString(36)}`,
+            keyword: sanitizeText(body.keyword || rawKey, 120),
+            normalizedKeyword: normKey,
+            channel: String(body.channel || 'SHOP').toUpperCase() === 'SPA' ? 'SPA' : 'SHOP',
+            district: sanitizeText(body.district || matchHanoiDistrict(rawKey) || 'Toàn Hà Nội', 80),
+            categoryHint: sanitizeText(body.categoryHint || 'Nguồn cung mới từ tìm kiếm thực tế', 120),
+            searchCount: Math.max(1, Math.round(Number(body.searchCount) || 1)),
+            avgResultCount: Math.max(0, Number(body.avgResultCount) || 0),
+            bdStatus,
+            bdAssignee,
+            bdNote,
+            updatedBy: actorName,
+            updatedAt: new Date().toISOString(),
+          };
+          state.biSearchGaps = [existing, ...currentList];
+        }
+        await persistBiSearchGapToSupabase(existing);
+
+        state.adminUserAuditLogs = [
+          {
+            id: `audit-bi-gap-${Date.now().toString(36)}`,
+            actorId: auth.user.id,
+            actorName,
+            action: `BI_SEARCH_GAP_${bdStatus}`,
+            targetUserId: normKey,
+            targetLabel: `Khoảng trống từ khóa "${existing.keyword}" (${existing.district})`,
+            details: `${bdAssignee ? `Phân công: ${bdAssignee} • ` : ''}${bdNote || `Cập nhật trạng thái sang ${bdStatus}`}`,
+            createdAt: new Date().toISOString(),
+          },
+          ...(state.adminUserAuditLogs || []),
+        ].slice(0, 200);
+
+        return { gap: existing, ...buildExecutiveBiSnapshot(body.channelFilter || 'ALL') };
+      });
+      return sendJson(res, 200, out);
+    }
+
+    // ================= ADMIN MODULE 6: ANTI-FRAUD, LEGAL & CONSENT LOG, PLATFORM HELPDESK =================
+
+    // GET /api/admin/trust-safety/fraud/overview
+    if (req.method === 'GET' && pathname === '/api/admin/trust-safety/fraud/overview') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Admin mới có quyền truy cập hệ thống chống gian lận.' });
+      }
+      const scan = runFraudDetectionScan({
+        existingAlerts: state.fraudAlerts || [],
+        orders: Array.from(state.orders.values()),
+        rules: state.fraudRules || DEFAULT_FRAUD_RULES,
+        blockedIps: state.fraudBlockedIps || [],
+        blockedDevices: state.fraudBlockedDevices || [],
+      });
+      return sendJson(res, 200, scan);
+    }
+
+    // POST /api/admin/trust-safety/fraud/scan — Run live anomaly detection & persist newly discovered alerts
+    if (req.method === 'POST' && pathname === '/api/admin/trust-safety/fraud/scan') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Admin mới được kích hoạt quét gian lận.' });
+      }
+      const scan = await withTransactionLock(async () => {
+        const out = runFraudDetectionScan({
+          existingAlerts: state.fraudAlerts || [],
+          orders: Array.from(state.orders.values()),
+          rules: state.fraudRules || DEFAULT_FRAUD_RULES,
+          blockedIps: state.fraudBlockedIps || [],
+          blockedDevices: state.fraudBlockedDevices || [],
+        });
+        state.fraudAlerts = out.alerts;
+        for (const al of out.newlyDetected) {
+          await persistFraudAlertToSupabase(al);
+        }
+        return out;
+      });
+      return sendJson(res, 200, scan);
+    }
+
+    // POST /api/admin/trust-safety/fraud/alerts/:id/action
+    const fraudActMatch = pathname.match(/^\/api\/admin\/trust-safety\/fraud\/alerts\/([^/]+)\/action$/);
+    if (req.method === 'POST' && fraudActMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Admin mới được xử lý cảnh báo gian lận.' });
+      }
+      const alertId = decodeURIComponent(fraudActMatch[1]);
+      const body = await readBody(req);
+      const action = sanitizeText(body.action || '', 40).toUpperCase();
+      const allowed = new Set(['BLOCK_IP_DEVICE', 'LOCK_ACCOUNTS', 'INVESTIGATING', 'DISMISSED']);
+      if (!allowed.has(action)) {
+        return sendJson(res, 400, { code: 'INVALID_ACTION', message: 'Hành động xử lý gian lận không hợp lệ.' });
+      }
+      const note = sanitizeText(body.note || '', 300);
+      const actorName = auth.user.fullName || auth.user.email || 'Admin An toàn';
+
+      const out = await withTransactionLock(async () => {
+        // Ensure live-detected alerts are present in state.fraudAlerts
+        const currentScan = runFraudDetectionScan({
+          existingAlerts: state.fraudAlerts || [],
+          orders: Array.from(state.orders.values()),
+          rules: state.fraudRules || DEFAULT_FRAUD_RULES,
+          blockedIps: state.fraudBlockedIps || [],
+          blockedDevices: state.fraudBlockedDevices || [],
+        });
+        state.fraudAlerts = currentScan.alerts;
+        const alert = state.fraudAlerts.find((a) => a.id === alertId);
+        if (!alert) return { notFound: true };
+
+        const nowIso = new Date().toISOString();
+        if (action === 'BLOCK_IP_DEVICE') {
+          alert.status = 'BLOCKED';
+          alert.actionTaken = note || 'Đã chặn IP / Thiết bị vào danh sách đen hệ thống';
+          const ip = alert.metrics?.ip;
+          const dev = alert.metrics?.deviceId;
+          if (ip && !(state.fraudBlockedIps || []).includes(ip)) {
+            state.fraudBlockedIps = [ip, ...(state.fraudBlockedIps || [])];
+          }
+          if (dev && !(state.fraudBlockedDevices || []).includes(dev)) {
+            state.fraudBlockedDevices = [dev, ...(state.fraudBlockedDevices || [])];
+          }
+          await persistFraudRulesBlocklistToSupabase();
+        } else if (action === 'LOCK_ACCOUNTS') {
+          alert.status = 'BLOCKED';
+          let lockedCount = 0;
+          for (const acc of alert.affectedAccounts || []) {
+            for (const u of state.users.values()) {
+              if (u.id === acc || String(u.email || '').toLowerCase() === String(acc).toLowerCase()) {
+                if (u.role !== 'admin') {
+                  u.banned = true;
+                  u.banStatus = 'TEMPORARY_LOCK';
+                  u.banReason = note || `Tạm khóa tự động từ cảnh báo Anti-Fraud (${alert.signalType})`;
+                  lockedCount += 1;
+                }
+              }
+            }
+          }
+          alert.actionTaken =
+            note || `Đã tạm khóa tài khoản liên quan (${lockedCount} tài khoản hệ thống / ${(alert.affectedAccounts || []).length} định danh)`;
+        } else if (action === 'INVESTIGATING') {
+          alert.status = 'INVESTIGATING';
+          alert.actionTaken = note || 'Đang điều tra đối chiếu log giao dịch';
+        } else {
+          alert.status = 'DISMISSED';
+          alert.actionTaken = note || 'Đã xác minh cảnh báo giả (False Positive)';
+        }
+        alert.resolvedBy = actorName;
+        alert.resolvedAt = nowIso;
+        await persistFraudAlertToSupabase(alert);
+
+        state.adminUserAuditLogs = [
+          {
+            id: `audit-frd-${Date.now().toString(36)}`,
+            actorId: auth.user.id,
+            actorName,
+            action: `ANTIFRAUD_${action}`,
+            targetUserId: alert.subjectKey,
+            targetLabel: `Anti-Fraud ${alert.signalType} • ${alert.subjectKey}`,
+            details: alert.actionTaken,
+            createdAt: nowIso,
+          },
+          ...(state.adminUserAuditLogs || []),
+        ].slice(0, 200);
+
+        return runFraudDetectionScan({
+          existingAlerts: state.fraudAlerts,
+          orders: Array.from(state.orders.values()),
+          rules: state.fraudRules || DEFAULT_FRAUD_RULES,
+          blockedIps: state.fraudBlockedIps || [],
+          blockedDevices: state.fraudBlockedDevices || [],
+        });
+      });
+
+      if (out.notFound) return sendJson(res, 404, { code: 'NOT_FOUND', message: 'Không tìm thấy cảnh báo gian lận.' });
+      return sendJson(res, 200, out);
+    }
+
+    // PUT /api/admin/trust-safety/fraud/rules
+    if (req.method === 'PUT' && pathname === '/api/admin/trust-safety/fraud/rules') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Admin mới được cấu hình ngưỡng Anti-Fraud.' });
+      }
+      const body = await readBody(req);
+      const out = await withTransactionLock(async () => {
+        const cur = state.fraudRules || DEFAULT_FRAUD_RULES;
+        state.fraudRules = {
+          maxAccountsPerDeviceIp: Math.max(2, Math.min(20, Math.round(Number(body.maxAccountsPerDeviceIp ?? cur.maxAccountsPerDeviceIp) || 3))),
+          maxFailedPaymentsIn15m: Math.max(2, Math.min(30, Math.round(Number(body.maxFailedPaymentsIn15m ?? cur.maxFailedPaymentsIn15m) || 5))),
+          maxCancelRefundRatePct: Math.max(10, Math.min(95, Math.round(Number(body.maxCancelRefundRatePct ?? cur.maxCancelRefundRatePct) || 40))),
+          minOrdersForCancelAlert: Math.max(2, Math.min(50, Math.round(Number(body.minOrdersForCancelAlert ?? cur.minOrdersForCancelAlert) || 3))),
+          maxRequestsPerMinutePerIp: Math.max(30, Math.min(5000, Math.round(Number(body.maxRequestsPerMinutePerIp ?? cur.maxRequestsPerMinutePerIp) || 180))),
+        };
+        if (body.unblockIp) {
+          state.fraudBlockedIps = (state.fraudBlockedIps || []).filter((ip) => ip !== body.unblockIp);
+        }
+        if (body.unblockDevice) {
+          state.fraudBlockedDevices = (state.fraudBlockedDevices || []).filter((d) => d !== body.unblockDevice);
+        }
+        await persistFraudRulesBlocklistToSupabase();
+        return runFraudDetectionScan({
+          existingAlerts: state.fraudAlerts || [],
+          orders: Array.from(state.orders.values()),
+          rules: state.fraudRules,
+          blockedIps: state.fraudBlockedIps || [],
+          blockedDevices: state.fraudBlockedDevices || [],
+        });
+      });
+      return sendJson(res, 200, out);
+    }
+
+    // GET /api/admin/trust-safety/legal/overview — Admin Legal Policy Versions & Timestamped Consent Logs
+    if (req.method === 'GET' && pathname === '/api/admin/trust-safety/legal/overview') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Admin mới có quyền quản trị điều khoản và nhật ký đồng ý.' });
+      }
+      return sendJson(res, 200, buildLegalOverviewSnapshot());
+    }
+
+    // POST /api/admin/trust-safety/legal/policies — Publish new version of Terms/Privacy/Data Protection
+    if (req.method === 'POST' && pathname === '/api/admin/trust-safety/legal/policies') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Admin mới được phát hành phiên bản điều khoản mới.' });
+      }
+      const body = await readBody(req);
+      const policyType = String(body.policyType || '').trim().toUpperCase();
+      if (!LEGAL_POLICY_TYPES[policyType]) {
+        return sendJson(res, 400, { code: 'VALIDATION_ERROR', message: 'Loại văn bản pháp lý không hợp lệ.' });
+      }
+      const version = sanitizeText(body.version || '', 24);
+      const title = sanitizeText(body.title || LEGAL_POLICY_TYPES[policyType].label, 180);
+      const changeSummary = sanitizeText(body.changeSummary || '', 400);
+      const content = sanitizeText(body.content || '', 6000);
+      if (!version || content.length < 20) {
+        return sendJson(res, 400, { code: 'VALIDATION_ERROR', message: 'Cần nhập số phiên bản (VD: 2.0) và nội dung điều khoản tối thiểu 20 ký tự.' });
+      }
+
+      const out = await withTransactionLock(async () => {
+        const nowIso = new Date().toISOString();
+        // Deactivate older versions of this policyType
+        for (const p of state.legalPolicies || []) {
+          if (p.policyType === policyType && p.isActive) {
+            p.isActive = false;
+            await persistLegalPolicyToSupabase(p);
+          }
+        }
+        const pol = {
+          id: `pol-${policyType.toLowerCase()}-${version.replace(/[^a-z0-9]/gi, '-')}-${Date.now().toString(36)}`,
+          policyType,
+          title,
+          version,
+          changeSummary: changeSummary || `Cập nhật phiên bản ${version}`,
+          content,
+          requireReconsent: Boolean(body.requireReconsent),
+          isActive: true,
+          publishedBy: auth.user.fullName || 'Admin Pháp chế',
+          publishedAt: nowIso,
+        };
+        state.legalPolicies = [pol, ...(state.legalPolicies || [])];
+        await persistLegalPolicyToSupabase(pol);
+
+        state.adminUserAuditLogs = [
+          {
+            id: `audit-lg-${Date.now().toString(36)}`,
+            actorId: auth.user.id,
+            actorName: pol.publishedBy,
+            action: 'LEGAL_POLICY_PUBLISHED',
+            targetUserId: pol.id,
+            targetLabel: `${pol.title} (v${pol.version})`,
+            details: `${pol.requireReconsent ? 'BẮT BUỘC đồng ý lại khi đăng nhập • ' : ''}${pol.changeSummary}`,
+            createdAt: nowIso,
+          },
+          ...(state.adminUserAuditLogs || []),
+        ].slice(0, 200);
+
+        return { policy: pol, ...buildLegalOverviewSnapshot() };
+      });
+      return sendJson(res, 200, out);
+    }
+
+    // GET /api/legal/pending-consents — Authenticated non-admin checks required policies not yet consented
+    if (req.method === 'GET' && pathname === '/api/legal/pending-consents') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      const pending = getPendingConsentsForUser({
+        userId: auth.user.id,
+        userRole: auth.user.role,
+        policies: state.legalPolicies || [],
+        consentLogs: state.legalConsentLogs || [],
+      });
+      return sendJson(res, 200, { pendingPolicies: pending });
+    }
+
+    // POST /api/legal/consent — Authenticated user records immutable timestamped consent
+    if (req.method === 'POST' && pathname === '/api/legal/consent') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      const body = await readBody(req);
+      const policyIds = Array.isArray(body.policyIds) ? body.policyIds.map((x) => String(x)) : [];
+      if (policyIds.length === 0) {
+        return sendJson(res, 400, { code: 'VALIDATION_ERROR', message: 'Thiếu danh sách điều khoản cần xác nhận.' });
+      }
+      const ipAddress = sanitizeText(
+        req.headers['x-forwarded-for']?.split(',')[0] || req.socket?.remoteAddress || '127.0.0.1',
+        64
+      );
+      const userAgent = sanitizeText(req.headers['user-agent'] || 'Web Browser', 160);
+
+      const recorded = await withTransactionLock(async () => {
+        const nowIso = new Date().toISOString();
+        const created = [];
+        for (const pid of policyIds) {
+          const pol = (state.legalPolicies || []).find((p) => p.id === pid);
+          if (!pol) continue;
+          const already = (state.legalConsentLogs || []).some(
+            (c) =>
+              String(c.userId) === String(auth.user.id) &&
+              c.policyType === pol.policyType &&
+              String(c.policyVersion) === String(pol.version)
+          );
+          if (already) continue;
+          const rec = {
+            id: `cns-${Date.now().toString(36)}-${crypto.randomBytes(2).toString('hex')}`,
+            userId: auth.user.id,
+            userEmail: auth.user.email,
+            userName: auth.user.fullName || auth.user.email,
+            userRole: auth.user.role || 'customer',
+            policyId: pol.id,
+            policyType: pol.policyType,
+            policyVersion: pol.version,
+            ipAddress,
+            userAgent,
+            consentedAt: nowIso,
+          };
+          state.legalConsentLogs = [rec, ...(state.legalConsentLogs || [])];
+          await persistLegalConsentLogToSupabase(rec);
+          created.push(rec);
+        }
+        return created;
+      });
+      return sendJson(res, 200, { ok: true, recorded });
+    }
+
+    // GET /api/helpdesk/my-tickets — Customer views ONLY their own platform helpdesk tickets
+    if (req.method === 'GET' && pathname === '/api/helpdesk/my-tickets') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      const mine = (state.helpdeskTickets || [])
+        .filter((t) => String(t.userId) === String(auth.user.id))
+        .sort((a, b) => Date.parse(b.createdAt || 0) - Date.parse(a.createdAt || 0));
+      return sendJson(res, 200, { tickets: mine });
+    }
+
+    // POST /api/helpdesk/tickets — Customer submits general platform helpdesk ticket
+    if (req.method === 'POST' && pathname === '/api/helpdesk/tickets') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      const body = await readBody(req);
+      const category = String(body.category || 'OTHER').toUpperCase();
+      const catMeta = HELPDESK_CATEGORY_MAP[category] || HELPDESK_CATEGORY_MAP.OTHER;
+      const subject = sanitizeText(body.subject || '', 180);
+      const description = sanitizeText(body.description || '', 2000);
+      if (subject.length < 5 || description.length < 10) {
+        return sendJson(res, 400, {
+          code: 'VALIDATION_ERROR',
+          message: 'Tiêu đề (tối thiểu 5 ký tự) và mô tả sự cố (tối thiểu 10 ký tự) không được để trống.',
+        });
+      }
+      const created = await withTransactionLock(async () => {
+        const nowIso = new Date().toISOString();
+        const seq = String((state.helpdeskTickets || []).length + 1).padStart(3, '0');
+        const tk = {
+          id: `hd-${Date.now().toString(36)}-${crypto.randomBytes(2).toString('hex')}`,
+          ticketCode: `HD-2612-${seq}`,
+          userId: auth.user.id,
+          userEmail: auth.user.email,
+          userName: auth.user.fullName || auth.user.email,
+          category: catMeta.id,
+          priority: catMeta.defaultPriority,
+          subject,
+          description,
+          status: 'OPEN',
+          adminReply: '',
+          assignedTo: '',
+          firstResponseAt: null,
+          firstResponseMinutes: null,
+          resolvedAt: null,
+          csatScore: null,
+          csatComment: '',
+          csatRatedAt: null,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        };
+        state.helpdeskTickets = [tk, ...(state.helpdeskTickets || [])];
+        await persistHelpdeskTicketToSupabase(tk);
+        return tk;
+      });
+      return sendJson(res, 201, { ticket: created });
+    }
+
+    // POST /api/helpdesk/tickets/:id/csat — Customer rates satisfaction (1-5 stars) ONLY for their own resolved ticket
+    const hdCsatMatch = pathname.match(/^\/api\/helpdesk\/tickets\/([^/]+)\/csat$/);
+    if (req.method === 'POST' && hdCsatMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      const tid = decodeURIComponent(hdCsatMatch[1]);
+      const body = await readBody(req);
+      const score = Math.round(Number(body.csatScore));
+      if (!Number.isFinite(score) || score < 1 || score > 5) {
+        return sendJson(res, 400, { code: 'VALIDATION_ERROR', message: 'Điểm hài lòng CSAT phải từ 1 đến 5 sao.' });
+      }
+      const comment = sanitizeText(body.csatComment || '', 400);
+      const out = await withTransactionLock(async () => {
+        const tk = (state.helpdeskTickets || []).find((t) => t.id === tid);
+        if (!tk) return { notFound: true };
+        if (String(tk.userId) !== String(auth.user.id)) return { forbidden: true };
+        tk.csatScore = score;
+        tk.csatComment = comment;
+        tk.csatRatedAt = new Date().toISOString();
+        tk.updatedAt = tk.csatRatedAt;
+        await persistHelpdeskTicketToSupabase(tk);
+        return { ticket: tk };
+      });
+      if (out.notFound) return sendJson(res, 404, { code: 'NOT_FOUND', message: 'Không tìm thấy phiếu hỗ trợ.' });
+      if (out.forbidden) return sendJson(res, 403, { code: 'FORBIDDEN', message: 'Bạn chỉ được đánh giá phiếu hỗ trợ của chính mình.' });
+      return sendJson(res, 200, out);
+    }
+
+    // GET /api/admin/trust-safety/helpdesk/overview — Admin Platform Helpdesk Queue + SLA & CSAT metrics
+    if (req.method === 'GET' && pathname === '/api/admin/trust-safety/helpdesk/overview') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Admin mới có quyền quản trị trung tâm CSKH cấp sàn.' });
+      }
+      const tickets = [...(state.helpdeskTickets || [])].sort(
+        (a, b) => Date.parse(b.createdAt || 0) - Date.parse(a.createdAt || 0)
+      );
+      return sendJson(res, 200, {
+        tickets,
+        metrics: computeHelpdeskMetrics(tickets),
+      });
+    }
+
+    // POST /api/admin/trust-safety/helpdesk/tickets/:id/respond — Admin responds, resolves & logs first-response SLA
+    const hdRespMatch = pathname.match(/^\/api\/admin\/trust-safety\/helpdesk\/tickets\/([^/]+)\/respond$/);
+    if (req.method === 'POST' && hdRespMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (auth.user.role !== 'admin') {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Admin mới được phản hồi phiếu hỗ trợ.' });
+      }
+      const tid = decodeURIComponent(hdRespMatch[1]);
+      const body = await readBody(req);
+      const reply = sanitizeText(body.adminReply || '', 2000);
+      const status = ['IN_PROGRESS', 'RESOLVED', 'CLOSED'].includes(String(body.status || '').toUpperCase())
+        ? String(body.status).toUpperCase()
+        : 'RESOLVED';
+      if (reply.length < 5) {
+        return sendJson(res, 400, { code: 'VALIDATION_ERROR', message: 'Vui lòng nhập nội dung phản hồi hỗ trợ tối thiểu 5 ký tự.' });
+      }
+      const out = await withTransactionLock(async () => {
+        const tk = (state.helpdeskTickets || []).find((t) => t.id === tid);
+        if (!tk) return { notFound: true };
+        const nowIso = new Date().toISOString();
+        tk.adminReply = reply;
+        tk.status = status;
+        tk.assignedTo = sanitizeText(body.assignedTo || auth.user.fullName || 'CSKH Petosory', 100);
+        if (!tk.firstResponseAt) {
+          tk.firstResponseAt = nowIso;
+          const diffMin = Math.max(
+            1,
+            Math.round((Date.parse(nowIso) - Date.parse(tk.createdAt || nowIso)) / 60000)
+          );
+          tk.firstResponseMinutes = Math.min(diffMin, 1440);
+        }
+        if (status === 'RESOLVED' || status === 'CLOSED') {
+          tk.resolvedAt = nowIso;
+        }
+        tk.updatedAt = nowIso;
+        await persistHelpdeskTicketToSupabase(tk);
+        const tickets = [...(state.helpdeskTickets || [])].sort(
+          (a, b) => Date.parse(b.createdAt || 0) - Date.parse(a.createdAt || 0)
+        );
+        return { ticket: tk, tickets, metrics: computeHelpdeskMetrics(tickets) };
+      });
+      if (out.notFound) return sendJson(res, 404, { code: 'NOT_FOUND', message: 'Không tìm thấy phiếu hỗ trợ.' });
+      return sendJson(res, 200, out);
     }
 
     return sendJson(res, 404, { code: 'NOT_FOUND', message: `Không tìm thấy endpoint ${pathname}` });

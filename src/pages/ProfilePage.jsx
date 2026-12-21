@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   User,
@@ -14,9 +14,18 @@ import {
   ChevronRight,
   AlertCircle,
   LayoutDashboard,
+  FileJson,
+  Download,
+  MailX,
+  UserX,
 } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
 import { authService } from '../services/authService';
+import {
+  customerGovernanceService,
+  PRIVACY_REQUEST_TYPES,
+  PRIVACY_STATUS_META,
+} from '../services/customerGovernanceService';
 import { ROLES, isManagementRole, getRoleHomePath } from '../utils/constants';
 import Button from '../components/common/Button';
 import Input from '../components/common/Input';
@@ -91,6 +100,123 @@ export const ProfilePage = () => {
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
   const [avatarError, setAvatarError] = useState('');
   const [avatarNotice, setAvatarNotice] = useState('');
+
+  // Customer Personal Data & Privacy Rights (GDPR / Nghị định 13)
+  const [privacyState, setPrivacyState] = useState({ marketingOptOut: false, requests: [] });
+  const [privacyReason, setPrivacyReason] = useState('');
+  const [privacyBusy, setPrivacyBusy] = useState(false);
+  const [privacyNotice, setPrivacyNotice] = useState('');
+  const [privacyError, setPrivacyError] = useState('');
+
+  // Master Pet Taxonomy (standardized species, breeds, weight & vaccine references from Admin)
+  const [petTaxonomy, setPetTaxonomy] = useState(() =>
+    customerGovernanceService.getCachedPetTaxonomy()
+  );
+
+  useEffect(() => {
+    let active = true;
+    customerGovernanceService
+      .getPublicPetTaxonomy()
+      .then((list) => {
+        if (active && Array.isArray(list) && list.length > 0) setPetTaxonomy(list);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const loadMyPrivacyState = useCallback(async () => {
+    try {
+      const data = await customerGovernanceService.getMyPrivacyState();
+      if (data) {
+        setPrivacyState({
+          marketingOptOut: Boolean(data.marketingOptOut),
+          requests: Array.isArray(data.requests) ? data.requests : [],
+        });
+      }
+    } catch {
+      // ignore if offline
+    }
+  }, []);
+
+  useEffect(() => {
+    if (activeTab === 'privacy') {
+      loadMyPrivacyState();
+    }
+  }, [activeTab, loadMyPrivacyState]);
+
+  useEffect(() => {
+    const onUpdated = () => {
+      if (activeTab === 'privacy') loadMyPrivacyState();
+    };
+    window.addEventListener('petosory:customer-gov-updated', onUpdated);
+    return () => window.removeEventListener('petosory:customer-gov-updated', onUpdated);
+  }, [activeTab, loadMyPrivacyState]);
+
+  const handleToggleMarketingOptOut = async () => {
+    setPrivacyBusy(true);
+    setPrivacyError('');
+    setPrivacyNotice('');
+    try {
+      const nextVal = !privacyState.marketingOptOut;
+      const res = await customerGovernanceService.toggleMyMarketingOptOut(nextVal);
+      setPrivacyState((prev) => ({ ...prev, marketingOptOut: Boolean(res.marketingOptOut) }));
+      setPrivacyNotice(
+        res.marketingOptOut
+          ? 'Đã tắt hoàn toàn tin quảng cáo / khuyến mãi tiếp thị.'
+          : 'Đã bật lại thông báo ưu đãi khuyến mãi từ Petosory.'
+      );
+    } catch (err) {
+      setPrivacyError(err.message || 'Không thể cập nhật tùy chọn nhận tin quảng cáo.');
+    } finally {
+      setPrivacyBusy(false);
+    }
+  };
+
+  const handleSubmitPrivacyRequest = async (requestType) => {
+    setPrivacyBusy(true);
+    setPrivacyError('');
+    setPrivacyNotice('');
+    try {
+      const res = await customerGovernanceService.submitPrivacyRequest({
+        requestType,
+        reason:
+          privacyReason.trim() ||
+          (requestType === 'DATA_EXPORT'
+            ? 'Yêu cầu trích xuất toàn bộ dữ liệu cá nhân (JSON)'
+            : 'Yêu cầu xóa / ẩn danh hóa tài khoản theo quyền dữ liệu cá nhân'),
+      });
+      await loadMyPrivacyState();
+      setPrivacyReason('');
+      setPrivacyNotice(
+        `Đã gửi yêu cầu ${res?.request?.requestCode || ''} tới Quản trị viên để xác minh và thực thi.`
+      );
+    } catch (err) {
+      setPrivacyError(err.message || 'Không thể gửi yêu cầu quyền dữ liệu cá nhân.');
+    } finally {
+      setPrivacyBusy(false);
+    }
+  };
+
+  const handleDownloadExportJson = (reqItem) => {
+    if (!reqItem?.exportPayload) return;
+    try {
+      const blob = new Blob([JSON.stringify(reqItem.exportPayload, null, 2)], {
+        type: 'application/json',
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${reqItem.requestCode}-my-data.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch {
+      // ignore
+    }
+  };
 
   const handleAvatarButtonClick = () => {
     setAvatarError('');
@@ -378,6 +504,20 @@ export const ProfilePage = () => {
               <span>Đổi mật khẩu (Change Password)</span>
             </button>
 
+            <button
+              type="button"
+              data-testid="profile-tab-privacy"
+              onClick={() => setActiveTab('privacy')}
+              className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+                activeTab === 'privacy'
+                  ? 'bg-orange-500 text-white'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'
+              }`}
+            >
+              <FileJson className="w-4 h-4" />
+              <span>Quyền riêng tư & Dữ liệu cá nhân</span>
+            </button>
+
             <div className="pt-2 border-t border-slate-100 dark:border-slate-700/80 space-y-1">
               {isManagementRole(user?.role) ? (
                 <Link
@@ -509,6 +649,12 @@ export const ProfilePage = () => {
                   <p className="text-xs text-slate-400">
                     Lưu hồ sơ sức khỏe và dễ dàng đặt lịch spa chỉ với 1 chạm
                   </p>
+                  <Link
+                    to="/bookings"
+                    className="inline-flex items-center gap-1 mt-1 text-[11px] font-bold text-orange-600 hover:underline"
+                  >
+                    Mở Hộ chiếu Thú cưng dùng chung, Gói Combo QR &amp; Chia sẻ Shop →
+                  </Link>
                 </div>
 
                 <Button
@@ -631,6 +777,180 @@ export const ProfilePage = () => {
               </form>
             </div>
           )}
+
+          {/* Tab 4: Personal Data & Privacy Rights (NĐ 13/2023/NĐ-CP & GDPR) */}
+          {activeTab === 'privacy' && (
+            <div
+              data-testid="profile-privacy-panel"
+              className="bg-white dark:bg-slate-800 p-6 rounded-2xl border border-slate-100 dark:border-slate-700 shadow-xs space-y-5"
+            >
+              <div>
+                <h2 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                  <ShieldCheck className="w-5 h-5 text-emerald-500" />
+                  <span>Quyền riêng tư & Dữ liệu cá nhân</span>
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                  Quản lý quyền từ chối quảng cáo, yêu cầu xuất bản sao dữ liệu cá nhân hoặc xóa/ẩn danh hóa tài khoản theo Nghị định 13/2023/NĐ-CP.
+                </p>
+              </div>
+
+              {privacyNotice && (
+                <div
+                  data-testid="cust-privacy-notice"
+                  className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-xs font-semibold text-emerald-700 dark:text-emerald-300"
+                >
+                  {privacyNotice}
+                </div>
+              )}
+              {privacyError && (
+                <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-xs font-semibold text-rose-700 dark:text-rose-300">
+                  {privacyError}
+                </div>
+              )}
+
+              {/* Marketing Opt-out toggle */}
+              <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-700 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="space-y-1">
+                  <p className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                    <MailX className="w-4 h-4 text-orange-500" />
+                    <span>Hủy nhận tin quảng cáo & khuyến mãi tiếp thị</span>
+                  </p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Ngừng toàn bộ email/tin nhắn Broadcast quảng cáo từ Shop và Sàn (vẫn nhận thông báo đơn hàng & lịch hẹn thiết yếu).
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  data-testid="cust-marketing-optout-toggle"
+                  disabled={privacyBusy}
+                  onClick={handleToggleMarketingOptOut}
+                  className={`px-4 py-2 rounded-xl text-xs font-bold shrink-0 cursor-pointer transition-colors disabled:opacity-50 ${
+                    privacyState.marketingOptOut
+                      ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                      : 'bg-slate-900 dark:bg-orange-500 text-white hover:opacity-90'
+                  }`}
+                >
+                  {privacyState.marketingOptOut
+                    ? '✓ Đã hủy nhận quảng cáo'
+                    : 'Hủy nhận quảng cáo ngay'}
+                </button>
+              </div>
+
+              {/* Reason & Formal Data Rights Actions */}
+              <div className="space-y-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    Ghi chú kèm theo yêu cầu (tùy chọn)
+                  </label>
+                  <input
+                    type="text"
+                    data-testid="cust-privacy-reason"
+                    value={privacyReason}
+                    onChange={(e) => setPrivacyReason(e.target.value)}
+                    placeholder="VD: Cần sao lưu dữ liệu cá nhân hoặc không còn nhu cầu sử dụng tài khoản..."
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                  <div className="p-4 rounded-2xl border border-sky-200 dark:border-sky-800/70 bg-sky-50/60 dark:bg-sky-950/20 space-y-2.5">
+                    <div className="flex items-center gap-2 text-sm font-bold text-sky-900 dark:text-sky-200">
+                      <FileJson className="w-4 h-4 text-sky-600" />
+                      <span>Xuất dữ liệu cá nhân (JSON)</span>
+                    </div>
+                    <p className="text-xs text-slate-600 dark:text-slate-400">
+                      Trích xuất hồ sơ, thú cưng, đơn hàng và lịch hẹn của bạn dưới định dạng JSON (tự động lọc bỏ mật khẩu & mã phiên).
+                    </p>
+                    <button
+                      type="button"
+                      data-testid="cust-req-export-btn"
+                      disabled={privacyBusy}
+                      onClick={() => handleSubmitPrivacyRequest('DATA_EXPORT')}
+                      className="px-3.5 py-2 rounded-xl text-xs font-bold bg-sky-600 hover:bg-sky-700 text-white cursor-pointer disabled:opacity-50"
+                    >
+                      Gửi yêu cầu Xuất dữ liệu
+                    </button>
+                  </div>
+
+                  <div className="p-4 rounded-2xl border border-rose-200 dark:border-rose-800/70 bg-rose-50/60 dark:bg-rose-950/20 space-y-2.5">
+                    <div className="flex items-center gap-2 text-sm font-bold text-rose-900 dark:text-rose-200">
+                      <UserX className="w-4 h-4 text-rose-600" />
+                      <span>Xóa / Ẩn danh hóa tài khoản</span>
+                    </div>
+                    <p className="text-xs text-slate-600 dark:text-slate-400">
+                      Xóa sạch thông tin định danh cá nhân (tên, email, SĐT, địa chỉ, ảnh) và đóng tài khoản vĩnh viễn. Chứng từ giao dịch tài chính vẫn được lưu ẩn danh theo quy định kế toán.
+                    </p>
+                    <button
+                      type="button"
+                      data-testid="cust-req-anonymize-btn"
+                      disabled={privacyBusy}
+                      onClick={() => handleSubmitPrivacyRequest('ACCOUNT_ANONYMIZE')}
+                      className="px-3.5 py-2 rounded-xl text-xs font-bold bg-rose-600 hover:bg-rose-700 text-white cursor-pointer disabled:opacity-50"
+                    >
+                      Gửi yêu cầu Xóa / Ẩn danh hóa
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* Submitted Requests List */}
+              <div className="pt-3 border-t border-slate-100 dark:border-slate-700 space-y-2.5">
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                  Lịch sử yêu cầu của bạn ({privacyState.requests.length})
+                </h3>
+                {privacyState.requests.length === 0 ? (
+                  <p className="text-xs text-slate-500">Bạn chưa gửi yêu cầu dữ liệu cá nhân nào.</p>
+                ) : (
+                  <div className="space-y-2.5">
+                    {privacyState.requests.map((r) => {
+                      const tInfo = PRIVACY_REQUEST_TYPES.find((t) => t.id === r.requestType);
+                      const stMeta = PRIVACY_STATUS_META[r.status] || PRIVACY_STATUS_META.PENDING;
+                      return (
+                        <div
+                          key={r.id}
+                          data-testid={`cust-prv-row-${r.id}`}
+                          className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/50 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                        >
+                          <div className="space-y-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-mono text-xs font-bold text-orange-600">
+                                {r.requestCode}
+                              </span>
+                              <span className="text-xs font-bold text-slate-800 dark:text-slate-100">
+                                {tInfo?.label || r.requestType}
+                              </span>
+                              <span
+                                className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${stMeta.cls}`}
+                              >
+                                {stMeta.label}
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-slate-500">Gửi lúc {r.createdAt}</p>
+                            {r.adminNote && (
+                              <p className="text-xs text-emerald-700 dark:text-emerald-400 font-medium">
+                                {r.adminNote}
+                              </p>
+                            )}
+                          </div>
+                          {r.status === 'COMPLETED' && r.exportPayload && (
+                            <button
+                              type="button"
+                              data-testid={`cust-download-export-${r.id}`}
+                              onClick={() => handleDownloadExportJson(r)}
+                              className="px-3 py-1.5 rounded-xl text-xs font-bold bg-sky-600 hover:bg-sky-700 text-white inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+                            >
+                              <Download className="w-3.5 h-3.5" />
+                              <span>Tải JSON</span>
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
         </div>
       </div>
 
@@ -649,42 +969,65 @@ export const ProfilePage = () => {
             placeholder="VD: Kem, Bông, Bắp..."
           />
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-bold mb-1.5">Loài:</label>
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => setPetForm({ ...petForm, type: 'cat' })}
-                  className={`py-2 text-xs font-bold rounded-xl border ${
-                    petForm.type === 'cat'
-                      ? 'border-orange-500 bg-orange-50 text-orange-600'
-                      : 'border-slate-200'
-                  }`}
-                >
-                  🐱 Mèo
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPetForm({ ...petForm, type: 'dog' })}
-                  className={`py-2 text-xs font-bold rounded-xl border ${
-                    petForm.type === 'dog'
-                      ? 'border-orange-500 bg-orange-50 text-orange-600'
-                      : 'border-slate-200'
-                  }`}
-                >
-                  🐶 Chó
-                </button>
-              </div>
+              <label className="block text-xs font-bold mb-1.5">Loài (theo chuẩn Master Data):</label>
+              <select
+                data-testid="profile-pet-species-select"
+                value={petForm.type}
+                onChange={(e) => setPetForm({ ...petForm, type: e.target.value, breed: '' })}
+                className="w-full h-[42px] text-xs font-bold px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:border-orange-500"
+              >
+                {petTaxonomy.map((t) => (
+                  <option key={t.id} value={t.speciesCode || t.id}>
+                    {t.species}
+                  </option>
+                ))}
+              </select>
             </div>
 
-            <Input
-              label="Giống loài"
-              value={petForm.breed}
-              onChange={(e) => setPetForm({ ...petForm, breed: e.target.value })}
-              placeholder="VD: Poodle, Golden, Mèo Ba Tư..."
-            />
+            <div>
+              <Input
+                label="Giống loài (gợi ý chuẩn)"
+                list="petosory-master-breeds"
+                value={petForm.breed}
+                onChange={(e) => setPetForm({ ...petForm, breed: e.target.value })}
+                placeholder="Chọn hoặc nhập giống chuẩn..."
+              />
+              <datalist id="petosory-master-breeds">
+                {(
+                  petTaxonomy.find((t) => (t.speciesCode || t.id) === petForm.type)?.breeds || []
+                ).map((b) => (
+                  <option key={b} value={b} />
+                ))}
+              </datalist>
+            </div>
           </div>
+
+          {(() => {
+            const matchedTax = petTaxonomy.find((t) => (t.speciesCode || t.id) === petForm.type);
+            if (!matchedTax) return null;
+            const firstWeight = matchedTax.weightByAgeRanges?.[0];
+            const firstVac = matchedTax.vaccinationSchedule?.[0];
+            return (
+              <div
+                data-testid="profile-pet-taxonomy-hint"
+                className="p-3 rounded-xl bg-sky-50/80 dark:bg-sky-950/30 border border-sky-200/70 dark:border-sky-800/60 text-[11px] text-sky-900 dark:text-sky-200 space-y-1"
+              >
+                <p className="font-bold">Tham khảo chuẩn cho {matchedTax.species}:</p>
+                {firstWeight && (
+                  <p>
+                    • Cân nặng mẫu ({firstWeight.ageGroup}): <strong>{firstWeight.minKg}–{firstWeight.maxKg} kg</strong>
+                  </p>
+                )}
+                {firstVac && (
+                  <p>
+                    • Lịch tiêm phòng gợi ý ({firstVac.ageLabel}): <strong>{firstVac.vaccineName}</strong>
+                  </p>
+                )}
+              </div>
+            );
+          })()}
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-start">
             <Input

@@ -18,11 +18,23 @@ import {
   ArrowRight,
   RotateCcw,
   X,
+  Scissors,
+  ShieldAlert,
 } from 'lucide-react';
 import { spaService } from '../services/spaService';
+import {
+  spaSchedulingService,
+  COMPLAINT_CATEGORIES,
+} from '../services/spaSchedulingService';
+import { spaCareOpsService } from '../services/spaCareOpsService';
 import { formatBookingCode, formatCurrency } from '../utils/helpers';
 import Button from '../components/common/Button';
 import Modal from '../components/common/Modal';
+import CustomerCareOpsSection from '../components/booking/CustomerCareOpsSection';
+import CustomerPetCrmHub from '../components/booking/CustomerPetCrmHub';
+import CustomerEcosystemHub from '../components/booking/CustomerEcosystemHub';
+import CustomerSpaGrowthHub from '../components/booking/CustomerSpaGrowthHub';
+import CustomerSafetyAlertBanner from '../components/booking/CustomerSafetyAlertBanner';
 
 export const BookingsPage = () => {
   const navigate = useNavigate();
@@ -52,6 +64,30 @@ export const BookingsPage = () => {
   // Detail Modal State
   const [detailBooking, setDetailBooking] = useState(null);
 
+  // Proposal Response & Groomer Mistreatment Complaint Modal (Section 3)
+  const [proposalBusyId, setProposalBusyId] = useState(null);
+  const [complaintModalBooking, setComplaintModalBooking] = useState(null);
+  const [complaintGroomerId, setComplaintGroomerId] = useState('grm-2');
+  const [complaintCategory, setComplaintCategory] = useState('ROUGH_HANDLING');
+  const [complaintDesc, setComplaintDesc] = useState('');
+  const [submittingComplaint, setSubmittingComplaint] = useState(false);
+  const [groomersList, setGroomersList] = useState(() => spaSchedulingService.getStateSync()?.groomers || []);
+  const [careOpsState, setCareOpsState] = useState(() => spaCareOpsService.getStateSync());
+
+  useEffect(() => {
+    spaSchedulingService.getState().then((st) => {
+      if (st?.groomers) setGroomersList(st.groomers);
+    });
+    const loadCareOps = () => {
+      spaCareOpsService.getState().then((st) => {
+        if (st) setCareOpsState(st);
+      });
+    };
+    loadCareOps();
+    window.addEventListener('petosory:spa-care-ops-updated', loadCareOps);
+    return () => window.removeEventListener('petosory:spa-care-ops-updated', loadCareOps);
+  }, []);
+
   // Success Notification
   const [toastMessage, setToastMessage] = useState(null);
 
@@ -67,7 +103,11 @@ export const BookingsPage = () => {
   const fetchBookings = async () => {
     setLoading(true);
     try {
-      const all = await spaService.getSpaBookings('ALL');
+      const [all, ops] = await Promise.all([
+        spaService.getSpaBookings('ALL'),
+        spaCareOpsService.getState().catch(() => null),
+      ]);
+      if (ops) setCareOpsState(ops);
       setAllBookings(all);
       if (activeTab === 'ALL') {
         setBookings(all);
@@ -97,6 +137,51 @@ export const BookingsPage = () => {
   const showToast = (message) => {
     setToastMessage(message);
     setTimeout(() => setToastMessage(null), 4000);
+  };
+
+  const handleRespondProposal = async (booking, accept) => {
+    setProposalBusyId(booking.id);
+    try {
+      await spaSchedulingService.respondToProposal(booking.id, { accept });
+      await fetchBookings();
+      showToast(
+        accept
+          ? `Đã xác nhận đồng ý thay đổi cho lịch hẹn ${formatBookingCode(booking, allBookings)}!`
+          : `Đã từ chối đề xuất thay đổi — hủy miễn phí & hoàn 100% cọc cho lịch ${formatBookingCode(booking, allBookings)}!`
+      );
+    } catch (err) {
+      alert(err?.message || 'Không thể gửi phản hồi đề xuất thay đổi.');
+    } finally {
+      setProposalBusyId(null);
+    }
+  };
+
+  const handleOpenComplaintModal = (booking) => {
+    setComplaintModalBooking(booking);
+    setComplaintGroomerId(booking.preferredGroomerId || groomersList[0]?.id || 'grm-2');
+    setComplaintCategory('ROUGH_HANDLING');
+    setComplaintDesc('');
+  };
+
+  const handleSubmitComplaint = async (e) => {
+    e.preventDefault();
+    if (!complaintModalBooking || complaintDesc.trim().length < 5) return;
+    setSubmittingComplaint(true);
+    try {
+      await spaSchedulingService.submitGroomerComplaint({
+        groomerId: complaintGroomerId,
+        bookingId: complaintModalBooking.id,
+        category: complaintCategory,
+        severity: complaintCategory === 'PET_INJURY' ? 'CRITICAL' : 'HIGH',
+        description: complaintDesc.trim(),
+      });
+      setComplaintModalBooking(null);
+      showToast('Đã gửi phản ánh thái độ / thao tác của thợ tới Admin Petosory để xử lý!');
+    } catch (err) {
+      alert(err?.message || 'Không thể gửi phản ánh.');
+    } finally {
+      setSubmittingComplaint(false);
+    }
   };
 
   // Open Reschedule Modal (RS01 & RS02)
@@ -309,6 +394,9 @@ export const BookingsPage = () => {
         </div>
       )}
 
+      {/* Section 8 Part 2: High-Priority Emergency Pet Safety Incident Alert Banner */}
+      <CustomerSafetyAlertBanner onToast={showToast} />
+
       {/* Cancellation Policy Banner (CN01/CN02: 24h free cancel vs late cancel fee) */}
       <div className="p-4 sm:p-5 rounded-2xl bg-gradient-to-r from-orange-50 via-amber-50 to-orange-100/50 dark:from-orange-950/30 dark:via-amber-950/20 dark:to-slate-900 border border-orange-200/80 dark:border-orange-800/40 shadow-xs flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
         <div className="flex items-start gap-3">
@@ -496,6 +584,61 @@ export const BookingsPage = () => {
 
                 {/* Card Body */}
                 <div className="p-4 sm:p-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+                  {/* Spa Change Proposal Banner (Groomer Swap on Sudden Leave OR Reschedule Time) */}
+                  {booking.pendingProposal && (
+                    <div
+                      data-testid={`customer-proposal-banner-${booking.id}`}
+                      className="lg:col-span-12 p-4 rounded-2xl bg-amber-50 dark:bg-amber-950/40 border-2 border-amber-300 dark:border-amber-700 flex flex-col md:flex-row items-start md:items-center justify-between gap-3"
+                    >
+                      <div className="space-y-1 text-xs">
+                        <div className="font-black text-amber-900 dark:text-amber-200 flex items-center gap-1.5">
+                          <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                          <span>
+                            {booking.pendingProposal.changeType === 'GROOMER_SWAP'
+                              ? `Spa đề xuất đổi thợ sang ${booking.pendingProposal.proposedGroomerName} (do thợ cũ nghỉ đột xuất)`
+                              : `Spa đề xuất dời lịch sang ${booking.pendingProposal.proposedTime} ngày ${booking.pendingProposal.proposedDate}`}
+                          </span>
+                        </div>
+                        <p className="text-amber-800 dark:text-amber-300">
+                          <strong>Lý do từ Spa:</strong> {booking.pendingProposal.reason}
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          data-testid={`customer-accept-proposal-${booking.id}`}
+                          disabled={proposalBusyId === booking.id}
+                          onClick={() => handleRespondProposal(booking, true)}
+                          className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold cursor-pointer disabled:opacity-50"
+                        >
+                          ✓ Đồng ý xác nhận
+                        </button>
+                        <button
+                          type="button"
+                          data-testid={`customer-reject-proposal-${booking.id}`}
+                          disabled={proposalBusyId === booking.id}
+                          onClick={() => handleRespondProposal(booking, false)}
+                          className="px-3.5 py-2 rounded-xl border border-rose-300 bg-white dark:bg-slate-900 text-rose-600 hover:bg-rose-50 text-xs font-extrabold cursor-pointer disabled:opacity-50"
+                        >
+                          Từ chối &amp; Hoàn 100% cọc
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* SLA Breach Auto-Cancel + 100% Refund Banner */}
+                  {booking.slaBreached && booking.depositRefunded && (
+                    <div
+                      data-testid={`customer-sla-refund-banner-${booking.id}`}
+                      className="lg:col-span-12 p-3.5 rounded-2xl bg-sky-50 dark:bg-sky-950/40 border border-sky-300 dark:border-sky-700 text-xs text-sky-900 dark:text-sky-200 font-bold flex items-center gap-2"
+                    >
+                      <ShieldCheck className="w-4 h-4 text-sky-600 shrink-0" />
+                      <span>
+                        Hệ thống đã tự hủy do Spa quá hạn SLA phản hồi và hoàn lại 100% tiền cọc ({formatCurrency(booking.refundAmount || 0)}) cho bạn.
+                      </span>
+                    </div>
+                  )}
+
                   {/* Left: Spa Info (Col 5) */}
                   <div className="lg:col-span-5 space-y-3">
                     <div>
@@ -606,6 +749,18 @@ export const BookingsPage = () => {
                           {booking.petName} ({booking.petType === 'cat' ? '🐱 Mèo' : '🐶 Chó'})
                         </strong>
                       </div>
+                      {booking.preferredGroomerName && (
+                        <div className="flex items-center justify-between text-slate-500">
+                          <span>Thợ Grooming:</span>
+                          <strong
+                            data-testid={`customer-booking-groomer-${booking.id}`}
+                            className="text-purple-700 dark:text-purple-300 inline-flex items-center gap-1"
+                          >
+                            <Scissors className="w-3 h-3" />
+                            {booking.preferredGroomerName}
+                          </strong>
+                        </div>
+                      )}
                       <div className="flex items-center justify-between text-slate-500">
                         <span>Người đặt:</span>
                         <span className="text-slate-800 dark:text-slate-200">
@@ -656,6 +811,16 @@ export const BookingsPage = () => {
                         >
                           <XCircle className="w-3.5 h-3.5" />
                           <span>Hủy lịch hẹn</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          data-testid={`customer-report-groomer-${booking.id}`}
+                          onClick={() => handleOpenComplaintModal(booking)}
+                          className="w-full py-1.5 px-3 rounded-xl border border-amber-300 dark:border-amber-700 text-amber-700 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-950/40 font-bold text-[11px] transition-colors flex items-center justify-center gap-1 cursor-pointer"
+                        >
+                          <ShieldAlert className="w-3.5 h-3.5" />
+                          <span>Phản ánh thái độ thợ</span>
                         </button>
 
                         <button
@@ -762,12 +927,34 @@ export const BookingsPage = () => {
                       )
                     )}
                   </div>
+
+                  {/* Section 4: Live 4-Step Progress, Digital Check-in Waiver, On-site Upsell, Pet Diary, Camera, Pet Taxi & Check-out */}
+                  <CustomerCareOpsSection
+                    booking={booking}
+                    checkin={(careOpsState?.checkins || []).find((c) => c.bookingId === booking.id) || null}
+                    adjustments={(careOpsState?.adjustments || []).filter((a) => a.bookingId === booking.id)}
+                    diaryLogs={(careOpsState?.diaryLogs || []).filter((d) => d.bookingId === booking.id)}
+                    camera={(careOpsState?.cameras || []).find((c) => c.bookingId === booking.id) || null}
+                    petTaxiTrip={(careOpsState?.petTaxiTrips || []).find((t) => t.bookingId === booking.id) || null}
+                    checkout={(careOpsState?.checkouts || []).find((c) => c.bookingId === booking.id) || null}
+                    onUpdated={fetchBookings}
+                    onToast={showToast}
+                  />
                 </div>
               </div>
             );
           })}
         </div>
       )}
+
+      {/* Section 5: Shared Pet Passport, Prepaid Combo QR Passes, Auto-Reminders & Two-Way Reviews */}
+      <CustomerPetCrmHub onToast={showToast} />
+
+      {/* Section 6: Shop <-> Spa Affiliate Recommended Carts & Co-marketing Cross Vouchers */}
+      <CustomerEcosystemHub onToast={showToast} />
+
+      {/* Section 8: Pre-booking Consultation Chat (Coat Photo + Detangling Quote) & Post-Checkout Verified Reviews */}
+      <CustomerSpaGrowthHub bookings={allBookings} careOpsState={careOpsState} onToast={showToast} />
 
       {/* RESCHEDULE BOOKING MODAL (RS01 & RS02) */}
       {rescheduleBooking && (
@@ -1151,6 +1338,71 @@ export const BookingsPage = () => {
               Đóng
             </Button>
           </div>
+        </Modal>
+      )}
+      {/* GROOMER MISTREATMENT / PET PAIN COMPLAINT MODAL */}
+      {complaintModalBooking && (
+        <Modal
+          isOpen={Boolean(complaintModalBooking)}
+          onClose={() => setComplaintModalBooking(null)}
+          title="Phản ánh thái độ / thao tác nhân viên Grooming gửi Admin"
+          maxWidth="max-w-lg"
+        >
+          <form onSubmit={handleSubmitComplaint} className="space-y-4 text-xs" data-testid="customer-complaint-modal">
+            <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800 text-rose-900 dark:text-rose-200">
+              Admin Petosory giám sát nghiêm ngặt mọi phản ánh làm đau hoặc đối xử không tốt với thú cưng để cảnh cáo / đình chỉ thợ vi phạm.
+            </div>
+            <div>
+              <label className="block font-bold text-slate-700 dark:text-slate-200 mb-1">Nhân viên bị phản ánh</label>
+              <select
+                data-testid="customer-complaint-groomer"
+                value={complaintGroomerId}
+                onChange={(e) => setComplaintGroomerId(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-bold"
+              >
+                {groomersList.map((g) => (
+                  <option key={g.id} value={g.id}>
+                    {g.fullName}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block font-bold text-slate-700 dark:text-slate-200 mb-1">Nhóm hành vi vi phạm</label>
+              <select
+                data-testid="customer-complaint-category"
+                value={complaintCategory}
+                onChange={(e) => setComplaintCategory(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-bold"
+              >
+                {COMPLAINT_CATEGORIES.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block font-bold text-slate-700 dark:text-slate-200 mb-1">Mô tả chi tiết sự việc</label>
+              <textarea
+                rows={3}
+                required
+                data-testid="customer-complaint-desc"
+                value={complaintDesc}
+                onChange={(e) => setComplaintDesc(e.target.value)}
+                placeholder="Ghi rõ hành vi làm đau / cắt phạm / quát mắng thú cưng..."
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" size="sm" onClick={() => setComplaintModalBooking(null)}>
+                Hủy
+              </Button>
+              <Button type="submit" variant="danger" size="sm" loading={submittingComplaint} data-testid="customer-complaint-submit">
+                Gửi khiếu nại tới Admin
+              </Button>
+            </div>
+          </form>
         </Modal>
       )}
     </div>

@@ -11,6 +11,10 @@ import {
   Target,
   CheckCircle2,
   Sparkles,
+  Filter,
+  Users,
+  SearchX,
+  MapPin,
 } from 'lucide-react';
 import { formatCurrency, assignSpaBookingCodes, formatBookingCode } from '../../utils/helpers';
 import {
@@ -21,6 +25,7 @@ import {
   resolveSettlementStatus,
 } from '../../utils/commission';
 import { spaService } from '../../services/spaService';
+import AdminExecutiveBiPanel from './AdminExecutiveBiPanel';
 
 // Historical monthly platform baselines (in VND) so the 12-month report is immediately rich,
 // while the active month dynamically adds live DELIVERED shop orders & CONFIRMED spa bookings!
@@ -53,6 +58,7 @@ export const AdminPlatformAnalytics = ({
   onRefreshData,
   onNotify,
 }) => {
+  const [subTab, setSubTab] = useState('revenue'); // 'revenue' | 'funnel' | 'retention' | 'search_gap' | 'heatmap'
   const [hoveredMonth, setHoveredMonth] = useState(null);
   const [updatingSpaId, setUpdatingSpaId] = useState(null);
   const [settlingKey, setSettlingKey] = useState(null);
@@ -294,7 +300,44 @@ export const AdminPlatformAnalytics = ({
 
   return (
     <div className="space-y-6">
-      {/* 4 Executive Platform KPI Cards */}
+      {/* Executive BI & Revenue Sub-tab Navigation */}
+      <div className="bg-white dark:bg-slate-800 p-2 rounded-2xl border border-slate-100 dark:border-slate-700 shadow-xs flex flex-wrap items-center gap-1.5">
+        {[
+          { id: 'revenue', label: '1. Doanh thu & Quyết toán', icon: TrendingUp },
+          { id: 'funnel', label: '2. Phễu chuyển đổi (Funnel)', icon: Filter },
+          { id: 'retention', label: '3. Cohort Retention & CAC/LTV', icon: Users },
+          { id: 'search_gap', label: '4. Khoảng trống Tìm kiếm (Search Gap)', icon: SearchX },
+          { id: 'heatmap', label: '5. Bản đồ nhiệt Nhu cầu (Heatmap)', icon: MapPin },
+        ].map((t) => {
+          const Icon = t.icon;
+          const active = subTab === t.id;
+          return (
+            <button
+              key={t.id}
+              type="button"
+              data-testid={`admin-analytics-sub-${t.id}`}
+              onClick={() => setSubTab(t.id)}
+              className={`px-3.5 py-2 rounded-xl text-xs font-extrabold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                active
+                  ? 'bg-rose-600 text-white shadow-xs'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'
+              }`}
+            >
+              <Icon className="w-3.5 h-3.5" />
+              <span>{t.label}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {subTab !== 'revenue' ? (
+        <AdminExecutiveBiPanel
+          initialSection={subTab}
+          onNotify={onNotify}
+        />
+      ) : (
+        <>
+          {/* 4 Executive Platform KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-gradient-to-br from-slate-900 to-slate-800 text-white p-5 rounded-2xl shadow-md space-y-2">
           <div className="flex items-center justify-between">
@@ -831,6 +874,8 @@ export const AdminPlatformAnalytics = ({
           </div>
         )}
       </div>
+        </>
+      )}
     </div>
   );
 };
