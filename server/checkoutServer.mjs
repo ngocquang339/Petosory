@@ -211,6 +211,7 @@ import {
   DEFAULT_LOCALIZATION_CONFIG,
   maskApiKey,
 } from '../src/services/systemOpsService.js';
+import { SEED_USER_SHIPPING_ADDRESSES } from '../src/services/shippingAddressService.js';
 
 // Load optional .env entries into process.env without external dependencies
 try {
@@ -2102,22 +2103,25 @@ async function persistChatThreadToSupabase(t) {
 async function persistChatMessageToSupabase(m) {
   if (!supabase || sandboxMode || !m?.id) return;
   try {
-    await supabase.from('crm_chat_messages').upsert(
-      {
-        id: m.id,
-        thread_id: m.threadId,
-        shop_id: m.shopId,
-        sender_role: m.senderRole,
-        sender_name: m.senderName,
-        text_sanitized: m.textSanitized,
-        text_raw_archive: m.textRawArchive,
-        was_filtered: Boolean(m.wasFiltered),
-        blocked_types: Array.isArray(m.blockedTypes) ? m.blockedTypes : [],
-        product_card: m.productCard || null,
-        voucher_card: m.voucherCard || null,
-      },
-      { onConflict: 'id' }
-    );
+    const row = {
+      id: m.id,
+      thread_id: m.threadId,
+      shop_id: m.shopId,
+      sender_role: m.senderRole,
+      sender_name: m.senderName,
+      text_sanitized: m.textSanitized,
+      text_raw_archive: m.textRawArchive,
+      was_filtered: Boolean(m.wasFiltered),
+      blocked_types: Array.isArray(m.blockedTypes) ? m.blockedTypes : [],
+      product_card: m.productCard || null,
+      voucher_card: m.voucherCard || null,
+      image_url: m.imageUrl || null,
+    };
+    const { error } = await supabase.from('crm_chat_messages').upsert(row, { onConflict: 'id' });
+    if (error && String(error.message || '').includes('image_url')) {
+      const { image_url: _omit, ...fallbackRow } = row;
+      await supabase.from('crm_chat_messages').upsert(fallbackRow, { onConflict: 'id' });
+    }
   } catch {
     // skip
   }
@@ -4852,6 +4856,68 @@ function buildSystemOpsOverviewSnapshot() {
   };
 }
 
+async function persistUserAddressToSupabase(addr) {
+  if (!supabase || sandboxMode || !addr?.id) return;
+  try {
+    await supabase.from('user_shipping_addresses').upsert(
+      {
+        id: addr.id,
+        user_id: addr.userId,
+        label: addr.label || 'Nhà riêng',
+        recipient_name: addr.recipientName,
+        phone: addr.phone,
+        province_code: addr.provinceCode ? Number(addr.provinceCode) : null,
+        province_name: addr.provinceName || '',
+        district_code: addr.districtCode ? Number(addr.districtCode) : null,
+        district_name: addr.districtName || '',
+        ward_code: addr.wardCode ? Number(addr.wardCode) : null,
+        ward_name: addr.wardName || '',
+        street_address: addr.streetAddress || '',
+        full_address: addr.fullAddress,
+        is_default: Boolean(addr.isDefault),
+        created_at: addr.createdAt || new Date().toISOString(),
+        updated_at: addr.updatedAt || new Date().toISOString(),
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // skip if table not created yet
+  }
+}
+
+async function deleteUserAddressFromSupabase(id) {
+  if (!supabase || sandboxMode || !id) return;
+  try {
+    await supabase.from('user_shipping_addresses').delete().eq('id', id);
+  } catch {
+    // skip
+  }
+}
+
+function listSortedAddressesForUser(userId) {
+  return (state.userAddresses || [])
+    .filter((a) => String(a.userId) === String(userId))
+    .sort((a, b) => {
+      if (Boolean(b.isDefault) !== Boolean(a.isDefault)) return b.isDefault ? 1 : -1;
+      return Date.parse(b.updatedAt || b.createdAt || 0) - Date.parse(a.updatedAt || a.createdAt || 0);
+    });
+}
+
+// Real-time Server-Sent Events (SSE) hub for instant Shop CRM unread badge & live chat sync
+const crmSseClients = new Set();
+
+function broadcastCrmEvent(payload = {}) {
+  if (crmSseClients.size === 0) return;
+  const serialized = `event: crm_update\ndata: ${JSON.stringify({ ...payload, ts: Date.now() })}\n\n`;
+  for (const clientRes of crmSseClients) {
+    try {
+      clientRes.write(serialized);
+    } catch {
+      crmSseClients.delete(clientRes);
+    }
+  }
+}
+
 function buildSitemapXml(origin = 'https://petosory.vn') {
   const base = String(origin || 'https://petosory.vn').replace(/\/+$/, '');
   const today = getNowDate().toISOString().slice(0, 10);
@@ -6067,6 +6133,7 @@ async function hydrateFromSupabase() {
           blockedTypes: Array.isArray(m.blocked_types) ? m.blocked_types : [],
           productCard: m.product_card || null,
           voucherCard: m.voucher_card || null,
+          imageUrl: m.image_url || null,
           createdAt: formatIsoToVi(m.created_at) || '',
         }));
       } else {
@@ -8142,6 +8209,31 @@ async function hydrateFromSupabase() {
             : structuredClone(DEFAULT_LOCALIZATION_CONFIG.translations),
       };
     }
+
+    // Hydrate User Multi-Address Book
+    const { data: usrAddrRows, error: usrAddrErr } = await supabase
+      .from('user_shipping_addresses')
+      .select('*');
+    if (!usrAddrErr && Array.isArray(usrAddrRows)) {
+      state.userAddresses = usrAddrRows.map((r) => ({
+        id: r.id,
+        userId: r.user_id,
+        label: r.label || 'Nhà riêng',
+        recipientName: r.recipient_name,
+        phone: r.phone,
+        provinceCode: r.province_code ? Number(r.province_code) : null,
+        provinceName: r.province_name || '',
+        districtCode: r.district_code ? Number(r.district_code) : null,
+        districtName: r.district_name || '',
+        wardCode: r.ward_code ? Number(r.ward_code) : null,
+        wardName: r.ward_name || '',
+        streetAddress: r.street_address || '',
+        fullAddress: r.full_address,
+        isDefault: Boolean(r.is_default),
+        createdAt: r.created_at || new Date().toISOString(),
+        updatedAt: r.updated_at || new Date().toISOString(),
+      }));
+    }
   } catch (err) {
     console.warn('[Supabase hydrate skipped]:', err?.message || err);
   }
@@ -8369,6 +8461,7 @@ function createFreshState() {
     maintenanceMode: structuredClone(DEFAULT_MAINTENANCE_MODE),
     globalSettings: structuredClone(DEFAULT_GLOBAL_SETTINGS),
     localizationConfig: structuredClone(DEFAULT_LOCALIZATION_CONFIG),
+    userAddresses: structuredClone(SEED_USER_SHIPPING_ADDRESSES),
     bookings: new Map(),
     bookingIdempotency: new Map(),
     loginAttempts: new Map(),
@@ -15840,8 +15933,21 @@ const server = http.createServer(async (req, res) => {
       if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
       const body = await readBody(req);
       const rawText = sanitizeText(body.text || '', 1500);
-      if (!rawText && !body.productCard && !body.voucherCard) {
-        return sendJson(res, 400, { code: 'EMPTY_MESSAGE', message: 'Vui lòng nhập nội dung tin nhắn hoặc chọn thẻ sản phẩm / voucher.' });
+      const rawImageUrl = typeof body.imageUrl === 'string' ? body.imageUrl.trim() : '';
+      let validImageUrl = null;
+      if (rawImageUrl) {
+        const isSafeDataImg = /^data:image\/(jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(rawImageUrl);
+        const isSafeHttpImg = /^https?:\/\/[^\s"'<>]+$/i.test(rawImageUrl);
+        if ((!isSafeDataImg && !isSafeHttpImg) || rawImageUrl.length > 750000) {
+          return sendJson(res, 400, {
+            code: 'INVALID_IMAGE',
+            message: 'Ảnh đính kèm không hợp lệ hoặc vượt quá dung lượng cho phép.',
+          });
+        }
+        validImageUrl = rawImageUrl;
+      }
+      if (!rawText && !validImageUrl && !body.productCard && !body.voucherCard) {
+        return sendJson(res, 400, { code: 'EMPTY_MESSAGE', message: 'Vui lòng nhập nội dung tin nhắn, chọn ảnh hoặc thẻ sản phẩm / voucher.' });
       }
 
       const txRes = await withTransactionLock(async () => {
@@ -15916,18 +16022,29 @@ const server = http.createServer(async (req, res) => {
           senderName: isShopSender ? shopName : customerName,
           textSanitized:
             redacted.sanitizedText ||
-            (productCard ? `Gửi thẻ sản phẩm gợi ý: ${productCard.name}` : `Gửi mã giảm giá ${voucherCard.code}`),
-          textRawArchive: rawText || (productCard ? `[ProductCard:${productCard.id}]` : `[VoucherCard:${voucherCard.code}]`),
+            (validImageUrl
+              ? ''
+              : productCard
+              ? `Gửi thẻ sản phẩm gợi ý: ${productCard.name}`
+              : `Gửi mã giảm giá ${voucherCard.code}`),
+          textRawArchive:
+            rawText ||
+            (validImageUrl
+              ? '[ImageAttachment]'
+              : productCard
+              ? `[ProductCard:${productCard.id}]`
+              : `[VoucherCard:${voucherCard.code}]`),
           wasFiltered: redacted.wasFiltered,
           blockedTypes: redacted.blockedTypes,
           productCard,
           voucherCard,
+          imageUrl: validImageUrl,
           createdAt: nowText,
         };
         state.chatMessages.push(msg);
         await persistChatMessageToSupabase(msg);
 
-        thread.lastMessage = msg.textSanitized;
+        thread.lastMessage = msg.textSanitized || (validImageUrl ? '[Đã gửi hình ảnh]' : '');
         thread.updatedAt = nowText;
         if (redacted.wasFiltered) {
           thread.filteredViolationsCount = (Number(thread.filteredViolationsCount) || 0) + 1;
@@ -15967,6 +16084,13 @@ const server = http.createServer(async (req, res) => {
         }
 
         await persistChatThreadToSupabase(thread);
+        broadcastCrmEvent({
+          type: 'message',
+          shopId,
+          threadId: thread.id,
+          senderRole,
+          unreadByShop: thread.unreadByShop,
+        });
         return {
           status: 201,
           body: {
@@ -15977,6 +16101,62 @@ const server = http.createServer(async (req, res) => {
             blockedTypes: redacted.blockedTypes,
           },
         };
+      });
+      return sendJson(res, txRes.status, txRes.body);
+    }
+
+    // GET /api/crm/events — Real-time Server-Sent Events stream for instant Shop unread chat badge & messages
+    if (req.method === 'GET' && pathname === '/api/crm/events') {
+      res.writeHead(200, {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache, no-transform',
+        Connection: 'keep-alive',
+        'X-Accel-Buffering': 'no',
+      });
+      res.write(`event: connected\ndata: ${JSON.stringify({ ok: true, ts: Date.now() })}\n\n`);
+      crmSseClients.add(res);
+      const heartbeat = setInterval(() => {
+        try {
+          res.write(': ping\n\n');
+        } catch {
+          clearInterval(heartbeat);
+          crmSseClients.delete(res);
+        }
+      }, 25000);
+      req.on('close', () => {
+        clearInterval(heartbeat);
+        crmSseClients.delete(res);
+      });
+      return;
+    }
+
+    // POST /api/crm/chat/threads/:id/read — Shop Owner marks a specific customer thread as read (unreadByShop -> 0)
+    const chatReadMatch = pathname.match(/^\/api\/crm\/chat\/threads\/([^/]+)\/read$/);
+    if (req.method === 'POST' && chatReadMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      if (!isStaffOrAdminUser(auth.user)) {
+        return sendJson(res, 403, { code: 'FORBIDDEN_ROLE', message: 'Chỉ Chủ Shop hoặc Admin mới đánh dấu đã đọc hội thoại.' });
+      }
+      const threadId = decodeURIComponent(chatReadMatch[1]);
+      const txRes = await withTransactionLock(async () => {
+        const thread = (state.chatThreads || []).find((t) => t.id === threadId);
+        if (!thread) {
+          return { status: 404, body: { code: 'THREAD_NOT_FOUND', message: 'Không tìm thấy hội thoại.' } };
+        }
+        const previousUnread = Number(thread.unreadByShop) || 0;
+        if (previousUnread > 0) {
+          thread.unreadByShop = 0;
+          await persistChatThreadToSupabase(thread);
+          broadcastCrmEvent({
+            type: 'thread_read',
+            shopId: thread.shopId,
+            threadId: thread.id,
+            clearedCount: previousUnread,
+            unreadByShop: 0,
+          });
+        }
+        return { status: 200, body: { ok: true, thread, clearedCount: previousUnread } };
       });
       return sendJson(res, txRes.status, txRes.body);
     }
@@ -25601,6 +25781,176 @@ const server = http.createServer(async (req, res) => {
         await persistLocalizationToSupabase(state.localizationConfig);
         return buildSystemOpsOverviewSnapshot();
       });
+      return sendJson(res, 200, out);
+    }
+
+    // ================= USER MULTI-ADDRESS BOOK (SYNCED 2-WAY PROFILE <-> CHECKOUT <-> SUPABASE) =================
+
+    // GET /api/addresses — List authenticated user's saved shipping addresses (default first)
+    if (req.method === 'GET' && pathname === '/api/addresses') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      return sendJson(res, 200, { addresses: listSortedAddressesForUser(auth.user.id) });
+    }
+
+    // POST /api/addresses — Create a new saved shipping address
+    if (req.method === 'POST' && pathname === '/api/addresses') {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      const body = await readBody(req);
+      const recipientName = sanitizeText(body.recipientName || auth.user.fullName || '', 100);
+      const phone = sanitizeText(body.phone || auth.user.phone || '', 24);
+      const streetAddress = sanitizeText(body.streetAddress || '', 220);
+      const fullAddress = sanitizeText(body.fullAddress || streetAddress, 320);
+      if (recipientName.length < 2 || phone.length < 8 || fullAddress.length < 5) {
+        return sendJson(res, 400, {
+          code: 'VALIDATION_ERROR',
+          message: 'Vui lòng nhập đầy đủ tên người nhận, số điện thoại và địa chỉ giao hàng.',
+        });
+      }
+      const out = await withTransactionLock(async () => {
+        const nowIso = new Date().toISOString();
+        const existingMine = listSortedAddressesForUser(auth.user.id);
+        const shouldBeDefault = Boolean(body.isDefault) || existingMine.length === 0;
+        if (shouldBeDefault) {
+          for (const a of state.userAddresses || []) {
+            if (String(a.userId) === String(auth.user.id) && a.isDefault) {
+              a.isDefault = false;
+              a.updatedAt = nowIso;
+              await persistUserAddressToSupabase(a);
+            }
+          }
+        }
+        const rec = {
+          id: `addr-${Date.now().toString(36)}-${crypto.randomBytes(2).toString('hex')}`,
+          userId: auth.user.id,
+          label: sanitizeText(body.label || 'Nhà riêng', 40),
+          recipientName,
+          phone,
+          provinceCode: body.provinceCode ? Number(body.provinceCode) : null,
+          provinceName: sanitizeText(body.provinceName || '', 80),
+          districtCode: body.districtCode ? Number(body.districtCode) : null,
+          districtName: sanitizeText(body.districtName || '', 80),
+          wardCode: body.wardCode ? Number(body.wardCode) : null,
+          wardName: sanitizeText(body.wardName || '', 80),
+          streetAddress: streetAddress || fullAddress,
+          fullAddress,
+          isDefault: shouldBeDefault,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        };
+        state.userAddresses = [rec, ...(state.userAddresses || [])];
+        await persistUserAddressToSupabase(rec);
+        if (shouldBeDefault) {
+          const u = state.users.get(auth.user.id);
+          if (u) u.address = rec.fullAddress;
+        }
+        return { address: rec, addresses: listSortedAddressesForUser(auth.user.id) };
+      });
+      return sendJson(res, 201, out);
+    }
+
+    // PUT /api/addresses/:id — Edit an existing address (strict owner-only check!)
+    const putAddrMatch = pathname.match(/^\/api\/addresses\/([^/]+)$/);
+    if (req.method === 'PUT' && putAddrMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      const addrId = decodeURIComponent(putAddrMatch[1]);
+      const body = await readBody(req);
+      const out = await withTransactionLock(async () => {
+        const rec = (state.userAddresses || []).find((a) => a.id === addrId);
+        if (!rec) return { notFound: true };
+        if (String(rec.userId) !== String(auth.user.id)) return { forbidden: true };
+
+        const nowIso = new Date().toISOString();
+        if (body.label !== undefined) rec.label = sanitizeText(body.label || 'Nhà riêng', 40);
+        if (body.recipientName !== undefined) rec.recipientName = sanitizeText(body.recipientName, 100);
+        if (body.phone !== undefined) rec.phone = sanitizeText(body.phone, 24);
+        if (body.provinceCode !== undefined) rec.provinceCode = body.provinceCode ? Number(body.provinceCode) : null;
+        if (body.provinceName !== undefined) rec.provinceName = sanitizeText(body.provinceName, 80);
+        if (body.districtCode !== undefined) rec.districtCode = body.districtCode ? Number(body.districtCode) : null;
+        if (body.districtName !== undefined) rec.districtName = sanitizeText(body.districtName, 80);
+        if (body.wardCode !== undefined) rec.wardCode = body.wardCode ? Number(body.wardCode) : null;
+        if (body.wardName !== undefined) rec.wardName = sanitizeText(body.wardName, 80);
+        if (body.streetAddress !== undefined) rec.streetAddress = sanitizeText(body.streetAddress, 220);
+        if (body.fullAddress !== undefined) rec.fullAddress = sanitizeText(body.fullAddress, 320);
+
+        if (body.isDefault === true) {
+          for (const a of state.userAddresses || []) {
+            if (String(a.userId) === String(auth.user.id) && a.id !== rec.id && a.isDefault) {
+              a.isDefault = false;
+              a.updatedAt = nowIso;
+              await persistUserAddressToSupabase(a);
+            }
+          }
+          rec.isDefault = true;
+        }
+        rec.updatedAt = nowIso;
+        await persistUserAddressToSupabase(rec);
+        if (rec.isDefault) {
+          const u = state.users.get(auth.user.id);
+          if (u) u.address = rec.fullAddress;
+        }
+        return { address: rec, addresses: listSortedAddressesForUser(auth.user.id) };
+      });
+      if (out.notFound) return sendJson(res, 404, { code: 'NOT_FOUND', message: 'Không tìm thấy địa chỉ.' });
+      if (out.forbidden) return sendJson(res, 403, { code: 'FORBIDDEN', message: 'Bạn không có quyền sửa địa chỉ này.' });
+      return sendJson(res, 200, out);
+    }
+
+    // POST /api/addresses/:id/default — Set an address as default (strict owner-only!)
+    const defAddrMatch = pathname.match(/^\/api\/addresses\/([^/]+)\/default$/);
+    if (req.method === 'POST' && defAddrMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      const addrId = decodeURIComponent(defAddrMatch[1]);
+      const out = await withTransactionLock(async () => {
+        const rec = (state.userAddresses || []).find((a) => a.id === addrId);
+        if (!rec) return { notFound: true };
+        if (String(rec.userId) !== String(auth.user.id)) return { forbidden: true };
+        const nowIso = new Date().toISOString();
+        for (const a of state.userAddresses || []) {
+          if (String(a.userId) === String(auth.user.id)) {
+            const nextDef = a.id === rec.id;
+            if (a.isDefault !== nextDef) {
+              a.isDefault = nextDef;
+              a.updatedAt = nowIso;
+              await persistUserAddressToSupabase(a);
+            }
+          }
+        }
+        const u = state.users.get(auth.user.id);
+        if (u) u.address = rec.fullAddress;
+        return { address: rec, addresses: listSortedAddressesForUser(auth.user.id) };
+      });
+      if (out.notFound) return sendJson(res, 404, { code: 'NOT_FOUND', message: 'Không tìm thấy địa chỉ.' });
+      if (out.forbidden) return sendJson(res, 403, { code: 'FORBIDDEN', message: 'Bạn không có quyền thao tác địa chỉ này.' });
+      return sendJson(res, 200, out);
+    }
+
+    // DELETE /api/addresses/:id — Delete a saved address (strict owner-only; auto-promotes another if default)
+    const delAddrMatch = pathname.match(/^\/api\/addresses\/([^/]+)$/);
+    if (req.method === 'DELETE' && delAddrMatch) {
+      const auth = authenticateRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { code: auth.code, message: auth.message });
+      const addrId = decodeURIComponent(delAddrMatch[1]);
+      const out = await withTransactionLock(async () => {
+        const rec = (state.userAddresses || []).find((a) => a.id === addrId);
+        if (!rec) return { notFound: true };
+        if (String(rec.userId) !== String(auth.user.id)) return { forbidden: true };
+        const wasDefault = Boolean(rec.isDefault);
+        state.userAddresses = (state.userAddresses || []).filter((a) => a.id !== addrId);
+        await deleteUserAddressFromSupabase(addrId);
+        const remaining = listSortedAddressesForUser(auth.user.id);
+        if (wasDefault && remaining.length > 0) {
+          remaining[0].isDefault = true;
+          remaining[0].updatedAt = new Date().toISOString();
+          await persistUserAddressToSupabase(remaining[0]);
+        }
+        return { ok: true, addresses: listSortedAddressesForUser(auth.user.id) };
+      });
+      if (out.notFound) return sendJson(res, 404, { code: 'NOT_FOUND', message: 'Không tìm thấy địa chỉ.' });
+      if (out.forbidden) return sendJson(res, 403, { code: 'FORBIDDEN', message: 'Bạn không có quyền xóa địa chỉ này.' });
       return sendJson(res, 200, out);
     }
 

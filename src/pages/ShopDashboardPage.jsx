@@ -29,6 +29,7 @@ import ShopEcosystemPanel from '../components/shop/ShopEcosystemPanel';
 import ReturnManagementPanel from '../components/order/ReturnManagementPanel';
 import { orderService } from '../services/orderService';
 import { productService } from '../services/productService';
+import { crmService } from '../services/crmService';
 import {
   shopProfileService,
   KYC_STATUS_META,
@@ -46,6 +47,7 @@ export const ShopDashboardPage = () => {
   const [orders, setOrders] = useState([]);
   const [products, setProducts] = useState([]);
   const [shopProfile, setShopProfile] = useState(null);
+  const [crmThreads, setCrmThreads] = useState([]);
   const [activeSubAccount, setActiveSubAccount] = useState(null);
   const [switchingRole, setSwitchingRole] = useState(false);
 
@@ -64,11 +66,21 @@ export const ShopDashboardPage = () => {
     setShopProfile(profile || null);
   }, [user]);
 
+  const refreshCrmThreads = useCallback(async () => {
+    try {
+      const data = await crmService.getState();
+      setCrmThreads(Array.isArray(data?.threads) ? data.threads : []);
+    } catch {
+      // ignore transient poll errors
+    }
+  }, []);
+
   useEffect(() => {
     if (role !== ROLES.SHOP_OWNER) return;
     refreshOrders();
     refreshProducts();
     refreshShopProfile();
+    refreshCrmThreads();
 
     const unsubscribeOrders = orderService.subscribeToOrders(() => {
       refreshOrders();
@@ -78,13 +90,17 @@ export const ShopDashboardPage = () => {
     const handleShopsUpdated = () => refreshShopProfile();
     window.addEventListener('petosory:products-updated', handleProductsUpdated);
     window.addEventListener('petosory:shops-updated', handleShopsUpdated);
+    const unsubscribeCrm = crmService.subscribeToCrmEvents(() => {
+      refreshCrmThreads();
+    });
 
     return () => {
       if (unsubscribeOrders) unsubscribeOrders();
+      if (unsubscribeCrm) unsubscribeCrm();
       window.removeEventListener('petosory:products-updated', handleProductsUpdated);
       window.removeEventListener('petosory:shops-updated', handleShopsUpdated);
     };
-  }, [role, refreshOrders, refreshProducts, refreshShopProfile]);
+  }, [role, refreshOrders, refreshProducts, refreshShopProfile, refreshCrmThreads]);
 
   const handleQuickShopOwnerLogin = async () => {
     setSwitchingRole(true);
@@ -164,6 +180,10 @@ export const ShopDashboardPage = () => {
   const pendingReturnsCount = orders.filter((o) => o.returnInfo?.status === 'REQUESTED').length;
   const orderAlertCount = pendingOrdersCount + pendingReturnsCount;
   const lowStockCount = products.filter((p) => (Number(p.stock) || 0) <= 10).length;
+  const activeShopId = shopProfile?.id || 'shop-flagship';
+  const unreadChatCount = crmThreads
+    .filter((t) => t.shopId === activeShopId)
+    .reduce((sum, t) => sum + (Number(t.unreadByShop) || 0), 0);
 
   const kycMeta = KYC_STATUS_META[shopProfile?.kyc?.status] || KYC_STATUS_META.UNVERIFIED;
   const badgeMeta = SHOP_BADGE_META[shopProfile?.kyc?.badge] || SHOP_BADGE_META.NONE;
@@ -176,7 +196,7 @@ export const ShopDashboardPage = () => {
     { id: 'services', label: 'Dịch vụ & Đặt lịch', icon: Scissors, badge: 0 },
     { id: 'ecosystem', label: 'Liên kết Spa & B2B', icon: Handshake, badge: 0 },
     { id: 'marketing', label: 'Marketing & Ads', icon: Megaphone, badge: 0 },
-    { id: 'crm', label: 'CSKH & CRM', icon: MessageSquare, badge: 0 },
+    { id: 'crm', label: 'CSKH & CRM', icon: MessageSquare, badge: unreadChatCount, badgeColor: 'bg-rose-500 text-white' },
     { id: 'finance', label: 'Ví & Tài chính', icon: Wallet, badge: 0 },
     { id: 'analytics', label: 'Thống kê & Sức khỏe', icon: BarChart3, badge: 0 },
     { id: 'storefront', label: 'KYC & Hồ sơ Shop', icon: ShieldCheck, badge: shopProfile?.kyc?.status === 'REJECTED' ? 1 : 0, badgeColor: 'bg-rose-500 text-white' },

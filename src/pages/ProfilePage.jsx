@@ -31,6 +31,7 @@ import Button from '../components/common/Button';
 import Input from '../components/common/Input';
 import Modal from '../components/common/Modal';
 import UserAvatar from '../components/common/UserAvatar';
+import ShippingAddressBook from '../components/common/ShippingAddressBook';
 
 const ALLOWED_AVATAR_MIMES = new Set([
   'image/jpeg',
@@ -574,7 +575,7 @@ export const ProfilePage = () => {
                   Thông tin cá nhân
                 </h3>
                 <p className="text-xs text-slate-400">
-                  Cập nhật họ tên và địa chỉ mặc định để thanh toán nhanh hơn
+                  Cập nhật họ tên và số điện thoại liên hệ của bạn
                 </p>
               </div>
 
@@ -604,20 +605,6 @@ export const ProfilePage = () => {
                   }
                 />
 
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
-                    Địa chỉ nhận hàng mặc định:
-                  </label>
-                  <textarea
-                    rows={2}
-                    value={profileForm.address}
-                    onChange={(e) =>
-                      setProfileForm({ ...profileForm, address: e.target.value })
-                    }
-                    className="w-full text-xs p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
-                  />
-                </div>
-
                 <div className="flex items-center justify-between pt-2">
                   {profileSuccess && (
                     <span className="text-xs text-emerald-600 font-bold flex items-center gap-1">
@@ -635,6 +622,16 @@ export const ProfilePage = () => {
                   </Button>
                 </div>
               </form>
+
+              {/* Multi-Address Book synced 2-way with Checkout & Supabase */}
+              <div className="pt-6 border-t border-slate-100 dark:border-slate-700">
+                <ShippingAddressBook
+                  mode="manage"
+                  defaultRecipientName={profileForm.fullName || user?.fullName || ''}
+                  defaultPhone={profileForm.phone || user?.phone || ''}
+                  testIdPrefix="profile-addr-book"
+                />
+              </div>
             </div>
           )}
 

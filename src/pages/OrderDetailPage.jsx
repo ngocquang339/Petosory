@@ -26,6 +26,7 @@ import { useCart } from '../hooks/useCart';
 import Button from '../components/common/Button';
 import Modal from '../components/common/Modal';
 import Input from '../components/common/Input';
+import VietnamAddressPicker from '../components/common/VietnamAddressPicker';
 import FeedbackModal from '../components/product/FeedbackModal';
 import ReturnRequestModal from '../components/order/ReturnRequestModal';
 
@@ -1101,11 +1102,13 @@ export const OrderDetailPage = () => {
             value={editFormData.phone}
             onChange={(e) => setEditFormData({ ...editFormData, phone: e.target.value })}
           />
-          <Input
-            label="Địa chỉ chi tiết"
+          <VietnamAddressPicker
+            label="Địa chỉ nhận hàng mới"
             required
             value={editFormData.address}
-            onChange={(e) => setEditFormData({ ...editFormData, address: e.target.value })}
+            onChange={(addr) => setEditFormData({ ...editFormData, address: addr })}
+            testIdPrefix="order-edit-addr"
+            streetTestId="order-edit-street"
           />
           <div>
             <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   MessageSquare,
   Bot,
@@ -18,9 +18,12 @@ import {
   Save,
   Megaphone,
   PawPrint,
+  ImagePlus,
+  X,
 } from 'lucide-react';
 import {
   crmService,
+  compressChatImageFile,
   CRM_SEGMENTS,
   REVIEW_REPORT_REASONS,
 } from '../../services/crmService';
@@ -39,11 +42,14 @@ export const ShopCrmPanel = ({
   const [toast, setToast] = useState(null);
   const [busy, setBusy] = useState(false);
 
-  // 1. Live Chat state
-  const [activeThreadId, setActiveThreadId] = useState('thr-seed-1');
+  // 1. Live Chat state (null until Shop Owner explicitly opens a customer thread to read it)
+  const [activeThreadId, setActiveThreadId] = useState(null);
   const [chatInput, setChatInput] = useState('');
+  const [pendingChatImage, setPendingChatImage] = useState('');
+  const [previewLightbox, setPreviewLightbox] = useState('');
   const [attachProductId, setAttachProductId] = useState('');
   const [attachVoucherCode, setAttachVoucherCode] = useState('');
+  const chatFileInputRef = useRef(null);
 
   // 2. Auto-reply & FAQ settings
   const [settingsDraft, setSettingsDraft] = useState(null);
@@ -84,12 +90,11 @@ export const ShopCrmPanel = ({
 
   useEffect(() => {
     refreshCrm();
-    const onCrm = () => refreshCrm();
-    window.addEventListener('petosory:crm-updated', onCrm);
-    const poll = setInterval(refreshCrm, 6000);
+    const unsubscribeCrm = crmService.subscribeToCrmEvents(() => {
+      refreshCrm();
+    });
     return () => {
-      window.removeEventListener('petosory:crm-updated', onCrm);
-      clearInterval(poll);
+      if (unsubscribeCrm) unsubscribeCrm();
     };
   }, [refreshCrm]);
 
@@ -99,9 +104,31 @@ export const ShopCrmPanel = ({
     [crmState, shopId]
   );
   const activeThread = useMemo(
-    () => threads.find((t) => t.id === activeThreadId) || threads[0] || null,
+    () => (activeThreadId ? threads.find((t) => t.id === activeThreadId) || null : null),
     [threads, activeThreadId]
   );
+  const handleSelectThread = useCallback(async (thr) => {
+    if (!thr) return;
+    setActiveThreadId(thr.id);
+    if ((Number(thr.unreadByShop) || 0) > 0) {
+      // Optimistically clear this customer's unread count immediately
+      setCrmState((prev) =>
+        prev
+          ? {
+              ...prev,
+              threads: (prev.threads || []).map((t) =>
+                t.id === thr.id ? { ...t, unreadByShop: 0 } : t
+              ),
+            }
+          : prev
+      );
+      try {
+        await crmService.markThreadRead(thr.id);
+      } catch {
+        // ignore
+      }
+    }
+  }, []);
   const activeMessages = useMemo(
     () => (crmState?.messages || []).filter((m) => m.threadId === activeThread?.id),
     [crmState, activeThread]
@@ -141,10 +168,22 @@ export const ShopCrmPanel = ({
         { id: 'prod-7', name: 'Cát vệ sinh đậu nành Cature Tofu hút mùi siêu nhanh 6L', price: 135000 },
       ];
 
+  const handleSelectShopChatImage = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const compressed = await compressChatImageFile(file);
+      setPendingChatImage(compressed);
+    } catch (err) {
+      showToast(err?.message || 'Không thể tải ảnh lên', 'error');
+    }
+  };
+
   const handleSendShopMessage = async (e) => {
     e.preventDefault();
     if (!activeThread) return;
-    if (!chatInput.trim() && !attachProductId && !attachVoucherCode) return;
+    if (!chatInput.trim() && !pendingChatImage && !attachProductId && !attachVoucherCode) return;
     setBusy(true);
     try {
       const prodObj = attachProductId ? productOptions.find((p) => p.id === attachProductId) : null;
@@ -163,10 +202,12 @@ export const ShopCrmPanel = ({
         customerEmail: activeThread.customerEmail,
         customerName: activeThread.customerName,
         text: chatInput,
+        imageUrl: pendingChatImage || null,
         productCard: prodObj ? { id: prodObj.id, name: prodObj.name, price: prodObj.price, image: prodObj.image || '' } : null,
         voucherCard,
       });
       setChatInput('');
+      setPendingChatImage('');
       setAttachProductId('');
       setAttachVoucherCode('');
       await refreshCrm();
@@ -356,7 +397,8 @@ export const ShopCrmPanel = ({
                 <button
                   key={thr.id}
                   type="button"
-                  onClick={() => setActiveThreadId(thr.id)}
+                  data-testid={`shop-crm-thread-btn-${thr.id}`}
+                  onClick={() => handleSelectThread(thr)}
                   className={`w-full text-left p-3 rounded-xl border transition-all cursor-pointer space-y-1 ${
                     selected
                       ? 'bg-orange-50 dark:bg-orange-950/40 border-orange-400'
@@ -365,7 +407,17 @@ export const ShopCrmPanel = ({
                 >
                   <div className="flex items-center justify-between gap-2">
                     <strong className="text-slate-900 dark:text-white">{thr.customerName}</strong>
-                    <span className="text-[10px] text-slate-400">{thr.updatedAt}</span>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {(Number(thr.unreadByShop) || 0) > 0 && (
+                        <span
+                          data-testid={`shop-crm-thread-unread-${thr.id}`}
+                          className="px-1.5 py-0.5 rounded-full bg-rose-500 text-white text-[10px] font-black leading-none"
+                        >
+                          {thr.unreadByShop}
+                        </span>
+                      )}
+                      <span className="text-[10px] text-slate-400">{thr.updatedAt}</span>
+                    </div>
                   </div>
                   {thr.productContextName && (
                     <p className="text-[10.5px] text-orange-600 font-semibold truncate">
@@ -393,7 +445,15 @@ export const ShopCrmPanel = ({
             </div>
 
             <div className="p-4 space-y-3 max-h-96 overflow-y-auto" data-testid="shop-chat-messages-box">
-              {activeMessages.map((m) => {
+              {!activeThread ? (
+                <div className="py-14 text-center text-slate-400 space-y-1">
+                  <MessageSquare className="w-8 h-8 mx-auto opacity-40" />
+                  <p className="text-xs font-bold text-slate-500">
+                    Chọn một hội thoại khách hàng bên trái để xem tin nhắn và tư vấn
+                  </p>
+                </div>
+              ) : (
+                activeMessages.map((m) => {
                 const isShop = m.senderRole === 'SHOP_OWNER' || m.senderRole === 'AUTO_REPLY' || m.senderRole === 'BROADCAST';
                 return (
                   <div key={m.id} className={`flex flex-col ${isShop ? 'items-end' : 'items-start'}`}>
@@ -407,7 +467,23 @@ export const ShopCrmPanel = ({
                           : 'bg-slate-100 dark:bg-slate-700 text-slate-800 dark:text-slate-100 rounded-tl-sm'
                       }`}
                     >
-                      <p className="leading-relaxed whitespace-pre-wrap">{m.textSanitized}</p>
+                      {m.textSanitized && (
+                        <p className="leading-relaxed whitespace-pre-wrap">{m.textSanitized}</p>
+                      )}
+                      {m.imageUrl && (
+                        <button
+                          type="button"
+                          onClick={() => setPreviewLightbox(m.imageUrl)}
+                          className="block rounded-xl overflow-hidden border border-black/10 cursor-zoom-in"
+                        >
+                          <img
+                            src={m.imageUrl}
+                            alt="Ảnh đính kèm trong chat"
+                            data-testid={`shop-chat-msg-img-${m.id}`}
+                            className="max-h-52 w-auto max-w-full rounded-xl object-cover"
+                          />
+                        </button>
+                      )}
                       {m.wasFiltered && (
                         <p className="text-[10px] font-black bg-black/20 px-2 py-0.5 rounded inline-flex items-center gap-1">
                           <AlertTriangle className="w-3 h-3" /> Đã che nội dung nhạy cảm ({(m.blockedTypes || []).join(', ')})
@@ -436,7 +512,8 @@ export const ShopCrmPanel = ({
                     </div>
                   </div>
                 );
-              })}
+              })
+              )}
             </div>
 
             <form onSubmit={handleSendShopMessage} className="p-3.5 border-t border-slate-100 dark:border-slate-700 space-y-2.5">
@@ -465,7 +542,49 @@ export const ShopCrmPanel = ({
                   <option value="VIPPET50">VIPPET50 (-50.000₫)</option>
                 </select>
               </div>
+              {pendingChatImage && (
+                <div className="flex items-center gap-2.5 p-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700">
+                  <div className="relative">
+                    <img
+                      src={pendingChatImage}
+                      alt="Xem trước ảnh gửi"
+                      data-testid="shop-chat-img-preview"
+                      className="w-14 h-14 rounded-lg object-cover border border-orange-300"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setPendingChatImage('')}
+                      aria-label="Xóa ảnh đã chọn"
+                      className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-rose-500 text-white flex items-center justify-center shadow cursor-pointer"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </div>
+                  <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-300">
+                    Ảnh đính kèm sẵn sàng gửi cho khách hàng
+                  </span>
+                </div>
+              )}
               <div className="flex gap-2">
+                <input
+                  ref={chatFileInputRef}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp,image/gif"
+                  data-testid="shop-chat-image-input"
+                  onChange={handleSelectShopChatImage}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  data-testid="shop-chat-image-btn"
+                  disabled={!activeThread}
+                  onClick={() => chatFileInputRef.current?.click()}
+                  title="Gửi ảnh cho khách hàng"
+                  aria-label="Chọn ảnh để gửi"
+                  className="px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 hover:bg-orange-50 hover:border-orange-300 text-slate-600 dark:text-slate-300 hover:text-orange-600 transition-colors cursor-pointer disabled:opacity-40 shrink-0"
+                >
+                  <ImagePlus className="w-4 h-4" />
+                </button>
                 <input
                   type="text"
                   data-testid="shop-chat-input"
@@ -480,6 +599,18 @@ export const ShopCrmPanel = ({
               </div>
             </form>
           </div>
+          {previewLightbox && (
+            <div
+              onClick={() => setPreviewLightbox('')}
+              className="fixed inset-0 z-[9995] bg-black/85 flex items-center justify-center p-4 cursor-zoom-out"
+            >
+              <img
+                src={previewLightbox}
+                alt="Ảnh phóng to"
+                className="max-h-[90dvh] max-w-[92vw] rounded-2xl shadow-2xl object-contain"
+              />
+            </div>
+          )}
         </div>
       )}
 

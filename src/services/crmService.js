@@ -2,6 +2,52 @@ import { storage } from '../utils/storage.js';
 
 const CRM_CACHE_KEY = 'petosory_crm_chat_reviews_v1';
 
+const ALLOWED_CHAT_IMG_MIMES = new Set(['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'image/gif']);
+const MAX_CHAT_IMG_BYTES = 5 * 1024 * 1024; // 5MB raw
+
+/**
+ * Validate & resize/compress a chat image on the client so uploads are crisp and lightweight.
+ */
+export const compressChatImageFile = (file) =>
+  new Promise((resolve, reject) => {
+    if (!file) return reject(new Error('Không tìm thấy tệp ảnh.'));
+    const mime = String(file.type || '').toLowerCase();
+    if (!ALLOWED_CHAT_IMG_MIMES.has(mime)) {
+      return reject(new Error('Chỉ hỗ trợ tệp ảnh JPG, PNG, WEBP hoặc GIF.'));
+    }
+    if (file.size <= 0 || file.size > MAX_CHAT_IMG_BYTES) {
+      return reject(new Error('Dung lượng ảnh tối đa là 5MB.'));
+    }
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Không thể đọc tệp ảnh.'));
+    reader.onload = () => {
+      const dataUrl = String(reader.result || '');
+      if (mime === 'image/gif' && dataUrl.length <= 500000) {
+        return resolve(dataUrl);
+      }
+      const img = new Image();
+      img.onerror = () => resolve(dataUrl);
+      img.onload = () => {
+        const MAX_DIM = 1080;
+        let { width, height } = img;
+        if (width > MAX_DIM || height > MAX_DIM) {
+          const ratio = Math.min(MAX_DIM / width, MAX_DIM / height);
+          width = Math.max(1, Math.round(width * ratio));
+          height = Math.max(1, Math.round(height * ratio));
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return resolve(dataUrl);
+        ctx.drawImage(img, 0, 0, width, height);
+        resolve(canvas.toDataURL('image/jpeg', 0.82));
+      };
+      img.src = dataUrl;
+    };
+    reader.readAsDataURL(file);
+  });
+
 export const DEFAULT_CRM_CONFIG = {
   blockPhoneNumbers: true,
   blockBankAccounts: true,
@@ -387,6 +433,67 @@ export const crmService = {
       return data;
     }
     throw new Error('Không thể gửi tin nhắn chat.');
+  },
+
+  // Shop: mark a specific customer thread as read so unreadByShop drops immediately
+  async markThreadRead(threadId) {
+    if (!threadId) return null;
+    const data = await apiCall(`/api/crm/chat/threads/${encodeURIComponent(threadId)}/read`, {
+      method: 'POST',
+    });
+    if (data?.thread) {
+      const cached = this.getStateSync();
+      if (cached && Array.isArray(cached.threads)) {
+        const nextCached = {
+          ...cached,
+          threads: cached.threads.map((t) =>
+            t.id === threadId ? { ...t, unreadByShop: 0 } : t
+          ),
+        };
+        storage.set(CRM_CACHE_KEY, nextCached);
+      }
+      notifyCrmUpdated();
+      return data;
+    }
+    return null;
+  },
+
+  // Real-time SSE subscription for instant unread badge & live chat updates across tabs/browsers
+  subscribeToCrmEvents(listener) {
+    if (typeof window === 'undefined' || typeof listener !== 'function') {
+      return () => {};
+    }
+    const onLocal = () => listener({ type: 'local' });
+    window.addEventListener('petosory:crm-updated', onLocal);
+
+    let es = null;
+    if (typeof window.EventSource === 'function') {
+      try {
+        es = new window.EventSource('/api/crm/events');
+        es.addEventListener('crm_update', (ev) => {
+          let parsed = { type: 'sse' };
+          try {
+            parsed = JSON.parse(ev.data || '{}');
+          } catch {
+            // ignore
+          }
+          listener(parsed);
+        });
+      } catch {
+        es = null;
+      }
+    }
+
+    return () => {
+      window.removeEventListener('petosory:crm-updated', onLocal);
+      if (es) {
+        try {
+          es.close();
+        } catch {
+          // ignore
+        }
+      }
+    };
   },
 
   // Shop: update Auto-reply & FAQ settings

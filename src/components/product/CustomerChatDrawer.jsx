@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
 import {
   X,
@@ -14,8 +15,9 @@ import {
   HelpCircle,
   AlertTriangle,
   Megaphone,
+  ImagePlus,
 } from 'lucide-react';
-import { crmService } from '../../services/crmService';
+import { crmService, compressChatImageFile } from '../../services/crmService';
 import { formatCurrency } from '../../utils/helpers';
 
 export const CustomerChatDrawer = ({
@@ -28,11 +30,14 @@ export const CustomerChatDrawer = ({
 }) => {
   const [crmState, setCrmState] = useState(() => crmService.getStateSync());
   const [inputText, setInputText] = useState('');
+  const [pendingImage, setPendingImage] = useState('');
+  const [previewLightbox, setPreviewLightbox] = useState('');
   const [sending, setSending] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [activeFaq, setActiveFaq] = useState(null);
   const [copiedCode, setCopiedCode] = useState('');
   const endRef = useRef(null);
+  const fileInputRef = useRef(null);
 
   const loadState = useCallback(async () => {
     const data = await crmService.getState();
@@ -42,14 +47,11 @@ export const CustomerChatDrawer = ({
   useEffect(() => {
     if (!isOpen) return;
     loadState();
-    const onRefresh = () => loadState();
-    window.addEventListener('petosory:crm-updated', onRefresh);
-    const poll = setInterval(() => {
+    const unsubscribeCrm = crmService.subscribeToCrmEvents(() => {
       loadState();
-    }, 5000);
+    });
     return () => {
-      window.removeEventListener('petosory:crm-updated', onRefresh);
-      clearInterval(poll);
+      if (unsubscribeCrm) unsubscribeCrm();
     };
   }, [isOpen, loadState]);
 
@@ -91,10 +93,23 @@ export const CustomerChatDrawer = ({
 
   if (!isOpen) return null;
 
+  const handleSelectImage = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setErrorMsg('');
+    try {
+      const compressed = await compressChatImageFile(file);
+      setPendingImage(compressed);
+    } catch (err) {
+      setErrorMsg(err?.message || 'Không thể tải ảnh lên.');
+    }
+  };
+
   const handleSend = async (e) => {
     e.preventDefault();
     const trimmed = inputText.trim();
-    if (!trimmed || sending) return;
+    if ((!trimmed && !pendingImage) || sending) return;
     setSending(true);
     setErrorMsg('');
     try {
@@ -105,8 +120,10 @@ export const CustomerChatDrawer = ({
         productContextId: product?.id || null,
         productContextName: product?.name || null,
         text: trimmed,
+        imageUrl: pendingImage || null,
       });
       setInputText('');
+      setPendingImage('');
       await loadState();
     } catch (err) {
       setErrorMsg(err?.message || 'Không thể gửi tin nhắn lúc này.');
@@ -123,15 +140,15 @@ export const CustomerChatDrawer = ({
     setTimeout(() => setCopiedCode(''), 2000);
   };
 
-  return (
+  const drawerContent = (
     <div
-      className="fixed inset-0 z-[100] bg-slate-950/50 backdrop-blur-[2px] flex items-end sm:items-center justify-end sm:p-4 pt-16 sm:pt-20"
+      className="fixed inset-0 z-[9990] bg-slate-950/50 backdrop-blur-[2px] flex items-end sm:items-center justify-end p-2 sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label={`Chat trực tiếp với ${shopName}`}
       data-testid="customer-chat-drawer"
     >
-      <div className="w-full sm:max-w-lg h-[82vh] sm:h-[620px] bg-white dark:bg-slate-900 rounded-t-3xl sm:rounded-3xl border border-slate-200 dark:border-slate-700 shadow-2xl flex flex-col overflow-hidden">
+      <div className="w-full sm:max-w-lg h-[min(88dvh,640px)] max-h-[calc(100dvh-1.5rem)] sm:max-h-[calc(100dvh-2rem)] bg-white dark:bg-slate-900 rounded-t-3xl sm:rounded-3xl border border-slate-200 dark:border-slate-700 shadow-2xl flex flex-col overflow-hidden">
         {/* Header */}
         <div className="px-4 py-3.5 bg-gradient-to-r from-orange-500 to-amber-500 text-white flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -288,9 +305,11 @@ export const CustomerChatDrawer = ({
                         : 'bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-bl-sm'
                     }`}
                   >
-                    <p className="whitespace-pre-wrap break-words leading-relaxed">
-                      {m.textSanitized}
-                    </p>
+                    {m.textSanitized && (
+                      <p className="whitespace-pre-wrap break-words leading-relaxed">
+                        {m.textSanitized}
+                      </p>
+                    )}
 
                     {m.wasFiltered && (
                       <div
@@ -336,6 +355,22 @@ export const CustomerChatDrawer = ({
                           </div>
                         </div>
                       </Link>
+                    )}
+
+                    {/* Attached Image */}
+                    {m.imageUrl && (
+                      <button
+                        type="button"
+                        onClick={() => setPreviewLightbox(m.imageUrl)}
+                        className="block rounded-xl overflow-hidden border border-black/10 cursor-zoom-in"
+                      >
+                        <img
+                          src={m.imageUrl}
+                          alt="Ảnh đính kèm trong chat"
+                          data-testid={`customer-chat-msg-img-${m.id}`}
+                          className="max-h-52 w-auto max-w-full rounded-xl object-cover"
+                        />
+                      </button>
                     )}
 
                     {/* Attached Voucher Card */}
@@ -388,11 +423,54 @@ export const CustomerChatDrawer = ({
           </div>
         )}
 
+        {/* Pending Image Preview */}
+        {pendingImage && (
+          <div className="px-3.5 py-2 bg-slate-50 dark:bg-slate-800/80 border-t border-slate-200 dark:border-slate-700 flex items-center gap-2.5 shrink-0">
+            <div className="relative">
+              <img
+                src={pendingImage}
+                alt="Xem trước ảnh gửi"
+                data-testid="customer-chat-img-preview"
+                className="w-14 h-14 rounded-xl object-cover border border-orange-300"
+              />
+              <button
+                type="button"
+                onClick={() => setPendingImage('')}
+                aria-label="Xóa ảnh đã chọn"
+                className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-rose-500 text-white flex items-center justify-center shadow cursor-pointer"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            </div>
+            <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-300">
+              Ảnh đã sẵn sàng gửi (bạn có thể thêm ghi chú hoặc bấm Gửi ngay)
+            </span>
+          </div>
+        )}
+
         {/* Composer */}
         <form
           onSubmit={handleSend}
           className="p-3 bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-700 flex items-center gap-2 shrink-0"
         >
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/jpeg,image/png,image/webp,image/gif"
+            data-testid="customer-chat-image-input"
+            onChange={handleSelectImage}
+            className="hidden"
+          />
+          <button
+            type="button"
+            data-testid="customer-chat-image-btn"
+            onClick={() => fileInputRef.current?.click()}
+            title="Gửi ảnh"
+            aria-label="Chọn ảnh để gửi"
+            className="p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-orange-50 hover:border-orange-300 text-slate-600 dark:text-slate-300 hover:text-orange-600 transition-colors cursor-pointer shrink-0"
+          >
+            <ImagePlus className="w-4 h-4" />
+          </button>
           <input
             type="text"
             data-testid="customer-chat-input"
@@ -404,7 +482,7 @@ export const CustomerChatDrawer = ({
           <button
             type="submit"
             data-testid="customer-chat-send-btn"
-            disabled={sending || !inputText.trim()}
+            disabled={sending || (!inputText.trim() && !pendingImage)}
             className="px-4 py-2.5 rounded-xl bg-orange-500 hover:bg-orange-600 text-white text-xs font-extrabold inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50 shrink-0"
           >
             <Send className="w-4 h-4" />
@@ -412,8 +490,27 @@ export const CustomerChatDrawer = ({
           </button>
         </form>
       </div>
+
+      {/* Fullscreen Image Lightbox */}
+      {previewLightbox && (
+        <div
+          onClick={() => setPreviewLightbox('')}
+          className="fixed inset-0 z-[9995] bg-black/85 flex items-center justify-center p-4 cursor-zoom-out"
+        >
+          <img
+            src={previewLightbox}
+            alt="Ảnh phóng to"
+            className="max-h-[90dvh] max-w-[92vw] rounded-2xl shadow-2xl object-contain"
+          />
+        </div>
+      )}
     </div>
   );
+
+  if (typeof document !== 'undefined') {
+    return createPortal(drawerContent, document.body);
+  }
+  return drawerContent;
 };
 
 export default CustomerChatDrawer;

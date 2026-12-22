@@ -37,6 +37,7 @@ import { validateCheckoutForm } from '../utils/validators';
 import Button from '../components/common/Button';
 import Input from '../components/common/Input';
 import Modal from '../components/common/Modal';
+import ShippingAddressBook from '../components/common/ShippingAddressBook';
 import VietQrPaymentBox from '../components/checkout/VietQrPaymentBox';
 
 const COMPLETED_CHECKOUT_KEY = 'petosory_last_completed_checkout';
@@ -113,14 +114,16 @@ export const CheckoutPage = () => {
   const [formData, setFormData] = useState({
     fullName: user?.fullName || '',
     phone: user?.phone || '',
-    address: user?.address || '',
+    address: '',
     note: 'Giao giờ hành chính, gọi trước khi giao',
   });
 
   // TC16: Dynamic shipping region
   const [shippingRegion, setShippingRegion] = useState('hanoi_inner');
+  const [selectedSavedAddressId, setSelectedSavedAddressId] = useState(null);
   // Click & Collect / Boarding Supply delivery mode
   const [deliveryMode, setDeliveryMode] = useState('HOME'); // 'HOME' | 'SPA_COLLECT'
+
   const [spaBranches, setSpaBranches] = useState(DEFAULT_SPA_BRANCHES);
   const [ccSpaId, setCcSpaId] = useState(DEFAULT_SPA_BRANCHES[0].id);
   const [ccPurpose, setCcPurpose] = useState('COLLECT_AT_SPA');
@@ -130,6 +133,23 @@ export const CheckoutPage = () => {
 
   const [paymentMethod, setPaymentMethod] = useState('COD');
   const [errors, setErrors] = useState({});
+
+  const handleSelectSavedAddress = React.useCallback((addr, detectedRegion) => {
+    if (!addr) {
+      setSelectedSavedAddressId(null);
+      setFormData((prev) => ({ ...prev, address: '' }));
+      return;
+    }
+    setSelectedSavedAddressId(addr.id);
+    setFormData((prev) => ({
+      ...prev,
+      fullName: addr.recipientName || prev.fullName,
+      phone: addr.phone || prev.phone,
+      address: addr.fullAddress || prev.address,
+    }));
+    if (detectedRegion) setShippingRegion(detectedRegion);
+    setErrors((prev) => ({ ...prev, fullName: null, phone: null, address: null }));
+  }, []);
   const [submitting, setSubmitting] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
   const [authError, setAuthError] = useState('');
@@ -946,11 +966,40 @@ export const CheckoutPage = () => {
                 placeholder="VD: 0912 345 678"
               />
 
-              {/* TC16: Region selector recalculating shipping fee live */}
+              {deliveryMode === 'SPA_COLLECT' ? (
+                <Input
+                  label="Địa chỉ cơ sở Spa nhận hộ (Click & Collect)"
+                  required
+                  maxLength={300}
+                  data-testid="checkout-address"
+                  value={formData.address}
+                  onChange={(e) => handleChange('address', e.target.value)}
+                  error={errors.address}
+                  placeholder="Địa chỉ chi nhánh Spa nhận hàng..."
+                />
+              ) : (
+                <div className="space-y-2">
+                  <div className="p-4 rounded-2xl bg-slate-50/80 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700">
+                    <ShippingAddressBook
+                      mode="checkout"
+                      defaultRecipientName={formData.fullName || user?.fullName || ''}
+                      defaultPhone={formData.phone || user?.phone || ''}
+                      selectedAddressId={selectedSavedAddressId}
+                      onSelectAddress={handleSelectSavedAddress}
+                      testIdPrefix="checkout-addr-book"
+                    />
+                  </div>
+                  {errors.address && (
+                    <p className="text-xs font-semibold text-rose-600">{errors.address}</p>
+                  )}
+                </div>
+              )}
+
+              {/* TC16: Region selector recalculating shipping fee live (auto-synced from Province/District) */}
               <div>
                 <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5 flex items-center gap-1.5">
                   <MapPin className="w-3.5 h-3.5 text-orange-500" />
-                  <span>Khu vực giao hàng (tính phí vận chuyển):</span>
+                  <span>Khu vực tính phí vận chuyển (tự động nhận diện theo Tỉnh/Huyện):</span>
                 </label>
                 <select
                   data-testid="shipping-region-select"
@@ -966,17 +1015,6 @@ export const CheckoutPage = () => {
                   ))}
                 </select>
               </div>
-
-              <Input
-                label="Địa chỉ giao hàng chi tiết"
-                required
-                maxLength={300}
-                data-testid="checkout-address"
-                value={formData.address}
-                onChange={(e) => handleChange('address', e.target.value)}
-                error={errors.address}
-                placeholder="Số nhà, tên ngõ/đường, phường/xã, quận/huyện, tỉnh thành..."
-              />
 
               <div>
                 <div className="flex items-center justify-between mb-1.5">
