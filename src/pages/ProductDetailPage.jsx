@@ -631,7 +631,7 @@ export const ProductDetailPage = () => {
           <div className="grid grid-cols-1 min-[360px]:grid-cols-3 gap-2.5 sm:gap-3 p-3.5 sm:p-4 bg-slate-50 dark:bg-slate-800/50 rounded-2xl border border-slate-100 dark:border-slate-700 text-center text-[11px] text-slate-600 dark:text-slate-400">
             <div className="flex flex-col items-center gap-1">
               <Truck className="w-4 h-4 text-orange-500" />
-              <span>Giao hàng 2H</span>
+              <span>Giao hàng tận nơi</span>
             </div>
             <div className="flex flex-col items-center gap-1">
               <ShieldCheck className="w-4 h-4 text-sky-500" />
@@ -652,8 +652,37 @@ export const ProductDetailPage = () => {
             Mô tả chi tiết sản phẩm
           </h3>
         </div>
-        <div className="bg-white dark:bg-slate-800 p-6 rounded-2xl border border-slate-100 dark:border-slate-700 space-y-4 text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-          <p>{product.description}</p>
+        <div
+          data-testid="product-detail-description-box"
+          className="bg-white dark:bg-slate-800 p-6 rounded-2xl border border-slate-100 dark:border-slate-700 space-y-4 text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed"
+        >
+          {product.description ? (
+            <p className="whitespace-pre-line">{product.description}</p>
+          ) : (
+            <p className="text-slate-400 italic">
+              Chủ shop chưa cập nhật mô tả chi tiết cho sản phẩm này.
+            </p>
+          )}
+          {product.ingredients && product.ingredients !== product.description && (
+            <div className="pt-3 border-t border-slate-100 dark:border-slate-700">
+              <h4 className="text-xs font-extrabold text-slate-800 dark:text-white uppercase tracking-wider mb-1">
+                Thành phần / Chất liệu chính
+              </h4>
+              <p className="whitespace-pre-line">{product.ingredients}</p>
+            </div>
+          )}
+          {Array.isArray(product.features) && product.features.length > 0 && (
+            <div className="pt-3 border-t border-slate-100 dark:border-slate-700">
+              <h4 className="text-xs font-extrabold text-slate-800 dark:text-white uppercase tracking-wider mb-1.5">
+                Ưu điểm nổi bật
+              </h4>
+              <ul className="list-disc pl-5 space-y-1">
+                {product.features.map((f, idx) => (
+                  <li key={idx}>{f}</li>
+                ))}
+              </ul>
+            </div>
+          )}
         </div>
 
         {/* Customer Reviews Section & Submit Feedback */}

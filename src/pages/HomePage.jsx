@@ -94,15 +94,15 @@ const HOW_IT_WORKS_STEPS = [
   },
   {
     step: '02',
-    title: 'Đặt lịch hẹn Real-time 30 giây',
-    desc: 'Chọn dịch vụ, khung giờ phù hợp cho bé. Lịch được gửi tức thì tới chủ tiệm và cập nhật trạng thái xác nhận trực tiếp.',
+    title: 'Đặt lịch hẹn trực tuyến dễ dàng',
+    desc: 'Chọn dịch vụ, khung giờ phù hợp cho bé. Lịch hẹn được chuyển trực tiếp tới chủ tiệm để xác nhận và theo dõi thuận tiện.',
     icon: CalendarCheck,
     accent: 'text-sky-600 dark:text-sky-400 bg-sky-500/10 border-sky-500/20',
   },
   {
     step: '03',
-    title: 'Chăm sóc 5 sao & Giao hàng 2H',
-    desc: 'Đưa Boss đi làm đẹp đúng giờ không phải chờ đợi, kết hợp đặt mua hạt & pate giao hỏa tốc ngay trong ngày.',
+    title: 'Chăm sóc 5 sao & Giao hàng tận nơi',
+    desc: 'Đưa Boss đi làm đẹp đúng giờ không phải chờ đợi, kết hợp đặt mua hạt & pate giao hàng tận nơi tiện lợi.',
     icon: Award,
     accent: 'text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 border-emerald-500/20',
   },
@@ -526,7 +526,7 @@ export const HomePage = () => {
                   Sản phẩm dinh dưỡng & phụ kiện nổi bật
                 </h2>
                 <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
-                  Cam kết 100% hàng chính hãng, đổi trả linh hoạt trong 7 ngày và giao nhanh nội thành 2H.
+                  Cam kết 100% hàng chính hãng, đổi trả linh hoạt trong 7 ngày và giao hàng tận nơi toàn quốc.
                 </p>
               </div>
 
@@ -902,7 +902,7 @@ export const HomePage = () => {
 
               <p className="text-sm sm:text-base text-slate-600 dark:text-slate-300 leading-relaxed max-w-xl">
                 Định vị & đặt lịch hẹn tại hàng chục Pet Spa uy tín quanh bạn theo thời gian thực trên{' '}
-                <strong className="text-slate-900 dark:text-white font-semibold">Pet Map</strong>, kết hợp siêu thị hạt, pate và phụ kiện chính hãng giao hỏa tốc 2H.
+                <strong className="text-slate-900 dark:text-white font-semibold">Pet Map</strong>, kết hợp siêu thị hạt, pate và phụ kiện chính hãng giao hàng tận nơi.
               </p>
 
               {/* Primary Action Buttons */}
@@ -940,7 +940,7 @@ export const HomePage = () => {
                 </div>
                 <div>
                   <div className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white">2H</div>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Giao hàng hỏa tốc nội thành</p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Giao hàng tận nơi toàn quốc</p>
                 </div>
                 <div>
                   <div className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white">100%</div>

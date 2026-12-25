@@ -114,6 +114,7 @@ export const petStatusService = {
         mood: newEntry.mood,
         severity,
         tags: Array.isArray(newEntry.tags) ? newEntry.tags : [],
+        dailyAnswers: newEntry.dailyAnswers || null,
         note: newEntry.note || '',
         energyLevel: newEntry.energyLevel ?? 3,
         appetiteLevel: newEntry.appetiteLevel ?? 3,

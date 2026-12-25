@@ -148,7 +148,7 @@ export const Header = () => {
           <span data-testid="header-perk-text">
             {isManager
               ? 'Hệ thống quản lý & vận hành đối tác Petosory'
-              : siteContact?.headerPerkText || 'Giao nhanh 2H • Miễn phí vận chuyển từ 500k'}
+              : siteContact?.headerPerkText || 'Giao hàng tận nơi • Miễn phí vận chuyển từ 500k'}
           </span>
         </div>
       </div>

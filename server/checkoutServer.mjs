@@ -212,6 +212,7 @@ import {
   maskApiKey,
 } from '../src/services/systemOpsService.js';
 import { SEED_USER_SHIPPING_ADDRESSES } from '../src/services/shippingAddressService.js';
+import { EXPANDED_PET_PRODUCTS } from '../src/data/expandedPetProducts.js';
 
 // Load optional .env entries into process.env without external dependencies
 try {
@@ -562,6 +563,7 @@ const SEED_PRODUCTS = [
     pendingChanges: null,
     reapprovalReason: null,
   },
+  ...EXPANDED_PET_PRODUCTS,
 ];
 
 const SEED_VOUCHERS = [
@@ -1098,7 +1100,9 @@ const mapDbRowToProduct = (row) => ({
     'https://images.unsplash.com/photo-1589924691995-400dc9ecc119?w=600&auto=format&fit=crop&q=80',
   brand: row.brand || 'Petosory',
   shopName: row.shop_name || 'Petosory Flagship Store',
-  ingredients: row.ingredients ?? undefined,
+  description: typeof row.description === 'string' && row.description.trim() ? row.description : undefined,
+  features: Array.isArray(row.features) && row.features.length > 0 ? row.features : undefined,
+  ingredients: typeof row.ingredients === 'string' && row.ingredients.trim() ? row.ingredients : undefined,
   variants: Array.isArray(row.variants) && row.variants.length > 0 ? row.variants : undefined,
   petAttributes:
     row.pet_attributes && typeof row.pet_attributes === 'object' && Object.keys(row.pet_attributes).length > 0
@@ -1131,6 +1135,8 @@ const mapProductToDbRow = (p) => ({
   rating: Number(p.rating) || 5.0,
   review_count: Number(p.reviewCount) || 0,
   image_url: p.image || '',
+  description: p.description || '',
+  features: Array.isArray(p.features) ? p.features : [],
   ingredients: p.ingredients || '',
   variants: Array.isArray(p.variants) ? p.variants : [],
   pet_attributes: p.petAttributes || {},
@@ -25952,6 +25958,151 @@ const server = http.createServer(async (req, res) => {
       if (out.notFound) return sendJson(res, 404, { code: 'NOT_FOUND', message: 'Không tìm thấy địa chỉ.' });
       if (out.forbidden) return sendJson(res, 403, { code: 'FORBIDDEN', message: 'Bạn không có quyền xóa địa chỉ này.' });
       return sendJson(res, 200, out);
+    }
+
+    // POST /api/pet-avatar/generate — Text-to-Image Gemini AI Virtual Pet Generator based on Pet Profile (species, breed, age, weight, gender, appearance)
+    if (req.method === 'POST' && pathname === '/api/pet-avatar/generate') {
+      const body = await readBody(req);
+      const style = ['chibi', 'pixar', 'anime', 'watercolor'].includes(body.style) ? body.style : 'chibi';
+      const petName = sanitizeText(body.petName || 'Bé cưng', 60);
+      const petType = String(body.petType || 'dog').toLowerCase().includes('cat') ? 'cat' : 'dog';
+      const breed = sanitizeText(body.breed || '', 80);
+      const age = sanitizeText(body.age || '', 40);
+      const weight = sanitizeText(body.weight || '', 30);
+      const gender = sanitizeText(body.gender || '', 20);
+      const appearancePrompt = sanitizeText(body.appearancePrompt || '', 240);
+
+      // Read GEMINI_API_KEY from env (also hot-read .env so user doesn't even need to restart server after pasting key!)
+      let geminiKey = String(process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY || '').trim();
+      if (!geminiKey) {
+        try {
+          const envPath = path.resolve(process.cwd(), '.env');
+          if (fs.existsSync(envPath)) {
+            const lines = fs.readFileSync(envPath, 'utf8').split(/\r?\n/);
+            for (const line of lines) {
+              const mKey = line.match(/^\s*(?:GEMINI_API_KEY|VITE_GEMINI_API_KEY)\s*=\s*(.+)\s*$/);
+              if (mKey && mKey[1]) {
+                geminiKey = mKey[1].trim().replace(/^["']|["']$/g, '');
+                if (geminiKey) break;
+              }
+            }
+          }
+        } catch {
+          // ignore
+        }
+      }
+
+      if (!geminiKey) {
+        return sendJson(res, 200, {
+          ok: true,
+          engine: 'local-fallback',
+          missingGeminiKey: true,
+          message: 'Chưa cấu hình GEMINI_API_KEY trong .env nên hệ thống đang dùng bản vẽ minh họa nội bộ theo giống & mô tả.',
+        });
+      }
+
+      const stylePrompts = {
+        chibi: 'adorable 2D chibi vector mascot illustration, oversized cute round head, thick clean outlines, sparkling kawaii eyes, rosy cheeks, soft pastel sticker background',
+        pixar: 'adorable 3D Pixar animated movie pet character portrait, fluffy volumetric fur, soft warm cinematic studio lighting, big glossy expressive eyes, dreamy bokeh background, no harsh black outlines',
+        anime: 'charming pastel anime pet character portrait, crisp cel-shading, jewel-like starry anime eyes, soft glowing lavender-pink sky with sakura petals',
+        watercolor: 'delicate hand-painted pastel watercolor storybook illustration of a cute pet, gentle brush washes on cream watercolor paper, warm artistic charm',
+      };
+
+      const speciesEn = petType === 'cat' ? 'cat' : 'dog';
+      const profileBits = [
+        breed ? `breed: ${breed}` : `cute ${speciesEn}`,
+        age ? `age: ${age}` : '',
+        weight ? `weight: ${weight}` : '',
+        gender ? `gender: ${gender}` : '',
+      ]
+        .filter(Boolean)
+        .join(', ');
+
+      const prompt = [
+        `Create a single adorable centered virtual pet character portrait of a ${speciesEn} (${profileBits}) named "${petName}".`,
+        appearancePrompt ? `Specific appearance details from owner: ${appearancePrompt}.` : 'Healthy glossy coat, joyful friendly expression, cute pet collar.',
+        `Art style: ${stylePrompts[style]}.`,
+        'Square 1:1 composition, centered subject facing forward, high quality, NO text, NO letters, NO watermark.',
+      ].join(' ');
+
+      const geminiImageModels = ['gemini-2.5-flash-image', 'gemini-2.0-flash-exp-image-generation'];
+      let lastGeminiError = '';
+
+      for (const modelName of geminiImageModels) {
+        try {
+          const geminiRes = await fetch(
+            `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(geminiKey)}`,
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                contents: [{ parts: [{ text: prompt }] }],
+                generationConfig: { responseModalities: ['IMAGE', 'TEXT'] },
+              }),
+            }
+          );
+          const geminiJson = await geminiRes.json().catch(() => null);
+          const parts = geminiJson?.candidates?.[0]?.content?.parts || [];
+          const imgPart = parts.find((p) => p?.inlineData?.data || p?.inline_data?.data);
+          const inlineObj = imgPart?.inlineData || imgPart?.inline_data;
+          if (geminiRes.ok && inlineObj?.data) {
+            const outMime = inlineObj.mimeType || inlineObj.mime_type || 'image/png';
+            return sendJson(res, 200, {
+              ok: true,
+              engine: 'gemini-ai',
+              model: modelName,
+              promptUsed: prompt,
+              aiAvatarUrl: `data:${outMime};base64,${inlineObj.data}`,
+              summary: `Google Gemini AI (${modelName}) đã tạo thú cưng ảo cho bé ${petName}!`,
+            });
+          }
+          if (geminiJson?.error?.message) {
+            lastGeminiError = `${modelName}: ${geminiJson.error.message}`;
+          }
+        } catch (err) {
+          lastGeminiError = `${modelName}: ${err?.message || 'network error'}`;
+        }
+      }
+
+      // Secondary fallback: Google Imagen 3 via same GEMINI_API_KEY
+      try {
+        const imagenRes = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/imagen-3.0-generate-002:predict?key=${encodeURIComponent(geminiKey)}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              instances: [{ prompt }],
+              parameters: { sampleCount: 1, aspectRatio: '1:1' },
+            }),
+          }
+        );
+        const imagenJson = await imagenRes.json().catch(() => null);
+        const pred = imagenJson?.predictions?.[0];
+        if (imagenRes.ok && pred?.bytesBase64Encoded) {
+          const outMime = pred.mimeType || 'image/png';
+          return sendJson(res, 200, {
+            ok: true,
+            engine: 'gemini-ai',
+            model: 'imagen-3.0-generate-002',
+            promptUsed: prompt,
+            aiAvatarUrl: `data:${outMime};base64,${pred.bytesBase64Encoded}`,
+            summary: `Google Gemini / Imagen AI đã tạo thú cưng ảo cho bé ${petName}!`,
+          });
+        }
+        if (imagenJson?.error?.message) {
+          lastGeminiError = `imagen-3.0: ${imagenJson.error.message}`;
+        }
+      } catch (err) {
+        lastGeminiError = err?.message || lastGeminiError;
+      }
+
+      return sendJson(res, 200, {
+        ok: true,
+        engine: 'local-fallback',
+        missingGeminiKey: false,
+        geminiError: lastGeminiError || 'Model Gemini không trả về ảnh (kiểm tra quyền tạo ảnh hoặc hạn mức API key).',
+      });
     }
 
     return sendJson(res, 404, { code: 'NOT_FOUND', message: `Không tìm thấy endpoint ${pathname}` });

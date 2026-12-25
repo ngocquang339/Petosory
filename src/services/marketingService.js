@@ -269,34 +269,6 @@ export const SEED_COMMUNITY_CONTENTS = [
     reviewedAt: '14/12/2026 10:00',
     createdAt: '14/12/2026 08:30',
   },
-  {
-    id: 'comm-seed-2',
-    shopId: 'shop-flagship',
-    shopName: 'Petosory Flagship Store',
-    contentType: 'LIVESTREAM',
-    title: 'LIVE 20:00 Tối Nay: Săn Deal Cát Đậu Nành & Test Khả Năng Hút Mùi Thực Tế!',
-    body: 'Livestream trực tiếp tại kho Đống Đa — review độ vón, độ bụi của cát đậu nành Cature Tofu & tặng Voucher FOLLOWFLAG30 cho khách xem live.',
-    coverImage:
-      'https://images.unsplash.com/photo-1514888286974-6c03e2ca1dba?w=800&auto=format&fit=crop&q=80',
-    streamSchedule: '20:00 - 21:30 hôm nay',
-    viewerCount: 186,
-    taggedProducts: [
-      {
-        id: 'prod-7',
-        name: 'Cát vệ sinh đậu nành Cature Tofu hút mùi siêu nhanh 6L',
-        price: 135000,
-        image:
-          'https://images.unsplash.com/photo-1514888286974-6c03e2ca1dba?w=600&auto=format&fit=crop&q=80',
-      },
-    ],
-    medicalRiskFlagged: false,
-    medicalRiskReasons: [],
-    status: 'LIVE',
-    adminNote: 'Shop đã được cấp quyền Livestream & kiểm duyệt kịch bản hợp lệ.',
-    reviewedBy: 'Quản trị viên Petosory',
-    reviewedAt: '15/12/2026 18:00',
-    createdAt: '15/12/2026 17:30',
-  },
 ];
 
 // ===================== FRONTEND API CLIENT =====================

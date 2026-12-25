@@ -35,10 +35,11 @@ export const BlogPage = () => {
     return () => window.removeEventListener('petosory:cms-updated', onCmsUpdated);
   }, []);
 
+  // Only show genuine active livestreams (hide seed/demo livestream when nobody is live)
   const liveStreams = useMemo(
     () =>
       (marketingState?.communityContents || []).filter(
-        (c) => c.contentType === 'LIVESTREAM' && (c.status === 'LIVE' || c.status === 'APPROVED')
+        (c) => c.contentType === 'LIVESTREAM' && c.status === 'LIVE' && c.id !== 'comm-seed-2'
       ),
     [marketingState]
   );

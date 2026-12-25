@@ -183,6 +183,13 @@ export const AuthProvider = ({ children }) => {
     return createdPet;
   };
 
+  const updatePet = async (petId, patch) => {
+    const updatedPet = await userService.updatePet(petId, patch);
+    const updated = await userService.getProfile();
+    setUser({ ...updated });
+    return updatedPet;
+  };
+
   const deletePet = async (petId) => {
     await userService.deletePet(petId);
     const updated = await userService.getProfile();
@@ -206,6 +213,7 @@ export const AuthProvider = ({ children }) => {
         logout,
         updateUserProfile,
         addPet,
+        updatePet,
         deletePet,
       }}
     >

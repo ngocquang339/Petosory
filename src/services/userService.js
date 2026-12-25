@@ -91,6 +91,21 @@ export const userService = {
     return newPet;
   },
 
+  async updatePet(petId, patch = {}) {
+    await delay(150);
+    const user = getCurrentUserFromStorage();
+    const pets = Array.isArray(user.pets) ? user.pets : [];
+    let updatedPet = null;
+    const updatedPets = pets.map((p) => {
+      if (p.id !== petId) return p;
+      updatedPet = { ...p, ...patch };
+      return updatedPet;
+    });
+    const updated = { ...user, pets: updatedPets };
+    authService.setCurrentUser(updated);
+    return updatedPet;
+  },
+
   async deletePet(petId) {
     await delay(200);
     const user = getCurrentUserFromStorage();

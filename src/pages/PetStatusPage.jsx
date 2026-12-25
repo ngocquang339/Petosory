@@ -23,10 +23,12 @@ import {
   Building2,
   BellRing,
   X,
+  MessageSquareHeart,
 } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
 import { ROLES } from '../utils/constants';
 import AnimatedPetCharacter from '../components/pet/AnimatedPetCharacter';
+import PetAvatarStudioModal from '../components/pet/PetAvatarStudioModal';
 import { petStatusService } from '../services/petStatusService';
 import { spaService } from '../services/spaService';
 import { MAX_PETS } from '../services/userService';
@@ -148,6 +150,40 @@ const QUICK_TAG_GROUPS = [
   },
 ];
 
+const OPEN_DAILY_QUESTIONS = [
+  {
+    key: 'feeling',
+    label: 'Cảm xúc & hành vi hôm nay của bé thế nào?',
+    placeholder: 'VD: Hôm nay bé quấn chủ hơn mọi ngày, hay chạy ra cửa đón và thích được gãi cổ...',
+    icon: Heart,
+  },
+  {
+    key: 'meals',
+    label: 'Hôm nay bé đã ăn uống những gì? (Bữa sáng/trưa/tối, lượng nước)',
+    placeholder: 'VD: Sáng ăn 60g hạt Royal Canin + nửa gói pate cá hồi, uống đủ nước, tối ăn thêm ức gà luộc...',
+    icon: Utensils,
+  },
+  {
+    key: 'activity',
+    label: 'Hoạt động vui chơi, vận động & đi dạo hôm nay ra sao?',
+    placeholder: 'VD: Chiều đi dạo công viên 30 phút, chạy đuổi bóng rất sung, chơi tương tác tốt...',
+    icon: Activity,
+  },
+  {
+    key: 'healthDetail',
+    label: 'Giấc ngủ, vệ sinh hoặc dấu hiệu bất thường cần lưu ý?',
+    placeholder: 'VD: Đi vệ sinh khuôn đẹp, ngủ sâu giấc; hoặc ghi chú nếu bé hắt hơi, gãi tai, bỏ bữa...',
+    icon: Stethoscope,
+  },
+];
+
+const EMPTY_DAILY_ANSWERS = {
+  feeling: '',
+  meals: '',
+  activity: '',
+  healthDetail: '',
+};
+
 const QUICK_NOTE_TEMPLATES = [
   'Hôm nay bé ăn hết bữa, chạy nhảy rất vui vẻ!',
   'Bé hơi ủ rũ từ sáng và ăn ít, cần theo dõi thêm.',
@@ -169,10 +205,11 @@ const formatDateTime = (iso) => {
 };
 
 export const PetStatusPage = () => {
-  const { user, role, addPet, deletePet } = useAuth();
+  const { user, role, addPet, updatePet, deletePet } = useAuth();
 
-  // Add Pet centered panel state
+  // Add Pet centered panel state + Camera/AI Virtual Pet Studio state
   const [addPetOpen, setAddPetOpen] = useState(false);
+  const [avatarStudioOpen, setAvatarStudioOpen] = useState(false);
   const [addingPet, setAddingPet] = useState(false);
   const [petFormError, setPetFormError] = useState('');
   const [petAddedNotice, setPetAddedNotice] = useState('');
@@ -205,6 +242,7 @@ export const PetStatusPage = () => {
   const [selectedTags, setSelectedTags] = useState(['Ăn hết khẩu phần', 'Chạy nhảy khỏe']);
   const [energyLevel, setEnergyLevel] = useState(5);
   const [appetiteLevel, setAppetiteLevel] = useState(5);
+  const [dailyAnswers, setDailyAnswers] = useState(EMPTY_DAILY_ANSWERS);
   const [note, setNote] = useState('');
   const [saving, setSaving] = useState(false);
   const [savedToast, setSavedToast] = useState('');
@@ -311,6 +349,26 @@ export const PetStatusPage = () => {
     setSaving(true);
 
     const linkedBooking = recentBookings.find((b) => String(b.id) === String(selectedBookingId)) || null;
+    const cleanedAnswers = {
+      feeling: dailyAnswers.feeling.trim(),
+      meals: dailyAnswers.meals.trim(),
+      activity: dailyAnswers.activity.trim(),
+      healthDetail: dailyAnswers.healthDetail.trim(),
+    };
+    const hasAnyDailyAnswer = Object.values(cleanedAnswers).some(Boolean);
+    const composedSummary = [
+      cleanedAnswers.feeling ? `Cảm xúc: ${cleanedAnswers.feeling}` : '',
+      cleanedAnswers.meals ? `Ăn uống: ${cleanedAnswers.meals}` : '',
+      cleanedAnswers.activity ? `Vận động: ${cleanedAnswers.activity}` : '',
+      cleanedAnswers.healthDetail ? `Sức khỏe/vệ sinh: ${cleanedAnswers.healthDetail}` : '',
+    ]
+      .filter(Boolean)
+      .join(' • ');
+
+    const finalNote =
+      note.trim() ||
+      composedSummary ||
+      `Cập nhật nhanh: Bé ${activePet.name} đang ở trạng thái ${MOOD_OPTIONS.find((m) => m.id === selectedMood)?.label || 'bình thường'}.`;
 
     const newLog = petStatusService.addLog({
       petId: activePet.id,
@@ -320,7 +378,8 @@ export const PetStatusPage = () => {
       tags: selectedTags,
       energyLevel,
       appetiteLevel,
-      note: note.trim() || `Cập nhật nhanh: Bé ${activePet.name} đang ở trạng thái ${MOOD_OPTIONS.find((m) => m.id === selectedMood)?.label || 'bình thường'}.`,
+      dailyAnswers: hasAnyDailyAnswer ? cleanedAnswers : null,
+      note: finalNote,
       ...(linkedBooking
         ? {
             bookingId: linkedBooking.id,
@@ -336,6 +395,7 @@ export const PetStatusPage = () => {
     });
 
     setLogs((prev) => [newLog, ...prev]);
+    setDailyAnswers(EMPTY_DAILY_ANSWERS);
     setNote('');
     setSaving(false);
     setSavedToast(
@@ -423,6 +483,27 @@ export const PetStatusPage = () => {
     }
   };
 
+  const handleSavePetAvatar = async (avatarPatch) => {
+    if (!activePet) return;
+    await updatePet(activePet.id, avatarPatch);
+    const modeLabel =
+      avatarPatch.avatarMode === 'ai_virtual'
+        ? 'Thú cưng ảo AI'
+        : avatarPatch.avatarMode === 'real_photo'
+        ? 'Ảnh thật của bé'
+        : 'Hoạt họa 2D mặc định';
+    setPetAddedNotice(`Đã cập nhật hiển thị bé ${activePet.name} sang chế độ "${modeLabel}"!`);
+    setTimeout(() => setPetAddedNotice(''), 4000);
+  };
+
+  const handleQuickSwitchAvatarMode = async (nextMode) => {
+    if (!activePet) return;
+    await updatePet(activePet.id, { avatarMode: nextMode });
+  };
+
+  const liveStageSpeechPreview =
+    dailyAnswers.feeling.trim() || dailyAnswers.meals.trim() || note.trim();
+
   const visibleLogs = useMemo(() => {
     if (!filterByPet) return logs;
     if (!activePet) return [];
@@ -481,7 +562,7 @@ export const PetStatusPage = () => {
               Cập nhật tình trạng Boss yêu hôm nay
             </h1>
             <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 max-w-2xl">
-              Chọn nhanh biểu hiện ăn uống, vận động và ghi chú chi tiết — bé cún / bé mèo hoạt họa 2D sẽ phản ánh trực tiếp tâm trạng của bé ngay lập tức!
+              Chụp ảnh thật hoặc dùng AI tạo nhân vật thú cưng ảo riêng cho bé, sau đó ghi lại cảm xúc, bữa ăn và hoạt động mỗi ngày!
             </p>
           </div>
 
@@ -616,7 +697,13 @@ export const PetStatusPage = () => {
               mood={selectedMood}
               petName={activePet.name}
               petType={activePet.type || 'dog'}
-              notePreview={note}
+              notePreview={liveStageSpeechPreview}
+              avatarMode={activePet.avatarMode || 'default_2d'}
+              realPhoto={activePet.realPhoto || ''}
+              aiAvatarUrl={activePet.aiAvatarUrl || ''}
+              aiStyle={activePet.aiStyle || 'chibi'}
+              onOpenAvatarStudio={() => setAvatarStudioOpen(true)}
+              onQuickSwitchMode={handleQuickSwitchAvatarMode}
             />
 
             {/* Contextual Smart Recommendation Card */}
@@ -830,38 +917,82 @@ export const PetStatusPage = () => {
               </div>
             </div>
 
-            {/* 4. Detailed Note */}
-            <div className="space-y-2.5 pt-5 border-t border-slate-100 dark:border-slate-800">
-              <label
-                htmlFor="pet-status-note"
-                className="flex items-center gap-1.5 text-sm sm:text-base font-extrabold text-slate-900 dark:text-white"
-              >
-                <FileText className="w-4 h-4 text-orange-500" />
-                <span>3. Ghi chú thêm chi tiết về tình trạng của bé</span>
-              </label>
+            {/* 3. Open-ended Daily Check-in Prompts (Structured Typed Entries) */}
+            <div className="space-y-4 pt-5 border-t border-slate-100 dark:border-slate-800" data-testid="pet-open-questions-section">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="flex items-center gap-1.5 text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
+                  <MessageSquareHeart className="w-4 h-4 text-orange-500" />
+                  <span>3. Câu hỏi mở hằng ngày về bé {activePet.name}</span>
+                </h2>
+                <span className="text-[11px] font-semibold text-slate-400">
+                  Nhập chi tiết cảm xúc, bữa ăn &amp; sinh hoạt
+                </span>
+              </div>
 
-              <textarea
-                id="pet-status-note"
-                rows={3}
-                value={note}
-                onChange={(e) => setNote(e.target.value)}
-                placeholder={`VD: Hôm nay bé ${activePet.name} ăn hết bát hạt, đi dạo rất vui hoặc ghi lại các biểu hiện bất thường để theo dõi...`}
-                className="w-full rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/70 p-3.5 text-xs sm:text-sm text-slate-800 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-500/20 transition-all"
-              />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                {OPEN_DAILY_QUESTIONS.map((q) => {
+                  const QIcon = q.icon;
+                  return (
+                    <div
+                      key={q.key}
+                      className="p-3.5 rounded-2xl bg-slate-50/90 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-700/70 space-y-2"
+                    >
+                      <label
+                        htmlFor={`pet-q-${q.key}`}
+                        className="flex items-start gap-1.5 text-xs font-bold text-slate-800 dark:text-slate-100 leading-snug"
+                      >
+                        <QIcon className="w-3.5 h-3.5 text-orange-500 shrink-0 mt-0.5" />
+                        <span>{q.label}</span>
+                      </label>
+                      <textarea
+                        id={`pet-q-${q.key}`}
+                        data-testid={`pet-question-${q.key}`}
+                        rows={2}
+                        value={dailyAnswers[q.key]}
+                        onChange={(e) =>
+                          setDailyAnswers((prev) => ({ ...prev, [q.key]: e.target.value }))
+                        }
+                        placeholder={q.placeholder}
+                        className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900/80 p-2.5 text-xs text-slate-800 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-500/20 transition-all"
+                      />
+                    </div>
+                  );
+                })}
+              </div>
 
-              {/* Quick note template suggestions */}
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-[11px] font-semibold text-slate-400 mr-1">Mẫu nhanh:</span>
-                {QUICK_NOTE_TEMPLATES.map((tpl) => (
-                  <button
-                    key={tpl}
-                    type="button"
-                    onClick={() => setNote(tpl)}
-                    className="text-[11px] px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-orange-50 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 hover:text-orange-600 transition-colors cursor-pointer truncate max-w-[260px]"
-                  >
-                    “{tpl}”
-                  </button>
-                ))}
+              {/* Extra Free Note */}
+              <div className="space-y-2 pt-1">
+                <label
+                  htmlFor="pet-status-note"
+                  className="flex items-center gap-1.5 text-xs font-extrabold text-slate-700 dark:text-slate-200"
+                >
+                  <FileText className="w-3.5 h-3.5 text-orange-500" />
+                  <span>Ghi chú bổ sung / Lời nhắn cho ngày mai (tùy chọn)</span>
+                </label>
+
+                <textarea
+                  id="pet-status-note"
+                  rows={2}
+                  value={note}
+                  onChange={(e) => setNote(e.target.value)}
+                  placeholder={`VD: Nhắc lịch tẩy giun cuối tuần hoặc lưu ý riêng cho bác sĩ thú y về bé ${activePet.name}...`}
+                  className="w-full rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/70 p-3 text-xs sm:text-sm text-slate-800 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-500/20 transition-all"
+                />
+
+                {/* Quick note template suggestions */}
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[11px] font-semibold text-slate-400 mr-1">Mẫu nhanh:</span>
+                  {QUICK_NOTE_TEMPLATES.map((tpl) => (
+                    <button
+                      key={tpl}
+                      type="button"
+                      onClick={() => setNote(tpl)}
+                      className="text-[11px] px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-orange-50 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 hover:text-orange-600 transition-colors cursor-pointer truncate max-w-[260px]"
+                    >
+                      “{tpl}”
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
 
@@ -1012,10 +1143,35 @@ export const PetStatusPage = () => {
                         </button>
                       </div>
 
-                      {log.note && (
-                        <p className="text-xs sm:text-sm text-slate-700 dark:text-slate-200 leading-relaxed">
-                          “{log.note}”
-                        </p>
+                      {log.dailyAnswers && Object.values(log.dailyAnswers).some(Boolean) ? (
+                        <div className="space-y-1.5 text-xs bg-white/80 dark:bg-slate-900/60 p-3 rounded-xl border border-slate-200/70 dark:border-slate-700/60">
+                          {log.dailyAnswers.feeling && (
+                            <p className="text-slate-700 dark:text-slate-200">
+                              <strong className="text-orange-600 dark:text-orange-400">Cảm xúc:</strong> {log.dailyAnswers.feeling}
+                            </p>
+                          )}
+                          {log.dailyAnswers.meals && (
+                            <p className="text-slate-700 dark:text-slate-200">
+                              <strong className="text-emerald-600 dark:text-emerald-400">Ăn uống:</strong> {log.dailyAnswers.meals}
+                            </p>
+                          )}
+                          {log.dailyAnswers.activity && (
+                            <p className="text-slate-700 dark:text-slate-200">
+                              <strong className="text-sky-600 dark:text-sky-400">Vận động:</strong> {log.dailyAnswers.activity}
+                            </p>
+                          )}
+                          {log.dailyAnswers.healthDetail && (
+                            <p className="text-slate-700 dark:text-slate-200">
+                              <strong className="text-rose-600 dark:text-rose-400">Giấc ngủ / Sức khỏe:</strong> {log.dailyAnswers.healthDetail}
+                            </p>
+                          )}
+                        </div>
+                      ) : (
+                        log.note && (
+                          <p className="text-xs sm:text-sm text-slate-700 dark:text-slate-200 leading-relaxed">
+                            “{log.note}”
+                          </p>
+                        )
                       )}
 
                       {log.tags && log.tags.length > 0 && (
@@ -1048,6 +1204,14 @@ export const PetStatusPage = () => {
         </>
         )}
       </div>
+
+      {/* AI Virtual Pet & Real Camera Photo Studio Modal */}
+      <PetAvatarStudioModal
+        isOpen={avatarStudioOpen}
+        onClose={() => setAvatarStudioOpen(false)}
+        pet={activePet}
+        onSaveAvatar={handleSavePetAvatar}
+      />
 
       {/* Centered Add Pet Modal Panel */}
       <Modal

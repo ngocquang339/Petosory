@@ -91,6 +91,20 @@ const initProductsStorage = () => {
     storage.set('products_admin_mod_seeded', true);
     products = normalized;
   }
+  // Auto-merge newly added catalog products from INITIAL_PRODUCTS without overwriting existing items
+  const existingIds = new Set(products.map((p) => p.id));
+  const missingSeeds = INITIAL_PRODUCTS.filter((p) => !existingIds.has(p.id)).map((p) => ({
+    ...p,
+    isHidden: Boolean(p.isHidden),
+    stock: Number.isFinite(Number(p.stock)) ? Number(p.stock) : 20,
+    moderationStatus: p.moderationStatus || 'APPROVED',
+    violationReason: p.violationReason || null,
+    shopName: p.shopName || 'Petosory Flagship Store',
+  }));
+  if (missingSeeds.length > 0) {
+    products = [...products, ...missingSeeds];
+    storage.set('products', products);
+  }
   return products;
 };
 
@@ -214,7 +228,17 @@ const loadAllProductsMerged = async () => {
     local.forEach((p) => byId.set(p.id, p));
     apiProducts.forEach((ap) => {
       const prev = byId.get(ap.id) || {};
-      byId.set(ap.id, { ...prev, ...ap });
+      const mergedProd = { ...prev, ...ap };
+      if (!String(ap.description || '').trim() && prev.description) {
+        mergedProd.description = prev.description;
+      }
+      if (!String(ap.ingredients || '').trim() && prev.ingredients) {
+        mergedProd.ingredients = prev.ingredients;
+      }
+      if ((!Array.isArray(ap.features) || ap.features.length === 0) && Array.isArray(prev.features) && prev.features.length > 0) {
+        mergedProd.features = prev.features;
+      }
+      byId.set(ap.id, mergedProd);
     });
     const merged = Array.from(byId.values());
     storage.set('products', merged);

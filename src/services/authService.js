@@ -641,6 +641,9 @@ export const authService = {
       sessionStore.set('current_user', user);
     } else {
       storage.set('current_user', user);
+      if (sessionStore.get('current_user', null)) {
+        sessionStore.set('current_user', user);
+      }
       const existingMeta = storage.get(SESSION_META_KEY, null);
       storage.set(SESSION_META_KEY, {
         rememberMe: true,

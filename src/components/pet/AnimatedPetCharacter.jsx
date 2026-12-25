@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Play, Pause } from 'lucide-react';
+import { Play, Pause, Camera, Sparkles, PawPrint } from 'lucide-react';
 
 const MOOD_THEMES = {
   happy: {
@@ -92,6 +92,12 @@ export const AnimatedPetCharacter = ({
   petName = 'Lucky',
   petType = 'dog',
   notePreview = '',
+  avatarMode = 'default_2d',
+  realPhoto = '',
+  aiAvatarUrl = '',
+  aiStyle = 'chibi',
+  onOpenAvatarStudio,
+  onQuickSwitchMode,
 }) => {
   const [patted, setPatted] = useState(false);
   const [isPlaying, setIsPlaying] = useState(true);
@@ -99,6 +105,18 @@ export const AnimatedPetCharacter = ({
 
   const species = normalizePetSpecies(petType);
   const isCat = species === 'cat';
+  const activeVisualMode =
+    avatarMode === 'ai_virtual' && aiAvatarUrl
+      ? 'ai_virtual'
+      : avatarMode === 'real_photo' && realPhoto
+      ? 'real_photo'
+      : 'default_2d';
+  const customPortraitUrl =
+    activeVisualMode === 'ai_virtual'
+      ? aiAvatarUrl
+      : activeVisualMode === 'real_photo'
+      ? realPhoto
+      : '';
 
   const theme = MOOD_THEMES[mood] || MOOD_THEMES.happy;
   const isUpbeat = mood === 'happy' || mood === 'playful';
@@ -403,6 +421,7 @@ export const AnimatedPetCharacter = ({
     <div
       data-testid="animated-pet-stage"
       data-pet-type={species}
+      data-avatar-mode={activeVisualMode}
       className={`relative rounded-3xl border ${theme.ring} bg-gradient-to-br ${theme.backdrop} p-5 sm:p-6 flex flex-col items-center justify-between gap-3.5 transition-all duration-500 overflow-hidden shadow-inner`}
     >
       {/* Top Status Pill, Pet Name & Play/Pause Control */}
@@ -582,9 +601,85 @@ export const AnimatedPetCharacter = ({
           </g>
 
           {/* =====================================================
-              ARTICULATED BODY RIG (CAT vs DOG)
+              ARTICULATED BODY RIG (PERSONALIZED AI/REAL PORTRAIT vs CAT/DOG 2D RIG)
              ===================================================== */}
-          {isCat ? (
+          {customPortraitUrl ? (
+            <g ref={bodyGroupRef} data-testid={`pet-custom-portrait-${activeVisualMode}`}>
+              <defs>
+                <clipPath id="pet-custom-portrait-clip">
+                  <circle cx="140" cy="142" r="78" />
+                </clipPath>
+                <linearGradient id="pet-portrait-aura" x1="0%" y1="0%" x2="100%" y2="100%">
+                  <stop offset="0%" stopColor={activeVisualMode === 'ai_virtual' ? '#8b5cf6' : '#38bdf8'} />
+                  <stop offset="100%" stopColor={activeVisualMode === 'ai_virtual' ? '#f97316' : '#f59e0b'} />
+                </linearGradient>
+              </defs>
+
+              {/* Soft White Sticker Rim + Animated Mood Aura */}
+              <circle
+                cx="140"
+                cy="142"
+                r="86"
+                fill="#ffffff"
+                opacity="0.95"
+              />
+              <circle
+                cx="140"
+                cy="142"
+                r="82"
+                fill="none"
+                stroke="url(#pet-portrait-aura)"
+                strokeWidth="6"
+              />
+
+              {/* Personalized Real Photo or AI Virtual Pet Image */}
+              <image
+                href={customPortraitUrl}
+                x="62"
+                y="64"
+                width="156"
+                height="156"
+                preserveAspectRatio="xMidYMid slice"
+                clipPath="url(#pet-custom-portrait-clip)"
+              />
+
+              {/* Mode Pill Badge on Portrait Rim */}
+              <g transform="translate(140, 224)">
+                <rect
+                  x="-54"
+                  y="-12"
+                  width="108"
+                  height="22"
+                  rx="11"
+                  fill={activeVisualMode === 'ai_virtual' ? '#7c3aed' : '#0284c7'}
+                  stroke="#ffffff"
+                  strokeWidth="2"
+                />
+                <text
+                  x="0"
+                  y="3"
+                  textAnchor="middle"
+                  fill="#ffffff"
+                  fontSize="10"
+                  fontWeight="800"
+                  fontFamily="Plus Jakarta Sans, sans-serif"
+                >
+                  {activeVisualMode === 'ai_virtual'
+                    ? `✨ AI ${String(aiStyle || 'chibi').toUpperCase()}`
+                    : '📷 ẢNH THẬT'}
+                </text>
+              </g>
+
+              {/* Mood Thermometer overlay when sick */}
+              {mood === 'sick' && (
+                <g transform="rotate(24 196 184)">
+                  <rect x="180" y="178" width="38" height="9" rx="4.5" fill="#ffffff" stroke="#64748b" strokeWidth="1.8" />
+                  <rect ref={thermoRef} x="183" y="180.5" width="16" height="4" rx="2" fill="#ef4444" />
+                  <circle cx="214" cy="182.5" r="2.8" fill="#ef4444" />
+                </g>
+              )}
+            </g>
+          ) : isCat ? (
             <g ref={bodyGroupRef} data-testid="cat-svg-rig">
               {/* Graceful S-Curved Feline Tail */}
               <g ref={tailRef}>
@@ -1295,6 +1390,71 @@ export const AnimatedPetCharacter = ({
           Nhấn vào bé {petName} để {isCat ? 'vuốt ve / xoa cằm' : 'xoa đầu'} tương tác
         </span>
       </button>
+
+      {/* Personalized Camera / AI Virtual Pet Studio Bar */}
+      {onOpenAvatarStudio && (
+        <div className="w-full pt-2.5 border-t border-white/60 dark:border-slate-700/60 flex flex-col gap-2 z-10">
+          {(realPhoto || aiAvatarUrl) && onQuickSwitchMode && (
+            <div className="flex flex-wrap items-center justify-center gap-1.5">
+              {aiAvatarUrl && (
+                <button
+                  type="button"
+                  data-testid="stage-switch-ai"
+                  onClick={() => onQuickSwitchMode('ai_virtual')}
+                  className={`px-2.5 py-1 rounded-full text-[11px] font-bold inline-flex items-center gap-1 transition-all cursor-pointer ${
+                    activeVisualMode === 'ai_virtual'
+                      ? 'bg-violet-600 text-white shadow-xs'
+                      : 'bg-white/80 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300 border border-slate-200/80 dark:border-slate-700'
+                  }`}
+                >
+                  <Sparkles className="w-3 h-3" /> Thú cưng ảo AI
+                </button>
+              )}
+              {realPhoto && (
+                <button
+                  type="button"
+                  data-testid="stage-switch-real"
+                  onClick={() => onQuickSwitchMode('real_photo')}
+                  className={`px-2.5 py-1 rounded-full text-[11px] font-bold inline-flex items-center gap-1 transition-all cursor-pointer ${
+                    activeVisualMode === 'real_photo'
+                      ? 'bg-sky-600 text-white shadow-xs'
+                      : 'bg-white/80 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300 border border-slate-200/80 dark:border-slate-700'
+                  }`}
+                >
+                  <Camera className="w-3 h-3" /> Ảnh thật
+                </button>
+              )}
+              <button
+                type="button"
+                data-testid="stage-switch-default"
+                onClick={() => onQuickSwitchMode('default_2d')}
+                className={`px-2.5 py-1 rounded-full text-[11px] font-bold inline-flex items-center gap-1 transition-all cursor-pointer ${
+                  activeVisualMode === 'default_2d'
+                    ? 'bg-orange-500 text-white shadow-xs'
+                    : 'bg-white/80 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300 border border-slate-200/80 dark:border-slate-700'
+                }`}
+              >
+                <PawPrint className="w-3 h-3" /> Hoạt họa 2D
+              </button>
+            </div>
+          )}
+
+          <button
+            type="button"
+            data-testid="open-pet-avatar-studio-btn"
+            onClick={onOpenAvatarStudio}
+            className="w-full py-2 px-3.5 rounded-2xl bg-white/90 dark:bg-slate-900/85 hover:bg-orange-500 hover:text-white dark:hover:bg-orange-500 text-slate-800 dark:text-slate-100 border border-orange-200/90 dark:border-slate-700 text-xs font-extrabold inline-flex items-center justify-center gap-1.5 shadow-xs transition-all cursor-pointer"
+          >
+            <Camera className="w-3.5 h-3.5" />
+            <Sparkles className="w-3.5 h-3.5" />
+            <span>
+              {realPhoto || aiAvatarUrl
+                ? 'Đổi ảnh thật / Tạo lại thú cưng ảo AI'
+                : 'Chụp ảnh thật & Tạo thú cưng ảo AI cho bé'}
+            </span>
+          </button>
+        </div>
+      )}
     </div>
   );
 };

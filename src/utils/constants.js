@@ -1,4 +1,5 @@
 import { REAL_HANOI_PET_PLACES } from '../data/realHanoiPetPlaces';
+import { EXPANDED_PET_PRODUCTS } from '../data/expandedPetProducts';
 
 export const ROLES = {
   GUEST: 'guest',
@@ -191,6 +192,7 @@ export const INITIAL_PRODUCTS = [
     brand: 'Petosory Safe',
     isFeatured: false,
   },
+  ...EXPANDED_PET_PRODUCTS,
 ];
 
 export const INITIAL_SPAS = REAL_HANOI_PET_PLACES;

@@ -64,8 +64,8 @@ export const Footer = () => {
               <Truck className="w-6 h-6" />
             </div>
             <div>
-              <h4 className="text-sm font-bold text-white">Giao hàng hỏa tốc</h4>
-              <p className="text-xs text-slate-400">Nội thành 2H &amp; toàn quốc</p>
+              <h4 className="text-sm font-bold text-white">Giao hàng tận nơi</h4>
+              <p className="text-xs text-slate-400">Nội thành &amp; toàn quốc</p>
             </div>
           </div>
 

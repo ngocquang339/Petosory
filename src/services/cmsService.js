@@ -18,7 +18,7 @@ export const DEFAULT_SITE_CONTACT = {
   workingHours: '8:00 - 21:00',
   supportEmail: 'support@petosory.vn',
   headquartersAddress: '142 Hoàng Cầu, Đống Đa, Hà Nội',
-  headerPerkText: 'Giao nhanh 2H • Miễn phí vận chuyển từ 500k',
+  headerPerkText: 'Giao hàng tận nơi • Miễn phí vận chuyển từ 500k',
   footerAboutText:
     'PETOSORY - Nền tảng chăm sóc thú cưng One For All. Kết nối khách hàng, spa làm đẹp, phòng khám thú y và mua sắm thông minh.',
   copyrightText: '© 2026 Petosory Platform. Nền tảng chăm sóc thú cưng One For All tại Hà Nội.',

@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   PawPrint,
   Scale,
@@ -12,6 +13,9 @@ import {
   Plus,
   CheckCircle2,
   Image as ImageIcon,
+  LogIn,
+  Upload,
+  X,
 } from 'lucide-react';
 import { useAuth } from '../../hooks/useAuth';
 import {
@@ -20,6 +24,7 @@ import {
   COMMUNITY_REPORT_REASONS,
   UGC_POST_STATUS_META,
 } from '../../services/customerGovernanceService';
+import { compressChatImageFile } from '../../services/crmService';
 import Modal from '../common/Modal';
 
 export const PetCommunityHub = () => {
@@ -38,6 +43,21 @@ export const PetCommunityHub = () => {
     topicTag: '#HỏiĐápThúY',
   });
   const [submittingPost, setSubmittingPost] = useState(false);
+  const [imageUploadError, setImageUploadError] = useState('');
+  const postImageInputRef = useRef(null);
+
+  const handleSelectPostImageFile = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setImageUploadError('');
+    try {
+      const compressed = await compressChatImageFile(file);
+      setPostForm((prev) => ({ ...prev, imageUrl: compressed }));
+    } catch (err) {
+      setImageUploadError(err?.message || 'Không thể tải ảnh từ thiết bị.');
+    }
+  };
 
   const [commentDrafts, setCommentDrafts] = useState({});
   const [submittingCmtId, setSubmittingCmtId] = useState(null);
@@ -477,7 +497,7 @@ export const PetCommunityHub = () => {
                       </div>
                     )}
 
-                    {isAuthenticated && user && (
+                    {isAuthenticated && user ? (
                       <div className="flex items-center gap-2">
                         <input
                           type="text"
@@ -498,6 +518,21 @@ export const PetCommunityHub = () => {
                         >
                           <Send className="w-3.5 h-3.5" />
                         </button>
+                      </div>
+                    ) : (
+                      <div
+                        data-testid={`ugc-comment-login-prompt-${post.id}`}
+                        className="px-3 py-2 rounded-xl bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-800/60 flex flex-wrap items-center justify-between gap-2 text-xs"
+                      >
+                        <span className="text-amber-900 dark:text-amber-200 font-medium">
+                          Vui lòng đăng nhập để bình luận và chia sẻ kinh nghiệm.
+                        </span>
+                        <Link
+                          to="/login"
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-orange-500 hover:bg-orange-600 text-white font-bold text-[11px] shrink-0"
+                        >
+                          <LogIn className="w-3 h-3" /> Đăng nhập
+                        </Link>
                       </div>
                     )}
                   </div>
@@ -574,18 +609,60 @@ export const PetCommunityHub = () => {
             />
           </div>
 
-          <div>
-            <label className="block text-xs font-bold mb-1 inline-flex items-center gap-1">
-              <ImageIcon className="w-3.5 h-3.5 text-slate-400" /> Ảnh thú cưng (URL https://, tùy chọn)
+          <div className="space-y-2">
+            <label className="block text-xs font-bold inline-flex items-center gap-1">
+              <ImageIcon className="w-3.5 h-3.5 text-slate-400" /> Ảnh thú cưng (Chọn từ máy/thư viện hoặc dán URL, tùy chọn)
             </label>
-            <input
-              type="url"
-              data-testid="ugc-create-image"
-              value={postForm.imageUrl}
-              onChange={(e) => setPostForm({ ...postForm, imageUrl: e.target.value })}
-              placeholder="https://images.unsplash.com/..."
-              className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs"
-            />
+            <div className="flex flex-col sm:flex-row gap-2">
+              <input
+                ref={postImageInputRef}
+                type="file"
+                accept="image/jpeg,image/png,image/webp,image/gif"
+                data-testid="ugc-create-image-file"
+                onChange={handleSelectPostImageFile}
+                className="hidden"
+              />
+              <button
+                type="button"
+                data-testid="ugc-create-image-upload-btn"
+                onClick={() => postImageInputRef.current?.click()}
+                className="px-3 py-2 rounded-xl border border-orange-300 dark:border-orange-700 bg-orange-50 dark:bg-orange-950/40 text-orange-700 dark:text-orange-300 hover:bg-orange-100 text-xs font-bold inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer"
+              >
+                <Upload className="w-3.5 h-3.5" /> Chọn ảnh từ máy / thư viện
+              </button>
+              <input
+                type="text"
+                data-testid="ugc-create-image"
+                value={postForm.imageUrl.startsWith('data:image/') ? '' : postForm.imageUrl}
+                onChange={(e) => {
+                  setImageUploadError('');
+                  setPostForm({ ...postForm, imageUrl: e.target.value });
+                }}
+                placeholder="Hoặc dán link ảnh https://..."
+                className="flex-1 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs"
+              />
+            </div>
+            {imageUploadError && (
+              <p className="text-[11px] font-bold text-rose-500">{imageUploadError}</p>
+            )}
+            {postForm.imageUrl && (
+              <div className="relative inline-block">
+                <img
+                  src={postForm.imageUrl}
+                  alt="Xem trước ảnh bài viết"
+                  data-testid="ugc-create-image-preview"
+                  className="h-28 w-auto max-w-full rounded-xl object-cover border border-slate-200 dark:border-slate-700"
+                />
+                <button
+                  type="button"
+                  onClick={() => setPostForm((prev) => ({ ...prev, imageUrl: '' }))}
+                  aria-label="Xóa ảnh đã chọn"
+                  className="absolute -top-2 -right-2 w-6 h-6 rounded-full bg-rose-500 text-white flex items-center justify-center shadow cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
           </div>
 
           <div className="flex justify-end gap-2 pt-2">
